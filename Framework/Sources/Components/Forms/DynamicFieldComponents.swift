@@ -1176,8 +1176,7 @@ public struct DynamicStepperField: View {
     /// NaN and infinity are not valid stepper bounds; `Double(String)` accepts "nan"/"inf",
     /// and NaN bounds trap `ClosedRange` construction (#562).
     private static func finiteBound(_ text: String?, default fallback: Double) -> Double {
-        guard let text, let value = Double(text), value.isFinite else { return fallback }
-        return value
+        Double.finite(parsing: text) ?? fallback
     }
 
     private var step: Double {
@@ -1791,8 +1790,7 @@ public struct DynamicRangeField: View {
     /// The slider's value (0...100). Non-finite or unparsable text is 0, and finite values are
     /// clamped to the slider's range, so the value is always safe to display or convert (#710).
     static func sliderValue(stored: String?, defaultValue: String?) -> Double {
-        guard let text = stored ?? defaultValue,
-              let parsed = Double(text), parsed.isFinite else { return 0 }
+        guard let parsed = Double.finite(parsing: stored ?? defaultValue) else { return 0 }
         return Swift.min(Swift.max(parsed, 0), 100)
     }
 
