@@ -487,7 +487,7 @@ private struct QualityMetricRow: View {
             Spacer()
             
             platformVStackContainer(alignment: .trailing) {
-                Text("\(Int(value * 100))%")
+                Text(platformPercentText(value))
                     .font(.title3)
                     .fontWeight(.bold)
                     .foregroundColor(qualityColor(value))
