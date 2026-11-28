@@ -25,19 +25,28 @@ final class FakeDocumentsFileManager: FileManager, @unchecked Sendable {
 
 enum HintsTestFixtures {
 
-    /// Writes `{modelName}_{uuid8}.hints` into a fresh `<tmp>/hints-fixture-<uuid>/Hints/` folder.
-    /// Returns the file URL and the unique model name to pass to loaders.
-    static func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
-        let hintsFolder = FileManager.default.temporaryDirectory
+    /// Creates a fresh `<tmp>/hints-fixture-<uuid>/Hints/` folder. Remove it with `removeRoot(ofHintsFolder:)`.
+    static func makeHintsFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("hints-fixture-\(UUID().uuidString)", isDirectory: true)
             .appendingPathComponent("Hints", isDirectory: true)
-        try FileManager.default.createDirectory(at: hintsFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
 
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let fileURL = hintsFolder.appendingPathComponent("\(uniqueModelName).hints")
+    /// Writes `{name}.hints` into `folder`.
+    static func writeHints(_ json: [String: Any], named name: String, in folder: URL) throws {
         let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: fileURL, options: .atomic)
-        return (fileURL, uniqueModelName)
+        try data.write(to: folder.appendingPathComponent("\(name).hints"), options: .atomic)
+    }
+
+    /// Writes `{modelName}_{uuid8}.hints` into a fresh fixture folder.
+    /// Returns the file URL and the unique model name to pass to loaders.
+    static func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
+        let hintsFolder = try makeHintsFolder()
+        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
+        try writeHints(json, named: uniqueModelName, in: hintsFolder)
+        return (hintsFolder.appendingPathComponent("\(uniqueModelName).hints"), uniqueModelName)
     }
 
     /// Loader that searches only the fixture's own `Hints/` folder.
@@ -45,8 +54,13 @@ enum HintsTestFixtures {
         FileBasedDataHintsLoader(searchDirectories: [fileURL.deletingLastPathComponent()])
     }
 
-    /// Removes the fixture's whole temp root (`<tmp>/hints-fixture-<uuid>/`).
+    /// Removes the whole fixture root that contains `hintsFolder` (`<tmp>/hints-fixture-<uuid>/`).
+    static func removeRoot(ofHintsFolder hintsFolder: URL) {
+        try? FileManager.default.removeItem(at: hintsFolder.deletingLastPathComponent())
+    }
+
+    /// Removes the fixture root for a file returned by `writeHintsFile`.
     static func cleanup(_ fileURL: URL) {
-        try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent().deletingLastPathComponent())
+        removeRoot(ofHintsFolder: fileURL.deletingLastPathComponent())
     }
 }
