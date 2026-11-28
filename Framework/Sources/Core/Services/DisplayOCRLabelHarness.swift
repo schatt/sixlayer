@@ -78,9 +78,13 @@ public enum DisplayOCRLabelHarness {
         return try await service.processImage(cropped, context: context, strategy: strategy)
     }
 
-    /// STUB (TDD red): not implemented yet. Returns the rect unchanged.
+    /// Clips a Vision-normalized ROI to the image. Drags that start or end in the blank
+    /// canvas around an aspect-fit image would otherwise export coordinates outside 0...1.
+    /// - Returns: the clipped rect, or nil when nothing of it lies on the image.
     public static func clampedToImage(_ normalized: CGRect) -> CGRect? {
-        normalized
+        let clipped = normalized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
+        return clipped
     }
 
     public static func rowTexts(from result: OCRResult) -> [String] {
@@ -170,7 +174,19 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
                 rows[index].text = texts[position]
             }
         }
-        rows.append(contentsOf: texts.dropFirst(boxedIndices.count).map { Row(box: nil, text: $0) })
+        // OCR rows beyond the drawn boxes reuse the existing box-less rows by position, so
+        // re-decoding the same panel does not duplicate them. Only empty rows are filled.
+        let boxlessIndices = rows.indices.filter { rows[$0].box == nil }
+        for (position, text) in texts.dropFirst(boxedIndices.count).enumerated() {
+            if position < boxlessIndices.count {
+                let index = boxlessIndices[position]
+                if rows[index].text.isEmpty {
+                    rows[index].text = text
+                }
+            } else {
+                rows.append(Row(box: nil, text: text))
+            }
+        }
 
         if texts.isEmpty {
             return "Decode returned no rows; boxes and text kept"
