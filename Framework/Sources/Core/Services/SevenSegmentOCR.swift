@@ -399,8 +399,10 @@ public enum SevenSegmentOCR {
         fragments: [[OCRRecognizedText]],
         legacy: OCRResult,
         lattice: OCRResult,
-        latticeRows: [[SevenSegmentLatticeReader.Cell]]
+        latticeRows: [[SevenSegmentLatticeReader.Cell]],
+        frameSearchReplaced: Bool = false
     ) -> OCRResult {
+        // #724 red phase: flag not yet honored.
         // Legacy carries group spacing, commas, colons and unknown-cell
         // placeholders, so it stays when it is believable. Its photo output
         // is mostly "1", "_" and stray marks, sometimes at confidence 1.0, so
