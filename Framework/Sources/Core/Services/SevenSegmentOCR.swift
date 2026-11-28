@@ -518,7 +518,7 @@ public enum SevenSegmentOCR {
     }
 }
 
-struct GrayBuffer {
+private struct GrayBuffer {
     var pixels: [UInt8]
     var width: Int
     var height: Int
