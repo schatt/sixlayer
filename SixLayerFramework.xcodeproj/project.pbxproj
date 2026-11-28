@@ -1141,6 +1141,7 @@
 		4991077FC46D9DD3852127FE /* ThemedViewModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90C2AC65C118270C10625059 /* ThemedViewModifiers.swift */; };
 		49A46FD3AFA2F23E76F0164A /* LabelPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91BA1A47EC7F7586CEC251E /* LabelPolicy.swift */; };
 		49CA56DBCCDD6AAC761BC3D8 /* FieldLayoutSurfacePackingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006F2FDE1321213F73011B78 /* FieldLayoutSurfacePackingTests.swift */; };
+		49D55556B3993F49B7B7F406 /* HintsCachePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */; };
 		49ECDF6FD448F4BAFEE17801 /* ItemColorProviderExtendedTypesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDE8432337F5451429A06EDB /* ItemColorProviderExtendedTypesTests.swift */; };
 		49EEACA9FCBB2452C40B586D /* PlatformDataScannerSessionControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0B3B2A78063F5604EDC219 /* PlatformDataScannerSessionControllerTests.swift */; };
 		49F74A3E30945B4F4796E791 /* ParallelSafeAppKitHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0B660E27D16056B664D64B /* ParallelSafeAppKitHost.swift */; };
@@ -1817,6 +1818,7 @@
 		739948ED7A37C042FFA91F79 /* FormStrategyConsumption.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49BF319F816F0D8A7F837FE6 /* FormStrategyConsumption.swift */; };
 		73ADBC6025B7DB6E9F3CD21F /* PlatformAdvancedContainerExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C9E4B02788B28764D4ED21E /* PlatformAdvancedContainerExtensions.swift */; };
 		73B450F788C1673D5DD52148 /* ThemePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F78BDB538FDDDB256260C69 /* ThemePreference.swift */; };
+		73BA269FFCE9DA9C62275162 /* HintsCachePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */; };
 		73BD3CFB2958634DFE0DF43D /* TypeOnlyFormCreationFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB9C8175343294B7E8CDCF00 /* TypeOnlyFormCreationFailureTests.swift */; };
 		73C0046667B8A90AACD14B5D /* FieldHintsLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9335B8E89893182AF0CF7A /* FieldHintsLoaderTests.swift */; };
 		73C5F5D8A472875860F201E2 /* FieldLayoutBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054A82F179BF4A1E9B3F1BEC /* FieldLayoutBridgeTests.swift */; };
@@ -2494,6 +2496,7 @@
 		9F83403E96E946A9EBB97A94 /* AccessibilityTypesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03E379B177E32359512CD838 /* AccessibilityTypesTests.swift */; };
 		9FADA1AD881998E886EC23F7 /* HapticPublicSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E716C3AF85545F10A5F16B /* HapticPublicSurfaceTests.swift */; };
 		A02F282F01FBE3A2AF11E79B /* PlatformListNavigationExtensionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10BFA60EFA46CDB1EE70713A /* PlatformListNavigationExtensionsTests.swift */; };
+		A03286344549FB9534E8030D /* HintsCachePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */; };
 		A035878FE3B99D104A5A18B1 /* NavigationLayoutResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68FB3769A200C2DC3759196 /* NavigationLayoutResolver.swift */; };
 		A03B48FFD9CA27A73448ECD2 /* HintsDrivenCatalogContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41A9EC83562C13C752DE956C /* HintsDrivenCatalogContainer.swift */; };
 		A03BA604D1ECB937BD2030FE /* PlatformFontSystemExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B9B4FE73177F70296E750F /* PlatformFontSystemExtensions.swift */; };
@@ -2587,6 +2590,7 @@
 		A65B1839364168905688BD70 /* FormHoverInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60242E7E831D9FEDEF6930F9 /* FormHoverInteractionTests.swift */; };
 		A66745CADE42826246A1F257 /* CrossPlatformWorkflowParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6137A85A77ABC7C911FFB4 /* CrossPlatformWorkflowParityTests.swift */; };
 		A67E1C876837664BC75D324C /* HintsDrivenFormStrategy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B37C9D21FF0F719FF886D47 /* HintsDrivenFormStrategy.swift */; };
+		A6887ABA913C9DC9D8699AF5 /* HintsCachePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */; };
 		A6926C5FF4A5924BEE38A577 /* HostedViewTestIsolationTrait.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FCF7F307550370EF319F24F /* HostedViewTestIsolationTrait.swift */; };
 		A6AFDFF428EF845FB02A0BBC /* PlatformMenuSystemExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3629E0FA6D897FA67A244CAC /* PlatformMenuSystemExtensions.swift */; };
 		A6DCA2E4FF70652420BC1A40 /* LAYER4_SEMANTIC_ACCESSIBILITY_MATRIX.md in Resources */ = {isa = PBXBuildFile; fileRef = 7482C37694F89615D9ED3DF9 /* LAYER4_SEMANTIC_ACCESSIBILITY_MATRIX.md */; };
@@ -2622,6 +2626,7 @@
 		A8B57FD87CEE70B017AA24DA /* CategoryEOneOffAuditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D2113ECB54B7455AA4B1779 /* CategoryEOneOffAuditView.swift */; };
 		A8B9765A770155177CBE9798 /* FieldDisplayCharacterMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8328938E5E043A86D861E14 /* FieldDisplayCharacterMetricsTests.swift */; };
 		A8BCDA56F5F034692BC59E94 /* OCRMathExpressionSafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54874DD814BA23BEC236CE04 /* OCRMathExpressionSafetyTests.swift */; };
+		A8C0AF8674B9FB27D85E166D /* HintsCachePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */; };
 		A8D8719D7B6744BBD06173EE /* PlatformOCRSafetyExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF4D25EDEC5C0FB3914881F /* PlatformOCRSafetyExtensions.swift */; };
 		A8F42D0A6FA07451CF2FD1A2 /* DataAnalysisExamplesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E6DD05B085E60F958C1CA5C /* DataAnalysisExamplesView.swift */; };
 		A9191D25EFF11C6FBC1708D8 /* BaseTestClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E931AD708DFE7065526FEC6 /* BaseTestClass.swift */; };
@@ -4865,6 +4870,7 @@
 		708FBDD401BA007A8861AC59 /* AdvancedDatePickerFieldStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvancedDatePickerFieldStorageTests.swift; sourceTree = "<group>"; };
 		70F9493AA62C7E8F0502D5B7 /* PlatformOCRDisambiguationLayer1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformOCRDisambiguationLayer1.swift; sourceTree = "<group>"; };
 		710B3CE4EC0057784F87AC9A /* SixLayerFrameworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SixLayerFrameworkTests.swift; sourceTree = "<group>"; };
+		71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HintsCachePolicyTests.swift; sourceTree = "<group>"; };
 		7179F6C5C81A2F929A73299F /* PlatformSafety.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformSafety.swift; sourceTree = "<group>"; };
 		71900D7FE08FBBDEBA36F58D /* PlatformSidebarRevealChromePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformSidebarRevealChromePolicyTests.swift; sourceTree = "<group>"; };
 		71997B40CEA5F546B35AF408 /* PlatformAccessibilityExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformAccessibilityExtensions.swift; sourceTree = "<group>"; };
@@ -5677,6 +5683,7 @@
 				006F2FDE1321213F73011B78 /* FieldLayoutSurfacePackingTests.swift */,
 				5211727D73990115F5B34091 /* FieldOrderResolverTests.swift */,
 				19F3D778509CB9722C765410 /* HiddenFieldsTests.swift */,
+				71561D6FB92D61FA2D4D6C5A /* HintsCachePolicyTests.swift */,
 				FB8BAD20191DC293B755E1B9 /* HintsDocumentsDefaultAndCacheIsolationTests.swift */,
 				6FB4369E58E82741C40A34E4 /* HintsFileColorConfigurationTests.swift */,
 				E39D929928BE180BA60924E1 /* HintsFilePresentationPropertiesTests.swift */,
@@ -8974,6 +8981,7 @@
 				7D06C3F36FB549D2265DE991 /* HIGVisualDesignCategoriesTests.swift in Sources */,
 				2C1659423B6BC5665E9C4B3E /* HapticPublicSurfaceTests.swift in Sources */,
 				9B075B916AF57D0535BFB848 /* HiddenFieldsTests.swift in Sources */,
+				49D55556B3993F49B7B7F406 /* HintsCachePolicyTests.swift in Sources */,
 				3E7A040A5058C6831CFAAC5B /* HintsDefaultValueTests.swift in Sources */,
 				E8484CDFBFBBFC4742A3DF6E /* HintsDocumentsDefaultAndCacheIsolationTests.swift in Sources */,
 				B8E773DDF0476914C5DF8D2C /* HintsDrivenCatalogLayoutTests.swift in Sources */,
@@ -10617,6 +10625,7 @@
 				7D3E8859A71A9335137BDF8B /* HIGVisualDesignCategoriesTests.swift in Sources */,
 				86E58E2BEF74E39446CFD590 /* HapticPublicSurfaceTests.swift in Sources */,
 				F81270FB32B2CF833D0336A4 /* HiddenFieldsTests.swift in Sources */,
+				73BA269FFCE9DA9C62275162 /* HintsCachePolicyTests.swift in Sources */,
 				896B3C8F0394E60638E61C5E /* HintsDefaultValueTests.swift in Sources */,
 				C7DBA606F97B310FAA1FD37E /* HintsDocumentsDefaultAndCacheIsolationTests.swift in Sources */,
 				CAD1D57532C8E442D8760FE5 /* HintsDrivenCatalogLayoutTests.swift in Sources */,
@@ -11331,6 +11340,7 @@
 				A6FD1E7225FCF6FB317038D4 /* HIGVisualDesignCategoriesTests.swift in Sources */,
 				64EC8E7594B38C452A0A3203 /* HapticPublicSurfaceTests.swift in Sources */,
 				D44F979A5DE3AD99D402A8B5 /* HiddenFieldsTests.swift in Sources */,
+				A03286344549FB9534E8030D /* HintsCachePolicyTests.swift in Sources */,
 				1DF8EAD20F672B5A54D021BF /* HintsDefaultValueTests.swift in Sources */,
 				88AB111F1C50A213B30947C3 /* HintsDocumentsDefaultAndCacheIsolationTests.swift in Sources */,
 				8220E77D4FE5EFD4A90C427E /* HintsDrivenCatalogLayoutTests.swift in Sources */,
@@ -11979,6 +11989,7 @@
 				64F29C41EDCE16B9D7B68760 /* HIGVisualDesignCategoriesTests.swift in Sources */,
 				9FADA1AD881998E886EC23F7 /* HapticPublicSurfaceTests.swift in Sources */,
 				C6E27DF6906BF1CE55727DC2 /* HiddenFieldsTests.swift in Sources */,
+				A8C0AF8674B9FB27D85E166D /* HintsCachePolicyTests.swift in Sources */,
 				B57818710615D9724B149BE0 /* HintsDefaultValueTests.swift in Sources */,
 				D575A55CC73C6D99DF4756AC /* HintsDocumentsDefaultAndCacheIsolationTests.swift in Sources */,
 				D19B21DFC608F300149DDB93 /* HintsDrivenCatalogLayoutTests.swift in Sources */,
@@ -12627,6 +12638,7 @@
 				19A071EFE59F8880AE40C3D2 /* HIGVisualDesignCategoriesTests.swift in Sources */,
 				B05524654382099A126DC7BC /* HapticPublicSurfaceTests.swift in Sources */,
 				2E1A360F2555303FF18AEDC9 /* HiddenFieldsTests.swift in Sources */,
+				A6887ABA913C9DC9D8699AF5 /* HintsCachePolicyTests.swift in Sources */,
 				3C30600C7A1037667A18F288 /* HintsDefaultValueTests.swift in Sources */,
 				3B867A24F134FCBEA0731C79 /* HintsDocumentsDefaultAndCacheIsolationTests.swift in Sources */,
 				8E75548584D812F7B23E75D9 /* HintsDrivenCatalogLayoutTests.swift in Sources */,
