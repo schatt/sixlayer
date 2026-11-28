@@ -1223,20 +1223,23 @@ public func platformResponsiveCard_L1<Content: View>(
 /// 3. Framework defaults (vertical stack of all fields)
 ///
 /// - Parameter selectAllOnBeginEditing: Form-level opt-in (#472). When true, generated text-entry controls select all contents on begin editing. Default false (caret at end). Not a FieldDisplayHints / .hints file key.
+/// - Parameter hintsRegistry: Where `modelName`'s hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
 @MainActor
 public func platformPresentFormData_L1(
     fields: [DynamicFormField],
     hints: EnhancedPresentationHints,
     modelName: String? = nil,
     layoutSpec: LayoutSpec? = nil,
-    selectAllOnBeginEditing: Bool = false
+    selectAllOnBeginEditing: Bool = false,
+    hintsRegistry: DataHintsRegistry = .standard
 ) -> some View {
     return AsyncFormView(
         fields: fields,
         hints: hints,
         modelName: modelName,
         layoutSpec: layoutSpec,
-        selectAllOnBeginEditing: selectAllOnBeginEditing
+        selectAllOnBeginEditing: selectAllOnBeginEditing,
+        hintsRegistry: hintsRegistry
     )
     .environment(\.accessibilityIdentifierName, "platformPresentFormData_L1")
     .automaticCompliance(identifierName: "platformPresentFormData_L1")
@@ -1244,7 +1247,10 @@ public func platformPresentFormData_L1(
 
 // MARK: - Async Form View Helper
 
-/// Helper view that handles async hints loading
+/// Helper view that resolves form sections: explicit layoutSpec, then hints read through the registry, then defaults.
+///
+/// Hints are read synchronously in `init` (#719): `.none` reads the file, `.inMemory` serves the registry's cache.
+/// There is no async fallback; sections are computed from the current `fields` on every body evaluation.
 @MainActor
 private struct AsyncFormView: View {
     let fields: [DynamicFormField]
@@ -1252,125 +1258,37 @@ private struct AsyncFormView: View {
     let modelName: String?
     let layoutSpec: LayoutSpec?
     let selectAllOnBeginEditing: Bool
-    
-    @State private var resolvedSections: [DynamicFormSection]?
-    @State private var isLoading: Bool
-    
-    // Initialize with cached hints if available (synchronous check)
-    // Flow: optional hint → file/cache → default
+    /// Hints read at init. Nil when a code-provided layoutSpec wins or there is no model name.
+    private let hintsResult: DataHintsResult?
+
     init(
         fields: [DynamicFormField],
         hints: EnhancedPresentationHints,
         modelName: String?,
         layoutSpec: LayoutSpec?,
-        selectAllOnBeginEditing: Bool
+        selectAllOnBeginEditing: Bool,
+        hintsRegistry: DataHintsRegistry = .standard
     ) {
         self.fields = fields
         self.hints = hints
         self.modelName = modelName
         self.layoutSpec = layoutSpec
         self.selectAllOnBeginEditing = selectAllOnBeginEditing
-        
-        // Step 1: If code provides hint (layoutSpec), use it synchronously
-        if layoutSpec != nil {
-            self._resolvedSections = State(initialValue: FormSectionResolution.resolve(
-                fields: fields,
-                layoutSpec: layoutSpec,
-                hintsResult: nil
-            ))
-            self._isLoading = State(initialValue: false)
-            return
-        }
-        
-        // Step 2: If no code hint, try file/cache synchronously
-        if let modelName = modelName,
-           let cachedHints = DataHintsRegistry.getCachedHints(for: modelName) {
-            let sections = FormSectionResolution.resolve(
-                fields: fields,
-                layoutSpec: nil,
-                hintsResult: cachedHints
-            )
-            if !cachedHints.sectionLayouts.isEmpty {
-                self._resolvedSections = State(initialValue: sections)
-                self._isLoading = State(initialValue: false)
-                return
-            }
-        }
-        
-        // Step 3: If file/cache not available, will need async loading or use default
-        // If modelName provided but not cached, load async
-        // If no modelName, will use default (handled in loadSections)
-        self._resolvedSections = State(initialValue: nil)
-        self._isLoading = State(initialValue: modelName != nil) // Only loading if we have a modelName
-    }
-    
-    // Cache initial sections to avoid recreating on every body evaluation
-    private var initialSections: [DynamicFormSection]? {
-        if layoutSpec != nil {
-            return FormSectionResolution.resolve(
-                fields: fields,
-                layoutSpec: layoutSpec,
-                hintsResult: nil
-            )
-        }
-        
-        // If resolved sections are already set (from cached hints), use them
-        if let resolved = resolvedSections {
-            return resolved
-        }
-        
-        // If no async work needed, return default sections immediately
-        if modelName == nil {
-            return FormSectionResolution.resolve(
-                fields: fields,
-                layoutSpec: nil,
-                hintsResult: nil
-            )
-        }
-        
-        // Need to load hints asynchronously
-        return nil
-    }
-    
-    var body: some View {
-        Group {
-            if let sections = initialSections {
-                // Fast path: No async work needed, render immediately
-                createFormView(with: sections)
-            } else if isLoading {
-                // Slow path: Need to load hints asynchronously
-                ProgressView()
-                    .task {
-                        await loadSections()
-                    }
-            } else if let sections = resolvedSections {
-                createFormView(with: sections)
-            } else {
-                createFormView(with: FormSectionResolution.resolve(
-                    fields: fields,
-                    layoutSpec: nil,
-                    hintsResult: nil
-                ))
-            }
-        }
-    }
-    
-    @MainActor
-    private func loadSections() async {
-        let hintsResult: DataHintsResult?
-        if layoutSpec != nil {
-            hintsResult = nil
-        } else if let modelName = modelName {
-            hintsResult = await globalDataHintsRegistry.loadHintsResult(for: modelName)
+
+        // A code-provided layoutSpec takes precedence, so its hints file is never read.
+        if layoutSpec == nil, let modelName {
+            self.hintsResult = hintsRegistry.loadHintsResultSynchronously(for: modelName)
         } else {
-            hintsResult = nil
+            self.hintsResult = nil
         }
-        resolvedSections = FormSectionResolution.resolve(
+    }
+
+    var body: some View {
+        createFormView(with: FormSectionResolution.resolve(
             fields: fields,
             layoutSpec: layoutSpec,
             hintsResult: hintsResult
-        )
-        isLoading = false
+        ))
     }
     
     // MARK: - Form View Creation
