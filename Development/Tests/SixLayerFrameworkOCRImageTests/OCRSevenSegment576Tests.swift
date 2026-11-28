@@ -1289,6 +1289,26 @@ struct OCRSevenSegment576Tests {
         #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
+    /// TEMP PROBE (#600): reads every pump photo at several deskew settings.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)),
+        arguments: OCRSevenSegment576Tests.pumpPhotos
+    )
+    func probePump(_ photoPath: String) throws {
+        let photo = Self.sevenSegmentFixtures.appendingPathComponent(photoPath)
+        let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        var lines = "== \(photoPath) \(image.width)x\(image.height)\n"
+        for degrees in [0.0, 3.0] {
+            let clock = ContinuousClock()
+            let started = clock.now
+            let result = SevenSegmentOCR.decode(cgImage: image, deskewMaximumDegrees: degrees, localizeDigitPanel: true)
+            let elapsed = started.duration(to: clock.now)
+            lines += "deskew \(degrees) \(elapsed): [\(result.extractedText.replacingOccurrences(of: "\n", with: " | "))] conf \(result.confidence) panel \(String(describing: result.chosenPanelRect))\n"
+        }
+        let name = photoPath.replacingOccurrences(of: "/", with: "_")
+        try lines.write(toFile: "/tmp/600-probe-\(name).txt", atomically: true, encoding: .utf8)
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
