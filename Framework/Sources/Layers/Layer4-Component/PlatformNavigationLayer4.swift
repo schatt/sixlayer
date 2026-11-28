@@ -198,7 +198,7 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
     }
 
     private func widthTaskID(_ w: CGFloat) -> Int {
-        Int((w * 100).rounded(.towardZero))
+        platformNavigationWidthTaskID(w)
     }
 
     @ViewBuilder
@@ -237,6 +237,11 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
             )
         }
     }
+}
+
+/// Non-trapping width → task ID mapping (#734). Stub until green.
+func platformNavigationWidthTaskID(_ w: CGFloat) -> Int {
+    0
 }
 
 public extension View {
