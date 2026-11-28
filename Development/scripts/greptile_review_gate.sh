@@ -76,7 +76,7 @@ while :; do
     SHA="$(gh pr view "$PR" --json headRefOid -q .headRefOid)"
     STATE="$(greptile_check_state "$SHA")"
     case "$STATE" in
-        "completed success"|"completed neutral") break ;;
+        "completed success") break ;;
         completed\ *)
             echo "✗ Greptile review ended '${STATE#completed }' on ${SHA:0:9}; re-run it (e.g. comment @greptileai) and retry" >&2
             exit 2
