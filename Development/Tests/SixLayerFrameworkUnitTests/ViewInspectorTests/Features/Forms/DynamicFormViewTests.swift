@@ -2665,7 +2665,7 @@ open class DynamicFormViewTests: BaseTestClass {
         )
         #expect(
             !expectsNamedCompliance(hiddenView, named: "SubmitButton"),
-            "showsSubmitButton false must omit SubmitButton (#640)"
+            "showsSubmitButton false must omit SubmitButton (#640) \(hiddenFormSubmitDiagnostic(hiddenView))"
         )
         #expect(
             expectsBatchOCRButton(hiddenView, configuration: hidden),
