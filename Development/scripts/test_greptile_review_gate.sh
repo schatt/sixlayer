@@ -169,6 +169,13 @@ threads true > "$FIX/threads.json"
 run_gate
 assert_eq "$RC" "2" "paginated thread list is rejected, not assumed clean"
 
+# 10b. Neutral conclusion is not a pass: only "success" proves a completed review.
+new_case neutral
+check_runs completed neutral "$SHA" > "$FIX/check_runs.json"
+threads false > "$FIX/threads.json"
+run_gate
+assert_eq "$RC" "2" "neutral Greptile check is not a pass (fail closed)"
+
 # 11. Usage error.
 set +e
 PATH="$WORK/bin:$PATH" bash "$GATE" >/dev/null 2>&1
