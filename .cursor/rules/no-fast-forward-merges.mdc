@@ -10,7 +10,8 @@ alwaysApply: true
 ## **MANDATORY**
 
 - **Never** fast-forward `next`, `main`, or other shared integration branches when landing `wip/` / `done/` work.
-- **Always** use an explicit merge commit:
+- **Issue-linked work** lands on `next` with an explicit `--no-ff` merge (default), or through a PR only when the user opts in at landing time. On the PR path, merge with `gh pr merge <pr> --merge` (never `--squash` / `--rebase`); a following `git pull --ff-only origin next` only brings down the merge node GitHub created. See [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc) → Worklist closure.
+- **Anything else landed locally** (non-issue integration, e.g. `next` → `main` for a release) uses an explicit merge commit:
 
 ```bash
 git checkout next
@@ -36,4 +37,4 @@ A merge commit keeps the integration graph readable: `git log --merges`, bisect,
 
 ## **Related**
 
-- Issue landing: [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc) (merge `wip/` → `next`, then rename to `done/`)
+- Issue landing: [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc) (`--no-ff` merge `wip/` → `next` by default, or PR + Greptile gate if the user opts in, then rename to `done/`)
