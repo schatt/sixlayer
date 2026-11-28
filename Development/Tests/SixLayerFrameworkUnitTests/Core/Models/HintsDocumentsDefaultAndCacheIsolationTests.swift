@@ -69,8 +69,14 @@ struct HintsDocumentsDefaultAndCacheIsolationTests {
         try writeHintsFile(["total": ["ocrHints": ["from-a"]]], named: name, in: folderA)
         try writeHintsFile(["total": ["ocrHints": ["from-b"]]], named: name, in: folderB)
 
-        let registryA = DataHintsRegistry(loader: FileBasedDataHintsLoader(searchDirectories: [folderA]))
-        let registryB = DataHintsRegistry(loader: FileBasedDataHintsLoader(searchDirectories: [folderB]))
+        let registryA = DataHintsRegistry(
+            loader: FileBasedDataHintsLoader(searchDirectories: [folderA]),
+            cachePolicy: .inMemory
+        )
+        let registryB = DataHintsRegistry(
+            loader: FileBasedDataHintsLoader(searchDirectories: [folderB]),
+            cachePolicy: .inMemory
+        )
 
         await registryA.preloadHints(for: name)
 
