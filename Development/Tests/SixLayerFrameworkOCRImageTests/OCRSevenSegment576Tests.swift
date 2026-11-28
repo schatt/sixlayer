@@ -1711,6 +1711,44 @@ struct OCRSevenSegment576Tests {
         #expect(lines[1].filter(\.isNumber).contains("740"), "gallons row [\(lines[1])] of [\(result.extractedText)]")
     }
 
+    /// TEMPORARY #708 diagnostic: prints how the real build reads IMG_7641 at
+    /// several scales and crops. Remove before landing.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.ppgGradeWindows7641Photo))
+    )
+    func diag708RealFrameReads() throws {
+        let photo = URL(fileURLWithPath: Self.ppgGradeWindows7641Photo)
+        let opened = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        func read(_ label: String, _ image: CGImage?, localize: Bool = false) {
+            guard let image else { print("DIAG708 \(label): nil image"); return }
+            let started = Date()
+            let result = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: localize)
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            print("DIAG708 \(label) [\(image.width)x\(image.height) localize=\(localize) \(seconds)s]: "
+                + "\(result.extractedText.debugDescription) conf \(result.confidence) panel \(String(describing: result.chosenPanelRect))")
+        }
+        func normalizedCrop(_ image: CGImage, _ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> CGImage? {
+            let w = Double(image.width)
+            let h = Double(image.height)
+            return image.cropping(to: CGRect(x: x0 * w, y: y0 * h, width: (x1 - x0) * w, height: (y1 - y0) * h).integral)
+        }
+        print("DIAG708 opened \(opened.width)x\(opened.height)")
+        // Hand crops from the opened (full-resolution) image, as measured on the 768x1024 preview.
+        read("lcd hand crop (full-res)", normalizedCrop(opened, 225.0 / 768, 95.0 / 1024, 470.0 / 768, 225.0 / 1024))
+        read("unleaded hand crop (full-res)", normalizedCrop(opened, 184.0 / 768, 750.0 / 1024, 250.0 / 768, 786.0 / 1024))
+        read("plus hand crop (full-res)", normalizedCrop(opened, 330.0 / 768, 750.0 / 1024, 394.0 / 768, 786.0 / 1024))
+        read("premium hand crop (full-res)", normalizedCrop(opened, 476.0 / 768, 750.0 / 1024, 540.0 / 768, 786.0 / 1024))
+        for box in [(1200, 1600), (2400, 3200)] {
+            guard let fitted = fitIntoBox(opened, width: box.0, height: box.1) else { continue }
+            let regions = SevenSegmentOCR.digitPanelRegions(in: fitted)
+            print("DIAG708 regions at \(box.0)x\(box.1): \(regions)")
+            if let region = regions.first {
+                read("finder crop at \(box.0)x\(box.1)", fitted.cropping(to: region.integral))
+            }
+            read("whole frame at \(box.0)x\(box.1)", fitted, localize: true)
+        }
+    }
+
     /// IMG_7641 through the production opener, fitted like CarManager's frame.
     private func realPumpFrame7641() throws -> CGImage {
         let photo = URL(fileURLWithPath: Self.ppgGradeWindows7641Photo)
