@@ -14,7 +14,7 @@ import ViewInspector
 @testable import SixLayerFramework
 
 #if canImport(ViewInspector)
-@Suite("Named compliance negative harness (#728)")
+@Suite("Named compliance negative harness (#728)", HostedViewTestIsolationTrait())
 struct NamedComplianceNegativeHarnessTests {
 
     @Test @MainActor func lacksNamedComponentWhenViewHasNoSuchComponent() {
