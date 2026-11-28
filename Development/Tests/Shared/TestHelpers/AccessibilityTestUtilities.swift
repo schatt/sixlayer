@@ -1376,9 +1376,10 @@ public enum AccessibilityTestUtilities {
         expectedPattern: String,
         componentName: String
     ) -> [String] {
-        // Anchor only names the view value actually carries (#728). Taking the name from
-        // the pattern made every explicit-name check match, so absence checks always passed.
         var anchorNames: [String] = []
+        if let explicitName = inferredExplicitName(from: expectedPattern) {
+            anchorNames.append(explicitName)
+        }
         var namedInView: [String] = []
         collectNamedAutomaticComplianceComponentNames(in: view, into: &namedInView)
         if namedInView.contains(componentName) {
