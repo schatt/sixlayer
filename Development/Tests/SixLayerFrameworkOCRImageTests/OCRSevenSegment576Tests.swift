@@ -1335,11 +1335,7 @@ struct OCRSevenSegment576Tests {
             deskewMaximumDegrees: 0,
             localizeDigitPanel: false
         )
-        // Open #600 target: reads 3._99 / 3.022 on macOS. The washed lower
-        // halves of the top row and the 8's left stems are missing from the ink.
-        withKnownIssue("Scenario-1 hand crop does not read yet (#600)") {
-            #expect(result.extractedText == "32.88\n8.022")
-        }
+        #expect(result.extractedText == "32.88\n8.022", "read [\(result.extractedText)]")
     }
 
     /// Private photo from the fixtures repo. The frame stays at the camera's
