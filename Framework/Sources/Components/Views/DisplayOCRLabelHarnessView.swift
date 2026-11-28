@@ -258,13 +258,14 @@ public struct DisplayOCRLabelHarnessView: View {
     }
 
     private func commitROI(_ normalized: CGRect) {
-        guard normalized.width > 0.002, normalized.height > 0.002 else { return }
+        guard let clipped = DisplayOCRLabelHarness.clampedToImage(normalized),
+              clipped.width > 0.002, clipped.height > 0.002 else { return }
         switch drawMode {
         case .panel:
-            draft.setPanel(normalized)
+            draft.setPanel(clipped)
             statusMessage = "Panel ROI set"
         case .row:
-            draft.addRowBox(normalized)
+            draft.addRowBox(clipped)
             statusMessage = "Row ROI added (\(draft.rows.count))"
         }
     }
