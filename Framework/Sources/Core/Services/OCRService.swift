@@ -147,7 +147,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     /// Hints source for `.hints`-driven extraction (#714). Default matches pre-injection behavior.
     private let hintsLoader: DataHintsLoader
 
-    public init(hintsLoader: DataHintsLoader = FileBasedDataHintsLoader()) {
+    public init(hintsLoader: DataHintsLoader = FileBasedDataHintsLoader.standard) {
         self.hintsLoader = hintsLoader
     }
 
