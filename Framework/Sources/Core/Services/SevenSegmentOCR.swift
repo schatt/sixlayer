@@ -335,6 +335,7 @@ public enum SevenSegmentOCR {
         // row is not treated as a fragment. A sealed `88` is the whole
         // panel and the search must not replace it.
         let cropDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+        var frameSearchReplaced = false
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
