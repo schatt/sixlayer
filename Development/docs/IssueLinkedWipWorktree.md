@@ -34,25 +34,39 @@ Refs #280"
 git push all HEAD   # pushes current wip branch
 ```
 
-## Land on `next` (primary clone)
+## Land on `next` (PR + Greptile gate)
+
+Issue-linked work lands on `next` **only through a pull request**. Do not merge `wip/` into `next` locally.
 
 When the `wip/` branch is ready:
 
 1. Merge `next` into `wip/` (worktree), push.
 2. **Run Quality Check (`/2` skill) on the `wip/` tip** — paste the five-header verdicts in the **agent chat** and post a standalone **`## Quality Check`** issue comment (GitHub alone is not enough; do not title the GitHub comment `/2` — #657); fix all in-scope findings on that same `wip/` **before** the next step. Do not land and Quality Check later.
-3. Only then merge into `next`:
+3. Open the PR from the worktree:
 
 ```bash
-cd /path/to/sixlayer          # primary clone
-git checkout next
-git pull all next
-git merge --no-ff wip/280-agent-wip-worktree-checklist -m "Merge wip/280-agent-wip-worktree-checklist
+gh pr create --base next --head wip/280-agent-wip-worktree-checklist \
+  --title "<issue title>" --body-file <file with: Resolves #280, Quality Check link, test result>
+```
 
-Refs #280"
+4. Clear the **Greptile review gate** (#723). The script waits for the *Greptile Review* check on the PR's current head SHA, then fails on any unresolved Greptile review thread:
+
+```bash
+Development/scripts/greptile_review_gate.sh <pr>   # 0 pass, 1 unresolved findings, 2 absent/pending/failed, 3 usage
+```
+
+   Fix or answer every thread (reply, then resolve), push, and re-run. Each push is re-reviewed. Triage rules are in `github-issue-workflow.mdc` → **Greptile review gate**.
+5. Merge the PR with a merge commit, then sync the primary clone and the other remotes:
+
+```bash
+gh pr merge <pr> --merge            # never --squash / --rebase; no --delete-branch (retire handles it)
+cd /path/to/sixlayer                # primary clone
+git checkout next
+git pull --ff-only origin next      # brings down the merge commit GitHub created
 git push all next
 ```
 
-Then follow **Worklist closure** in `github-issue-workflow.mdc`: `Development/scripts/retire_wip_branch.sh <slug>` (publish `done/` to remotes, delete remote `wip/`, remove the worktree, delete the unused local `done/` branch), then final issue comment + close.
+Then follow **Worklist closure** in `github-issue-workflow.mdc`: `Development/scripts/retire_wip_branch.sh <slug>` (publish `done/` to remotes, delete remote `wip/`, remove the worktree, delete the unused local `done/` branch), then final issue comment + close. Retire only **after** the PR is merged.
 
 ## Remove the worktree (after merge + rename)
 
