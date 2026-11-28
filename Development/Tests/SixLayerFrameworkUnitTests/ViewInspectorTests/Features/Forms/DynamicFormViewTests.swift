@@ -149,7 +149,7 @@ open class DynamicFormViewTests: BaseTestClass {
     @MainActor
     private func expectsRenderedNamedCompliance<V: View>(_ view: V, named: String) -> Bool {
         runWithTaskLocalConfig {
-            testComponentComplianceSinglePlatform(
+            AccessibilityTestUtilities.testComponentComplianceSinglePlatform(
                 view,
                 expectedPattern: "*\(named)*",
                 platform: .iOS,
