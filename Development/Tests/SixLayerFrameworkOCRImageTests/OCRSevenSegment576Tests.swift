@@ -201,6 +201,52 @@ struct OCRSevenSegment576Tests {
         #expect(!SevenSegmentOCR.legacyOutweighsLattice(ones, latticeText: "18"))
     }
 
+    /// After a whole-frame search replaces the crop read, a legacy read that
+    /// ties the lattice must not win: its boxes are crop-relative, while the
+    /// searched glyphs are frame-normalized against the whole frame (#724).
+    @Test func frameSearchReplacementReturnsTheLatticeReadAlone() {
+        let cropBox = CGRect(x: 0.5, y: 0.5, width: 0.4, height: 0.4)
+        let frameBox = CGRect(x: 0.15, y: 0.6, width: 0.2, height: 0.06)
+        let legacyFragment = OCRRecognizedText(text: "32.88", boundingBox: cropBox, confidence: 1, role: .segment)
+        let legacy = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            boundingBoxes: [cropBox],
+            textTypes: [.number: "32.88"],
+            recognizedTexts: [legacyFragment]
+        )
+        func cell(_ ch: Character, x: Double) -> SevenSegmentLatticeReader.Cell {
+            SevenSegmentLatticeReader.Cell(character: ch, confidence: 1, minX: x, minY: 0, maxX: x + 10, maxY: 20)
+        }
+        let latticeRows: [[SevenSegmentLatticeReader.Cell]] = [
+            [cell("3", x: 0), cell("2", x: 12), cell(".", x: 24), cell("8", x: 36), cell("8", x: 48)]
+        ]
+        let lattice = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            boundingBoxes: [frameBox],
+            textTypes: [.number: "32.88"],
+            recognizedTexts: [OCRRecognizedText(text: "32.88", boundingBox: frameBox, confidence: 1, role: .segment)]
+        )
+        #expect(SevenSegmentLatticeReader.isConfident(latticeRows))
+        // Control: with no frame search, the tied legacy read keeps its boxes.
+        let crop = SevenSegmentOCR.chooseLegacyOrLattice(
+            fragments: [[legacyFragment]],
+            legacy: legacy,
+            lattice: lattice,
+            latticeRows: latticeRows
+        )
+        #expect(crop.boundingBoxes == [cropBox], "control boxes \(crop.boundingBoxes)")
+        let searched = SevenSegmentOCR.chooseLegacyOrLattice(
+            fragments: [[legacyFragment]],
+            legacy: legacy,
+            lattice: lattice,
+            latticeRows: latticeRows,
+            frameSearchReplaced: true
+        )
+        #expect(searched.boundingBoxes == [frameBox], "boxes \(searched.boundingBoxes)")
+    }
+
     /// A sealed panel that really holds two digits: the whole-frame search
     /// after the short read must not replace it.
     @Test func shortConfidentReadSurvivesTheFrameSearch() {
