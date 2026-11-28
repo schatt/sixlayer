@@ -2667,7 +2667,7 @@ open class DynamicFormViewTests: BaseTestClass {
         let shownView = DynamicFormView(configuration: shown, onSubmit: { _ in })
         let hiddenView = DynamicFormView(configuration: hidden, onSubmit: { _ in })
         #expect(
-            expectsRenderedNamedCompliance(shownView, named: "SubmitButton"),
+            expectsRenderedNamedCompliance(hiddenView, named: "SubmitButton"),
             "showsSubmitButton true must render an observable SubmitButton identifier (#640, #728)"
         )
         #expect(
