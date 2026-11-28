@@ -197,10 +197,6 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
         }
     }
 
-    private func widthTaskID(_ w: CGFloat) -> Int {
-        platformNavigationWidthTaskID(w)
-    }
-
     @ViewBuilder
     private func shellContent(
         presentation: NavigationLayoutCompactPresentation,
