@@ -674,6 +674,20 @@ struct OCRSevenSegment576Tests {
         #expect(decode(tilted, maximum: 6).extractedText == "31.25")
     }
 
+    /// #600: the chosen tilt is reported on the result. Deskew off means no tilt.
+    @Test func decodeReportsNoTiltWhenDeskewIsOff() {
+        let image = SegmentPanel.render(rows: [atoms("31.25")])
+        #expect(decode(image, maximum: 0).deskewDegrees == 0)
+    }
+
+    /// #600: a tilted panel reports a whole-degree tilt inside the caller maximum.
+    @Test func decodeReportsTheTiltItChoseWithinTheMaximum() {
+        let tilted = SegmentPanel.render(rows: [atoms("31.25")], tiltDegrees: 3)
+        let degrees = decode(tilted, maximum: 3).deskewDegrees
+        #expect(degrees != nil)
+        #expect((-3...3).contains(degrees ?? 99))
+    }
+
     @Test func quarterTurnStillReadsTheDigits() {
         // The scenario 1 crop stores the LCD on its side. A few degrees of
         // deskew cannot stand that up.
