@@ -1738,7 +1738,7 @@ struct OCRSevenSegment576Tests {
         read("unleaded hand crop (full-res)", normalizedCrop(opened, 184.0 / 768, 750.0 / 1024, 250.0 / 768, 786.0 / 1024))
         read("plus hand crop (full-res)", normalizedCrop(opened, 330.0 / 768, 750.0 / 1024, 394.0 / 768, 786.0 / 1024))
         read("premium hand crop (full-res)", normalizedCrop(opened, 476.0 / 768, 750.0 / 1024, 540.0 / 768, 786.0 / 1024))
-        for box in [(1200, 1600), (2400, 3200)] {
+        for box in [(1200, 1600)] {
             guard let fitted = fitIntoBox(opened, width: box.0, height: box.1) else { continue }
             let regions = SevenSegmentOCR.digitPanelRegions(in: fitted)
             print("DIAG708 regions at \(box.0)x\(box.1): \(regions)")
