@@ -239,9 +239,10 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
     }
 }
 
-/// Non-trapping width → task ID mapping (#734). Stub until green.
+/// Non-trapping width → task ID mapping (#734). Truncates hundredths toward zero;
+/// NaN maps to 0; values outside `Int`'s range saturate (#711 policy).
 func platformNavigationWidthTaskID(_ w: CGFloat) -> Int {
-    0
+    Int(saturatingTruncating: Double(w) * 100) ?? 0
 }
 
 public extension View {
