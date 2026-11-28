@@ -135,7 +135,7 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
                 : NavigationSidebarProfile.textSidebar
             shellContent(presentation: presentation, availableWidth: width)
                 .environment(\.navigationSidebarRenderingProfile, renderingProfile)
-                .task(id: widthTaskID(width)) {
+                .task(id: platformNavigationWidthTaskID(width)) {
                     syncPersistedPresentationForWidth(width)
                 }
                 .onChange(of: columnVisibility.map { $0.wrappedValue }) { _, visibility in
