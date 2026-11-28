@@ -166,6 +166,9 @@ public protocol DataHintsLoader: Sendable {
 
 /// Loads .hints files from the bundle or filesystem
 public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendable {
+    /// Shared stateless production loader (#719 red-phase stub: same as the default init, which still reads Documents).
+    public static let standard = FileBasedDataHintsLoader()
+
     private let fileManager: FileManager
     private let bundle: Bundle
     private let searchDirectories: [URL]
@@ -709,10 +712,24 @@ public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendabl
 
 /// Global registry for loading data hints
 /// Since hints are immutable during execution, we use a shared cache for synchronous access
+/// How a ``DataHintsRegistry`` retains loaded hints (#719).
+public enum DataHintsCachePolicy: Sendable, Equatable {
+    /// No retained state: every load reads through the loader.
+    case none
+    /// The registry owns its cache; entries never leak to another registry.
+    case inMemory
+}
+
 public actor DataHintsRegistry {
     private var cache: [String: [String: FieldDisplayHints]] = [:]
     private var resultCache: [String: DataHintsResult] = [:]
     private let loader: DataHintsLoader
+
+    /// Cache policy for this registry (#719). Red-phase stub: stored but not yet honored.
+    public nonisolated let cachePolicy: DataHintsCachePolicy
+
+    /// Production registry: bundle-only loader with an in-memory cache (#719 red-phase stub: policy not yet set).
+    public static let standard = DataHintsRegistry(loader: FileBasedDataHintsLoader.standard)
     
     // Shared cache for synchronous access
     // File-based hints are immutable, so cached values are safe to access without actor isolation
@@ -732,8 +749,14 @@ public actor DataHintsRegistry {
     // Protects both sharedResultCache and hintsPreloaded
     nonisolated private static let preloadLock = NSLock()
     
-    public init(loader: DataHintsLoader = FileBasedDataHintsLoader()) {
+    public init(loader: DataHintsLoader = FileBasedDataHintsLoader(), cachePolicy: DataHintsCachePolicy = .none) {
         self.loader = loader
+        self.cachePolicy = cachePolicy
+    }
+
+    /// Synchronous read for the view-init path (#719). Red-phase stub: not implemented yet, returns no hints.
+    nonisolated public func loadHintsResultSynchronously(for modelName: String) -> DataHintsResult {
+        DataHintsResult()
     }
     
     /// Synchronously check if file-based hints are cached (nonisolated for fast access)
