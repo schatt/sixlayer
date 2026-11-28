@@ -185,6 +185,11 @@ public class InternationalizationService: ObservableObject {
     public func formatPercentage(_ number: Double) -> String {
         percentageFormatter.string(from: NSNumber(value: number)) ?? "\(Int(number * 100))%"
     }
+
+    /// Non-formatter fallback for `formatPercentage` (#733). Stub until green.
+    static func percentageFallbackText(_ number: Double) -> String {
+        ""
+    }
     
     /// Format a number as currency
     /// - Parameters:
