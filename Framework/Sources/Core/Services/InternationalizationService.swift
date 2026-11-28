@@ -183,12 +183,15 @@ public class InternationalizationService: ObservableObject {
     /// - Parameter number: The number to format (0.0 to 1.0)
     /// - Returns: Formatted percentage string
     public func formatPercentage(_ number: Double) -> String {
-        percentageFormatter.string(from: NSNumber(value: number)) ?? "\(Int(number * 100))%"
+        percentageFormatter.string(from: NSNumber(value: number)) ?? InternationalizationService.percentageFallbackText(number)
     }
 
-    /// Non-formatter fallback for `formatPercentage` (#733). Stub until green.
+    /// Non-formatter fallback for `formatPercentage` (#733). Non-finite input renders an
+    /// em dash; finite input saturates rather than trapping on `Int(Double)`.
     static func percentageFallbackText(_ number: Double) -> String {
-        ""
+        guard number.isFinite else { return "\u{2014}%" }
+        let percent = Int(saturatingTruncating: number * 100) ?? 0
+        return "\(percent)%"
     }
     
     /// Format a number as currency
