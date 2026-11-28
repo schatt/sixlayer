@@ -546,7 +546,7 @@ private struct VisualizationRecommendationRow: View {
             Spacer()
             
             platformVStackContainer(alignment: .trailing) {
-                Text("\(Int(recommendation.confidence * 100))%")
+                Text(platformPercentText(recommendation.confidence))
                     .font(.caption)
                     .fontWeight(.bold)
                     .foregroundColor(.blue)
