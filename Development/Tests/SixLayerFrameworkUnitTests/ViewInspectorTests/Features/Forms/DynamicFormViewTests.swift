@@ -2656,7 +2656,7 @@ open class DynamicFormViewTests: BaseTestClass {
             "showsSubmitButton true must expose SubmitButton compliance (#640)"
         )
         #expect(
-            !expectsNamedCompliance(hiddenView, named: "SubmitButton"),
+            expectsNamedAbsence(hiddenView, named: "SubmitButton"),
             "showsSubmitButton false must omit SubmitButton (#640)"
         )
         #expect(
