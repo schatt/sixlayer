@@ -60,4 +60,35 @@ struct DisplayOCRPanelLocator706Tests {
         // Intersection 0.25×0.25; union 0.25+0.25-0.0625 = 0.4375 → IoU = 1/7
         #expect(abs(a.iou(b) - (0.0625 / 0.4375)) < 0.000_001)
     }
+
+    // #724: a located region is only usable when it is mostly inside the frame.
+    @Test func usableRegionKeepsInsideRegionsAndClampsEdgeOverhang() {
+        let inside = DisplayOCRPanelLocator.usableRegion(
+            CGRect(x: 10, y: 20, width: 100, height: 50), imageWidth: 200, imageHeight: 200
+        )
+        #expect(inside == CGRect(x: 10, y: 20, width: 100, height: 50))
+
+        let overhang = DisplayOCRPanelLocator.usableRegion(
+            CGRect(x: -5, y: 0, width: 105, height: 50), imageWidth: 200, imageHeight: 200
+        )
+        #expect(overhang == CGRect(x: 0, y: 0, width: 100, height: 50))
+    }
+
+    @Test func usableRegionRejectsMostlyOffFrameAndMissingRegions() {
+        // The #724 repro: half of this region lies off the 1200×1600 frame.
+        let mostlyOff = DisplayOCRPanelLocator.usableRegion(
+            CGRect(x: -165, y: -70, width: 458, height: 320), imageWidth: 1200, imageHeight: 1600
+        )
+        #expect(mostlyOff == nil)
+
+        let beyondFrame = DisplayOCRPanelLocator.usableRegion(
+            CGRect(x: 300, y: 300, width: 10, height: 10), imageWidth: 200, imageHeight: 200
+        )
+        #expect(beyondFrame == nil)
+
+        let empty = DisplayOCRPanelLocator.usableRegion(
+            CGRect(x: 10, y: 10, width: 0, height: 50), imageWidth: 200, imageHeight: 200
+        )
+        #expect(empty == nil)
+    }
 }
