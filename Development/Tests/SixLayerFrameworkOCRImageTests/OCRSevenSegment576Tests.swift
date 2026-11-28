@@ -1289,6 +1289,25 @@ struct OCRSevenSegment576Tests {
         #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
+    /// TEMP PROBE (#600): decode every pump photo serially at deskew 3 and log tilts.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)))
+    func probeTilt() throws {
+        try? FileManager.default.removeItem(atPath: "/tmp/600-tilt.txt")
+        for photoPath in Self.pumpPhotos {
+            let tagURL = URL(fileURLWithPath: "/tmp/600-tilt.txt")
+            if !FileManager.default.fileExists(atPath: tagURL.path) {
+                FileManager.default.createFile(atPath: tagURL.path, contents: nil)
+            }
+            let tagHandle = try FileHandle(forWritingTo: tagURL)
+            tagHandle.seekToEndOfFile()
+            tagHandle.write(Data("== \(photoPath)\n".utf8))
+            try tagHandle.close()
+            let photo = Self.sevenSegmentFixtures.appendingPathComponent(photoPath)
+            let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+            _ = SevenSegmentOCR.decode(cgImage: image, deskewMaximumDegrees: 3, localizeDigitPanel: true)
+        }
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
