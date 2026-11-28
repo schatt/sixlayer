@@ -81,6 +81,12 @@ struct DisplayOCRPanelLocator706Tests {
         )
         #expect(mostlyOff == nil)
 
+        // Boundary: 91% inside is still a panel. Only mostly-off regions are dropped.
+        let mostlyInside = DisplayOCRPanelLocator.usableRegion(
+            CGRect(x: -10, y: 0, width: 110, height: 100), imageWidth: 200, imageHeight: 200
+        )
+        #expect(mostlyInside == CGRect(x: 0, y: 0, width: 100, height: 100))
+
         let beyondFrame = DisplayOCRPanelLocator.usableRegion(
             CGRect(x: 300, y: 300, width: 10, height: 10), imageWidth: 200, imageHeight: 200
         )
