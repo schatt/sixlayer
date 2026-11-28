@@ -288,6 +288,24 @@ public enum SevenSegmentOCR {
         localizeDigitPanel: Bool = false,
         panelLocator: DisplayOCRPanelLocator? = nil
     ) -> OCRResult {
+        decode(
+            cgImage: cgImage,
+            deskewMaximumDegrees: deskewMaximumDegrees,
+            localizeDigitPanel: localizeDigitPanel,
+            panelLocator: panelLocator,
+            isExtraPanel: false
+        )
+    }
+
+    /// `isExtraPanel` marks a crop that is itself a localized panel (#708): it
+    /// is enlarged like the chosen panel when small, without a second search.
+    private static func decode(
+        cgImage: CGImage,
+        deskewMaximumDegrees: Double,
+        localizeDigitPanel: Bool,
+        panelLocator: DisplayOCRPanelLocator?,
+        isExtraPanel: Bool
+    ) -> OCRResult {
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(extractedText: "", confidence: 0)
         }
@@ -314,6 +332,9 @@ public enum SevenSegmentOCR {
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
         gray = gray.trimmingUniformMargin()
+        if chosenPanelPixels != nil || isExtraPanel {
+            gray = gray.upscaled(toLongEdge: smallPanelTargetLongEdge)
+        }
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
         let upright = GrayBuffer.deskew(gray, maximumDegrees: deskewMaximumDegrees)
@@ -377,7 +398,13 @@ public enum SevenSegmentOCR {
         let chosenAnalysisEdge = lastDecodeAnalysisLongEdge
         let additional = additionalPanelPixels.compactMap { rect -> (rect: CGRect, result: OCRResult)? in
             guard let crop = cgImage.cropping(to: rect.integral) else { return nil }
-            let read = decode(cgImage: crop, deskewMaximumDegrees: deskewMaximumDegrees, localizeDigitPanel: false)
+            let read = decode(
+                cgImage: crop,
+                deskewMaximumDegrees: deskewMaximumDegrees,
+                localizeDigitPanel: false,
+                panelLocator: nil,
+                isExtraPanel: true
+            )
             return read.extractedText.isEmpty ? nil : (rect, read)
         }
         lastDecodeAnalysisLongEdge = chosenAnalysisEdge
@@ -1792,6 +1819,36 @@ struct GrayBuffer {
                 if wasInk { inkOnRight = true }
             }
         }
+    }
+
+    /// Bilinear enlargement so the long edge reaches `target`; larger buffers
+    /// are returned unchanged. Thin glyph strokes in a small crop survive the
+    /// mask and lattice readers only once they are a few pixels wide (#708).
+    func upscaled(toLongEdge target: Int) -> GrayBuffer {
+        let longest = max(width, height)
+        guard longest > 0, longest < target else { return self }
+        let scale = Double(target) / Double(longest)
+        let newW = max(1, Int((Double(width) * scale).rounded()))
+        let newH = max(1, Int((Double(height) * scale).rounded()))
+        let maxX = width - 1
+        let maxY = height - 1
+        var output = [UInt8](repeating: 0, count: newW * newH)
+        for y in 0..<newH {
+            let sourceY = min(Double(maxY), max(0, (Double(y) + 0.5) / scale - 0.5))
+            let y0 = Int(sourceY)
+            let y1 = min(maxY, y0 + 1)
+            let fy = sourceY - Double(y0)
+            for x in 0..<newW {
+                let sourceX = min(Double(maxX), max(0, (Double(x) + 0.5) / scale - 0.5))
+                let x0 = Int(sourceX)
+                let x1 = min(maxX, x0 + 1)
+                let fx = sourceX - Double(x0)
+                let top = Double(pixels[y0 * width + x0]) * (1 - fx) + Double(pixels[y0 * width + x1]) * fx
+                let bottom = Double(pixels[y1 * width + x0]) * (1 - fx) + Double(pixels[y1 * width + x1]) * fx
+                output[y * newW + x] = UInt8((top * (1 - fy) + bottom * fy).rounded())
+            }
+        }
+        return GrayBuffer(pixels: output, width: newW, height: newH)
     }
 
     func fitted(maxSide: Int) -> GrayBuffer {
