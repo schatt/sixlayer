@@ -622,3 +622,8 @@ private struct DataQualityAssessmentView: View {
         }
     }
 }
+
+/// Data-quality headline text for a 0...1 score (#725). STUB for the #725 red run.
+func dataQualityPercentText(_ score: Double?) -> String {
+    ""
+}
