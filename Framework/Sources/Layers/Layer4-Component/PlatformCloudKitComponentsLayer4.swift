@@ -241,7 +241,7 @@ public func platformCloudKitStatusBadge_L4(service: CloudKitService) -> some Vie
 // MARK: - Accessibility summaries (Issue #169)
 
 private func cloudKitProgressAccessibilitySummary(progress: Double, status: CloudKitSyncStatus?) -> String {
-    let percent = Int((progress * 100).rounded(.towardZero))
+    let percent = platformWholeNumberText(progress * 100)
     // Avoid ASCII `.` in strings passed to automaticCompliance: localizeAccessibilityLabel treats
     // any substring with `.` as a potential localization key (Issue #169).
     if let status {
