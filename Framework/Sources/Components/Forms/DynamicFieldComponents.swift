@@ -1788,16 +1788,23 @@ public struct DynamicRangeField: View {
         self.formState = formState
     }
 
-    /// STUB for the #710 red run: wrong-valued so the new tests fail at runtime.
-    static func sliderValue(stored: String?, defaultValue: String?) -> Double { -1 }
+    /// The slider's value (0...100). Non-finite or unparsable text is 0, and finite values are
+    /// clamped to the slider's range, so the value is always safe to display or convert (#710).
+    static func sliderValue(stored: String?, defaultValue: String?) -> Double {
+        guard let text = stored ?? defaultValue,
+              let parsed = Double(text), parsed.isFinite else { return 0 }
+        return Swift.min(Swift.max(parsed, 0), 100)
+    }
 
-    /// STUB for the #710 red run.
-    static func accessibilityValue(for value: Double) -> String { "" }
+    /// Accessibility value for the slider; shares the whole-number rule with the gauge (#710).
+    static func accessibilityValue(for value: Double) -> String {
+        "\(platformWholeNumberText(value)) percent"
+    }
 
     public var body: some View {
         platformVStackContainer(alignment: .leading) {
             let sliderValue = Binding(
-                get: { Double((formState.getValue(for: field.id) as String?) ?? field.defaultValue ?? "0") ?? 0 },
+                get: { Self.sliderValue(stored: formState.getValue(for: field.id) as String?, defaultValue: field.defaultValue) },
                 set: { formState.setValue(String($0), for: field.id) }
             )
             #if os(tvOS)
@@ -1806,13 +1813,13 @@ public struct DynamicRangeField: View {
                 .progressViewStyle(.linear)
                 .automaticCompliance(
                     identifierElementType: "Slider",
-                    accessibilityValue: "\(Int(sliderValue.wrappedValue)) percent"
+                    accessibilityValue: Self.accessibilityValue(for: sliderValue.wrappedValue)
                 )
             #else
             Slider(value: sliderValue, in: 0...100)
                 .automaticCompliance(
                     identifierElementType: "Slider",
-                    accessibilityValue: "\(Int(sliderValue.wrappedValue)) percent"  // Issue #165: Current value with range context
+                    accessibilityValue: Self.accessibilityValue(for: sliderValue.wrappedValue)  // Issue #165: Current value with range context
                 )
             #endif
         }
