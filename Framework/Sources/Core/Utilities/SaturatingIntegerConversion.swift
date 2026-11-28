@@ -25,3 +25,15 @@ extension FixedWidthInteger {
         }
     }
 }
+
+extension Double {
+    /// The finite number `text` parses to, or `nil` if it is absent, unparsable, NaN, or infinite.
+    ///
+    /// `Double(String)` accepts "nan" and "inf", which later trap `Int(_:)` conversions and
+    /// `ClosedRange` construction. Metadata and stored form text go through this so every
+    /// control applies the same rule (#562, #710).
+    static func finite(parsing text: String?) -> Double? {
+        guard let text, let value = Double(text), value.isFinite else { return nil }
+        return value
+    }
+}
