@@ -158,7 +158,7 @@ private struct BarcodeInfoView: View {
                 Spacer()
                 
                 if configuration.showConfidenceIndicators {
-                    Text("\(Int(barcode.confidence * 100))%")
+                    Text(platformPercentText(Double(barcode.confidence)))
                         .font(.caption)
                         .foregroundColor(confidenceColor(barcode.confidence))
                 }
