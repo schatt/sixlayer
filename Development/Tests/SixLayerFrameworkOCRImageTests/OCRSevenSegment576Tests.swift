@@ -1286,7 +1286,7 @@ struct OCRSevenSegment576Tests {
         let read = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true).extractedText
         let rows = Set(read.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") })
         let missing = expected.filter { !rows.contains($0) }
-        #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
+        #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
     /// `seven-segment/` in the private fixtures repo.
