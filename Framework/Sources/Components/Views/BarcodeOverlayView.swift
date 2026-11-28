@@ -91,7 +91,7 @@ public struct BarcodeOverlayView: View {
             
             // Show confidence score
             if configuration.showConfidenceIndicators && result.hasBarcodes {
-                let confidencePercent = Int(result.confidence * 100)
+                let confidencePercent = platformWholeNumberText(Double(result.confidence) * 100)
                 Text(i18n.localizedString(for: "SixLayerFramework.barcode.confidence", arguments: [String(confidencePercent)]))
                     .font(.caption)
                     .foregroundColor(confidenceColor(result.confidence))
