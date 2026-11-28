@@ -167,7 +167,8 @@ public protocol DataHintsLoader: Sendable {
 
 /// Loads .hints files from the bundle or filesystem
 public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendable {
-    /// Shared stateless production loader (#719 red-phase stub: same as the default init, which still reads Documents).
+    /// Shared stateless production loader (#719). Bundle-only: apps that keep `.hints` files elsewhere
+    /// (e.g. Documents) opt in with `searchDirectories`.
     public static let standard = FileBasedDataHintsLoader()
 
     private let fileManager: FileManager
@@ -216,7 +217,8 @@ public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendabl
     // MARK: - Private Helpers
 
     /// `.hints` candidate URLs in precedence order (#714):
-    /// injected `searchDirectories` → bundle `Hints/` → bundle root → Documents `Hints/`.
+    /// injected `searchDirectories` → bundle `Hints/` → bundle root. The user's Documents folder is
+    /// never searched implicitly (#715/#719); pass it in `searchDirectories` to opt in.
     /// Empty when `modelName` could escape a folder.
     private func candidateHintsURLs(for modelName: String) -> [URL] {
         guard Self.isSafeHintsName(modelName) else { return [] }
@@ -227,9 +229,6 @@ public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendabl
         }
         if let url = bundle.url(forResource: modelName, withExtension: "hints") {
             urls.append(url)
-        }
-        if let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
-            urls.append(documentsURL.appendingPathComponent("Hints").appendingPathComponent(fileName))
         }
         return urls
     }
