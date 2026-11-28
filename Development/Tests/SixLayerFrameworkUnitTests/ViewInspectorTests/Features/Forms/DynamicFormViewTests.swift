@@ -145,6 +145,21 @@ open class DynamicFormViewTests: BaseTestClass {
         }
     }
 
+    /// Presence check on the rendered tree only (#728): declared `.automaticCompliance` names do not count.
+    @MainActor
+    private func expectsRenderedNamedCompliance<V: View>(_ view: V, named: String) -> Bool {
+        runWithTaskLocalConfig {
+            testComponentComplianceSinglePlatform(
+                view,
+                expectedPattern: "*\(named)*",
+                platform: .iOS,
+                componentName: named,
+                recordFailureIssues: false,
+                includeSyntheticSignals: false
+            )
+        }
+    }
+
     @MainActor
     private func expectsBatchOCRButton<V: View>(_ view: V, configuration: DynamicFormConfiguration) -> Bool {
         guard !configuration.getOCREnabledFields().isEmpty else { return false }
