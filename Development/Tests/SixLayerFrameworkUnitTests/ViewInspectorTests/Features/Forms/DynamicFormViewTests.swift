@@ -2693,7 +2693,7 @@ open class DynamicFormViewTests: BaseTestClass {
         let hiddenHasSubmit = expectsNamedCompliance(hiddenView, named: "SubmitButton")
         #expect(
             !hiddenHasSubmit,
-            "showsSubmitButton false must omit SubmitButton (#640) \(hiddenFormSubmitDiagnostic(hiddenView)) \(sharedConfigSubmitDiagnostic())"
+            "showsSubmitButton false must omit SubmitButton (#640) \(hiddenFormSubmitDiagnostic(hiddenView)) \(sharedConfigSubmitDiagnostic()) \(hiddenFormSignalSample(hiddenView))"
         )
         #expect(
             expectsBatchOCRButton(hiddenView, configuration: hidden),
