@@ -193,6 +193,22 @@ open class DynamicFormViewTests: BaseTestClass {
             .filter { $0.localizedCaseInsensitiveContains("submit") }
         return "SHARED submitLines=\(lines.count) \(lines.prefix(12).joined(separator: " | "))"
     }
+    /// Diagnostic (#728): the compliance helper's collected signals for a view.
+    /// A pattern that cannot match forces the helper to print every signal.
+    @MainActor
+    private func hiddenFormSignalSample<V: View>(_ view: V) -> String {
+        runWithTaskLocalConfig {
+            var diagnostic: String?
+            _ = testComponentComplianceSinglePlatform(
+                view,
+                expectedPattern: "*NoSuchComponentForDiagnostic*",
+                platform: .iOS,
+                componentName: "NoSuchComponentForDiagnostic",
+                diagnostic: &diagnostic
+            )
+            return "SIGNALS \(diagnostic ?? "none")"
+        }
+    }
     #endif
 
     @Test @MainActor func testDynamicFormViewRendersTitleAndSectionsAndSubmitButton() async {
