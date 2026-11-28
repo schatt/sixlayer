@@ -12,6 +12,21 @@ import Testing
 @Suite("ResponsiveLayout (#469)")
 struct ResponsiveLayoutUnitTests {
 
+    // MARK: - Non-finite and zero inputs (#726)
+
+    @Test func gridColumns_zeroMinWidthYieldsOneColumn() {
+        #expect(ResponsiveLayout.gridColumns(for: 900, minWidth: 0).count == 1)
+    }
+
+    @Test func gridColumns_nanMinWidthYieldsOneColumn() {
+        #expect(ResponsiveLayout.gridColumns(for: 900, minWidth: .nan).count == 1)
+    }
+
+    @Test func gridColumns_nonFiniteWidthYieldsOneColumn() {
+        #expect(ResponsiveLayout.gridColumns(for: .nan, minWidth: 300).count == 1)
+        #expect(ResponsiveLayout.gridColumns(for: .infinity, minWidth: 300).count == 1)
+    }
+
     @Test func gridColumns_countsFromWidthOverMinWidth() {
         let columns = ResponsiveLayout.gridColumns(for: 900, minWidth: 300)
         #expect(columns.count == 3)

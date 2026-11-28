@@ -132,7 +132,11 @@ public extension View {
 // MARK: - Responsive Layout
 public struct ResponsiveLayout {
     static func gridColumns(for width: CGFloat, minWidth: CGFloat = 300) -> [GridItem] {
-        let count = max(1, Int(width / minWidth))
+        // Non-finite or non-positive inputs have no meaningful column count: show one column (#726).
+        guard width.isFinite, minWidth.isFinite, minWidth > 0 else {
+            return [GridItem(.flexible())]
+        }
+        let count = max(1, Int(saturatingTruncating: Double(width / minWidth)) ?? 1)
         return Array(repeating: GridItem(.flexible()), count: count)
     }
 
