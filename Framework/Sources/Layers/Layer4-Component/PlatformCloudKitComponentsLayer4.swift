@@ -273,7 +273,7 @@ private func cloudKitServiceStatusAccessibilitySummary(service: CloudKitService)
     let sync = cloudKitSyncStatusAccessibilitySummary(service.syncStatus)
     var parts = ["CloudKit service status", account, sync]
     if case .syncing = service.syncStatus {
-        let p = Int((service.syncProgress * 100).rounded(.towardZero))
+        let p = platformWholeNumberText(service.syncProgress * 100)
         parts.append("Progress \(p) percent")
     }
     if service.queuedOperationCount > 0 {
