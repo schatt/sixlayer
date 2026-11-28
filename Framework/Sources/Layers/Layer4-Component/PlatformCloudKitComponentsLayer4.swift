@@ -75,7 +75,7 @@ public func platformCloudKitProgress_L4(
         }
         
         ProgressView(value: progress) {
-            Text("\(Int(progress * 100))%")
+            Text(platformPercentText(progress))
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
