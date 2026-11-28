@@ -2062,12 +2062,6 @@ public enum AccessibilityTestUtilities {
                 return true
             }
 
-            if includeSyntheticSignals,
-               syntheticAutomaticComplianceIdentifiers(view: view, config: config)
-                .contains(where: { matchesExpectedPattern($0, expectedPattern: expectedPattern) }) {
-                return true
-            }
-
             #if os(watchOS)
             // UIKit hosting root is nil; ViewInspector often cannot enumerate Layer-4 composites on watchOS.
             // Do not call Issue.record here — Swift Testing treats recorded issues as failures even when we return true (#271).
