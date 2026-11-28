@@ -1268,9 +1268,8 @@ struct OCRSevenSegment576Tests {
     /// the app reads a library photo (panel search on). The sale panel's
     /// total and gallons in the photo's `expected_values.json` must come
     /// back as rows. (Price per gallon is on a separate grade window on
-    /// these pumps, not in the sale panel.) Photos that
-    /// do not read yet are known issues; one that starts reading fails here
-    /// until it leaves `pumpPhotosNotReadingYet`, so progress is kept.
+    /// these pumps, not in the sale panel.) A photo that does not read is a
+    /// failing test, not a known issue.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)),
         arguments: OCRSevenSegment576Tests.pumpPhotos
@@ -1287,13 +1286,7 @@ struct OCRSevenSegment576Tests {
         let read = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true).extractedText
         let rows = Set(read.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") })
         let missing = expected.filter { !rows.contains($0) }
-        if Self.pumpPhotosNotReadingYet.contains(photoPath) {
-            withKnownIssue("Pump photo \(photoPath) does not read yet (#600)") {
-                #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
-            }
-        } else {
-            #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
-        }
+        #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
     }
 
     /// `seven-segment/` in the private fixtures repo.
