@@ -450,6 +450,23 @@ public enum OCRLanguage: String, CaseIterable, Sendable {
 
 // MARK: - OCR Result
 
+/// The recognized segment a hints field was bound to (#720).
+///
+/// `text` and `boundingBox` are the raw segment as recognized, before decimal
+/// correction, range validation, or calculation groups.
+public struct OCRFieldSegment: Sendable, Equatable {
+    public let text: String
+    /// Same normalized, bottom-left-origin space as ``OCRRecognizedText/boundingBox`` for this decode.
+    /// On the localized digit-panel path that space is the panel crop, not the full frame.
+    /// Mapping to frame coordinates is tracked in #735.
+    public let boundingBox: CGRect
+
+    public init(text: String, boundingBox: CGRect) {
+        self.text = text
+        self.boundingBox = boundingBox
+    }
+}
+
 /// Result of OCR text recognition
 public struct OCRResult: Sendable {
     public let extractedText: String
@@ -481,6 +498,12 @@ public struct OCRResult: Sendable {
 
     /// Panel actually used for decode, in original-image normalized top-left coords (#677).
     public let chosenPanelRect: DisplayOCRNormalizedBox?
+
+    /// Hints field name to the recognized segment that produced it (#720).
+    /// Only fields bound to a printed label appear. Empty when the path has no segment rows.
+    /// May contain a field that range validation later removed from ``structuredData``;
+    /// each entry's text is the raw recognition, before decimal correction.
+    public let fieldSegments: [String: OCRFieldSegment]
     
     public init(
         extractedText: String,
@@ -497,7 +520,8 @@ public struct OCRResult: Sendable {
         recognizedTexts: [OCRRecognizedText] = [],
         isValid: Bool? = nil,
         validationReason: String? = nil,
-        chosenPanelRect: DisplayOCRNormalizedBox? = nil
+        chosenPanelRect: DisplayOCRNormalizedBox? = nil,
+        fieldSegments: [String: OCRFieldSegment] = [:]
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -512,6 +536,7 @@ public struct OCRResult: Sendable {
         self.uncategorizedExtractions = uncategorizedExtractions
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
+        self.fieldSegments = fieldSegments
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
@@ -536,7 +561,8 @@ public struct OCRResult: Sendable {
                 adjustedFields: adjustedFields,
                 uncategorizedExtractions: [],
                 isValid: false,
-                validationReason: "Confidence below threshold (\(threshold))"
+                validationReason: "Confidence below threshold (\(threshold))",
+                fieldSegments: [:]
             )
         }
     }
