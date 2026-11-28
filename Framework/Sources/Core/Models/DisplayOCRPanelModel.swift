@@ -38,9 +38,19 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         region(image)
     }
 
-    /// Stub for #724 (red phase): the real frame check is not written yet.
+    /// A located region clamped to the image, or nil when it is not finite or
+    /// less than three quarters of it lies inside the frame (#724). A model
+    /// region that is mostly off-frame cannot describe where the glyphs were read.
     static func usableRegion(_ region: CGRect, imageWidth: Int, imageHeight: Int) -> CGRect? {
-        nil
+        let values = [region.minX, region.minY, region.width, region.height]
+        guard values.allSatisfy(\.isFinite) else { return nil }
+        let area = region.width * region.height
+        guard area > 0 else { return nil }
+        let frame = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
+        let inside = region.intersection(frame)
+        guard !inside.isNull, inside.width > 0, inside.height > 0 else { return nil }
+        guard inside.width * inside.height >= 0.75 * area else { return nil }
+        return inside
     }
 
     /// Load a custom trained panel model for OCR. Pass the result as
