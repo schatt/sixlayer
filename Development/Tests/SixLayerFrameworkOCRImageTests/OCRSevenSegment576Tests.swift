@@ -1004,6 +1004,7 @@ struct OCRSevenSegment576Tests {
             PlatformImage(cgImage: panel(["31.25"])),
             context: context
         )
+        #expect(result.deskewDegrees != nil)
         #expect(service.visionTextRecognitionRequestCount > before)
         #expect(result.extractedText == "31.25")
         #expect(result.confidence == 1)
