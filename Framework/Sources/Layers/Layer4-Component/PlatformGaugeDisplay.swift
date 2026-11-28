@@ -21,9 +21,9 @@ func platformWholeNumberText(_ value: Double) -> String {
 }
 
 /// Whole-percent text for a 0...1 fraction (#726). Non-finite fractions show an em dash
-/// followed by `%`. Stub until green.
+/// followed by `%`. Reuses `platformWholeNumberText` so the NaN and rounding rules stay in one place.
 func platformPercentText(_ fraction: Double) -> String {
-    ""
+    platformWholeNumberText(fraction * 100) + "%"
 }
 
 /// Everything a gauge surface needs, resolved once so `platformGaugeInput` and
