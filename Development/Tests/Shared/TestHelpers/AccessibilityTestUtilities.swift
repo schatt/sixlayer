@@ -2029,7 +2029,9 @@ public enum AccessibilityTestUtilities {
             allSignals.append(contentsOf: viewInspectorIdentifiers)
             if let directIdentifier { allSignals.append(directIdentifier) }
             if let inspectButtonIdentifier { allSignals.append(inspectButtonIdentifier) }
-            allSignals.append(contentsOf: syntheticAutomaticComplianceIdentifiers(view: view, config: config))
+            if includeSyntheticSignals {
+                allSignals.append(contentsOf: syntheticAutomaticComplianceIdentifiers(view: view, config: config))
+            }
             var seenSignals = Set<String>()
             let uniqueSignals = allSignals.filter { seenSignals.insert($0).inserted }
             
