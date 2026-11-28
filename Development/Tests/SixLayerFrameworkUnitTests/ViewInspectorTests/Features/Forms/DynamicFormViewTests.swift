@@ -131,6 +131,20 @@ open class DynamicFormViewTests: BaseTestClass {
         }
     }
 
+    /// Absence check (#728): only hosted and debug-log identifiers count, so the
+    /// pattern's own component name cannot make a hidden component look present.
+    @MainActor
+    private func expectsNamedAbsence<V: View>(_ view: V, named: String) -> Bool {
+        runWithTaskLocalConfig {
+            AccessibilityTestUtilities.testComponentLacksMatchingIdentifier(
+                view,
+                expectedPattern: "*\(named)*",
+                platform: .iOS,
+                componentName: named
+            )
+        }
+    }
+
     @MainActor
     private func expectsBatchOCRButton<V: View>(_ view: V, configuration: DynamicFormConfiguration) -> Bool {
         guard !configuration.getOCREnabledFields().isEmpty else { return false }
