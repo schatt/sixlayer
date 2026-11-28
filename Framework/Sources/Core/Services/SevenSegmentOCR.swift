@@ -585,32 +585,16 @@ private struct GrayBuffer {
                 bestAngle = angle
             }
         }
-        // TEMP PROBE (#600): record the chosen tilt and its scores.
-        probeAppend("angle \(bestAngle) upright \(uprightScore) best \(bestScore)\n")
         if bestAngle == 0 || uprightScore * 100 >= bestScore * 98 {
             return turned
         }
         let tilted = turned.rotated(degrees: Double(bestAngle))
         // The loose mask can prefer a tilt that smears the digit rows back
         // together. Keep the upright crop when that tilt closes the core.
-        // TEMP PROBE (#600): record whether the core-stays-open veto fired.
-        probeAppend("veto turned \(coreStaysOpen(turned)) tilted \(coreStaysOpen(tilted))\n")
         if coreStaysOpen(turned), !coreStaysOpen(tilted) {
             return turned
         }
         return tilted
-    }
-
-    // TEMP PROBE (#600): append a line to /tmp/600-tilt.txt.
-    static func probeAppend(_ line: String) {
-        let path = "/tmp/600-tilt.txt"
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: path) else { return }
-        handle.seekToEndOfFile()
-        handle.write(Data(line.utf8))
-        try? handle.close()
     }
 
     /// Lowest cell confidence, how many digits, and the polarity read as ink
