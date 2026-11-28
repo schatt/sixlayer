@@ -402,7 +402,9 @@ public enum SevenSegmentOCR {
         latticeRows: [[SevenSegmentLatticeReader.Cell]],
         frameSearchReplaced: Bool = false
     ) -> OCRResult {
-        // #724 red phase: flag not yet honored.
+        // The whole-frame search read is frame-normalized. A legacy read from
+        // the crop would pair crop-relative boxes with the frame (#724).
+        if frameSearchReplaced { return lattice }
         // Legacy carries group spacing, commas, colons and unknown-cell
         // placeholders, so it stays when it is believable. Its photo output
         // is mostly "1", "_" and stray marks, sometimes at confidence 1.0, so
