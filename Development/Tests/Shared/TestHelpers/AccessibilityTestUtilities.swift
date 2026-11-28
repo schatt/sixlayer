@@ -1262,7 +1262,8 @@ public enum AccessibilityTestUtilities {
             expectedPattern: expectedPattern,
             platform: platform,
             componentName: componentName,
-            recordFailureIssues: false
+            recordFailureIssues: false,
+            includeSyntheticSignals: false
         )
     }
 
