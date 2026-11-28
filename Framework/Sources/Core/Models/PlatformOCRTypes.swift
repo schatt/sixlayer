@@ -481,6 +481,10 @@ public struct OCRResult: Sendable {
 
     /// Panel actually used for decode, in original-image normalized top-left coords (#677).
     public let chosenPanelRect: DisplayOCRNormalizedBox?
+
+    /// Tilt in whole degrees that deskew chose for the fragment reader (#600). Nil when no
+    /// seven-segment deskew ran. The lattice reader works on the un-deskewed crop.
+    public let deskewDegrees: Int?
     
     public init(
         extractedText: String,
@@ -497,7 +501,8 @@ public struct OCRResult: Sendable {
         recognizedTexts: [OCRRecognizedText] = [],
         isValid: Bool? = nil,
         validationReason: String? = nil,
-        chosenPanelRect: DisplayOCRNormalizedBox? = nil
+        chosenPanelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -512,6 +517,7 @@ public struct OCRResult: Sendable {
         self.uncategorizedExtractions = uncategorizedExtractions
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
+        self.deskewDegrees = deskewDegrees
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
