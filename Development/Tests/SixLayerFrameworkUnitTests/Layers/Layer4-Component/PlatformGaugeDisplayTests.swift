@@ -19,6 +19,24 @@ struct PlatformGaugeDisplayTests {
 
     private let emDash = "\u{2014}"
 
+    // MARK: - Whole-percent text (#726)
+
+    @Test func percentText_finiteFractionRoundsToWholePercent() {
+        #expect(platformPercentText(0.85) == "85%")
+        #expect(platformPercentText(0.0) == "0%")
+        #expect(platformPercentText(1.0) == "100%")
+    }
+
+    @Test func percentText_nonFiniteShowsEmDashAndPercent() {
+        #expect(platformPercentText(.nan) == "\(emDash)%")
+        #expect(platformPercentText(.infinity) == "\(emDash)%")
+        #expect(platformPercentText(-.infinity) == "\(emDash)%")
+    }
+
+    @Test func percentText_hugeFiniteFractionDoesNotTrap() {
+        #expect(platformPercentText(1e300).hasSuffix("%"))
+    }
+
     // MARK: - Whole-number text
 
     @Test func wholeNumberText_nonFiniteShowsEmDash() {
