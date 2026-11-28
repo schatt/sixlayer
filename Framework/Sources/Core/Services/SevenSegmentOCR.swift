@@ -385,10 +385,12 @@ public enum SevenSegmentOCR {
     private static func locatedPanel(_ region: CGRect?, in gray: GrayBuffer) -> (region: CGRect, crop: GrayBuffer)? {
         guard let region,
               let clamped = DisplayOCRPanelLocator.usableRegion(region, imageWidth: gray.width, imageHeight: gray.height),
-              let crop = gray.panelCrop(clamped),
-              let rows = FlatSevenSegment.read(crop),
-              rows.flatMap({ $0 }).contains(where: \.character.isNumber)
+              let crop = gray.panelCrop(clamped)
         else { return nil }
+        // Same lattice reader the decode uses, so "no digits" means the read
+        // itself finds none (the flat reader misses partial digit runs).
+        let rows = SevenSegmentLatticeReader.readRefined(pixels: crop.pixels, width: crop.width, height: crop.height)
+        guard rows.flatMap({ $0 }).contains(where: \.character.isNumber) else { return nil }
         return (clamped, crop)
     }
 
