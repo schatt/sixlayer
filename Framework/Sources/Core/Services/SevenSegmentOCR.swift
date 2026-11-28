@@ -281,10 +281,9 @@ public enum SevenSegmentOCR {
         /// Panel used for decode, in original-frame pixels (#677).
         var chosenPanelPixels: CGRect?
         if localizeDigitPanel {
-            let modelRegion = panelLocator?.panelRegion(in: cgImage)
-            if let modelRegion, let cropped = gray.panelCrop(modelRegion) {
-                chosenPanelPixels = modelRegion
-                gray = cropped
+            if let located = locatedPanel(panelLocator?.panelRegion(in: cgImage), in: gray) {
+                chosenPanelPixels = located.region
+                gray = located.crop
             } else if let region = gray.digitPanelBounds(), let cropped = gray.panelCrop(region) {
                 chosenPanelPixels = region
                 gray = cropped
@@ -343,6 +342,9 @@ public enum SevenSegmentOCR {
             if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
                 rows = located
                 lattice = result(located.map { [latticeFragment($0, width: frame.width, height: frame.height)] })
+                // The searched glyphs are normalized to the whole frame, so the
+                // reported panel must be the whole frame too (#724).
+                chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
             }
         }
         let picked = chooseLegacyOrLattice(
@@ -375,6 +377,19 @@ public enum SevenSegmentOCR {
             validationReason: picked.validationReason,
             chosenPanelRect: chosenPanelRect
         )
+    }
+
+    /// A located panel, clamped to the image and cropped, only when the crop
+    /// reads at least one digit (#724). A model region with no digits is no
+    /// region, so the classical finder runs and the region is not reported.
+    private static func locatedPanel(_ region: CGRect?, in gray: GrayBuffer) -> (region: CGRect, crop: GrayBuffer)? {
+        guard let region,
+              let clamped = DisplayOCRPanelLocator.usableRegion(region, imageWidth: gray.width, imageHeight: gray.height),
+              let crop = gray.panelCrop(clamped),
+              let rows = FlatSevenSegment.read(crop),
+              rows.flatMap({ $0 }).contains(where: \.character.isNumber)
+        else { return nil }
+        return (clamped, crop)
     }
 
     /// Legacy vs lattice pick after both reads. Testable seam for #667.
