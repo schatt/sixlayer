@@ -1980,7 +1980,8 @@ public enum AccessibilityTestUtilities {
         componentName: String,
         testHIGCompliance: Bool = true,
         exposeContentAccessibility: Bool = true,
-        recordFailureIssues: Bool = true
+        recordFailureIssues: Bool = true,
+        includeSyntheticSignals: Bool = true
     ) -> Bool {
         // Prefer task-local config when the test wrapped work in `runWithTaskLocalConfig`.
         // When @TaskLocal is unset, use the same resolution as the framework (`taskLocal ?? shared`).
