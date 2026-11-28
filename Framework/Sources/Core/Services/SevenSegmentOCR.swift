@@ -344,7 +344,6 @@ public enum SevenSegmentOCR {
                 lattice = result(located.map { [latticeFragment($0, width: frame.width, height: frame.height)] })
                 // The searched glyphs are normalized to the whole frame, so the
                 // reported panel must be the whole frame too (#724).
-                chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
             }
         }
         let picked = chooseLegacyOrLattice(
