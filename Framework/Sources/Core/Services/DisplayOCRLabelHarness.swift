@@ -78,6 +78,11 @@ public enum DisplayOCRLabelHarness {
         return try await service.processImage(cropped, context: context, strategy: strategy)
     }
 
+    /// STUB (TDD red): not implemented yet. Returns the rect unchanged.
+    public static func clampedToImage(_ normalized: CGRect) -> CGRect? {
+        normalized
+    }
+
     public static func rowTexts(from result: OCRResult) -> [String] {
         result.extractedText
             .split(separator: "\n", omittingEmptySubsequences: false)
