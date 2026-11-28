@@ -10,7 +10,8 @@ alwaysApply: true
 ## **MANDATORY**
 
 - **Never** fast-forward `next`, `main`, or other shared integration branches when landing `wip/` / `done/` work.
-- **Always** use an explicit merge commit:
+- **Issue-linked work lands via PR:** merge the PR on GitHub with a merge commit (`gh pr merge <pr> --merge`; never `--squash` / `--rebase`). That creates the merge node. Afterward `git pull --ff-only origin next` in the primary clone is correct: it only brings down the merge commit GitHub already created, not a feature branch’s commits. See [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc) → Worklist closure.
+- **Anything else landed locally** (non-issue integration, e.g. `next` → `main` for a release) uses an explicit merge commit:
 
 ```bash
 git checkout next
@@ -27,6 +28,7 @@ EOF
 
 - **Forbidden on integration branches:**
   - `git merge <branch>` without `--no-ff` when integrating feature/issue branches
+  - Locally merging an issue-linked `wip/` branch into `next` instead of using a PR
   - `git pull` / `git merge` outcomes that fast-forward `next` or `main` to absorb a feature branch’s commits without a merge node
   - Resetting `next` to a feature tip instead of merging (unless explicitly reverting a bad integration per user request)
 
@@ -36,4 +38,4 @@ A merge commit keeps the integration graph readable: `git log --merges`, bisect,
 
 ## **Related**
 
-- Issue landing: [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc) (merge `wip/` → `next`, then rename to `done/`)
+- Issue landing: [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc) (PR `wip/` → `next` with Greptile gate, merge commit, then rename to `done/`)
