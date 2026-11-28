@@ -131,12 +131,17 @@ public extension View {
 
 // MARK: - Responsive Layout
 public struct ResponsiveLayout {
+    /// Upper bound on columns from `gridColumns`, so a tiny `minWidth` or huge width cannot
+    /// request an unbounded `GridItem` array (#731).
+    static let maximumGridColumns = 24
+
     static func gridColumns(for width: CGFloat, minWidth: CGFloat = 300) -> [GridItem] {
         // Non-finite or non-positive inputs have no meaningful column count: show one column (#726).
         guard width.isFinite, minWidth.isFinite, minWidth > 0 else {
             return [GridItem(.flexible())]
         }
-        let count = max(1, Int(saturatingTruncating: Double(width / minWidth)) ?? 1)
+        let raw = Int(saturatingTruncating: Double(width / minWidth)) ?? 1
+        let count = min(maximumGridColumns, max(1, raw))
         return Array(repeating: GridItem(.flexible()), count: count)
     }
 
