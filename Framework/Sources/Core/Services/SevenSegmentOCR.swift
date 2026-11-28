@@ -346,13 +346,15 @@ public enum SevenSegmentOCR {
                 // The searched glyphs are normalized to the whole frame, so the
                 // reported panel must be the whole frame too (#724).
                 chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+                frameSearchReplaced = true
             }
         }
         let picked = chooseLegacyOrLattice(
             fragments: fragments,
             legacy: legacy,
             lattice: lattice,
-            latticeRows: rows
+            latticeRows: rows,
+            frameSearchReplaced: frameSearchReplaced
         )
         let chosenPanelRect = chosenPanelPixels.map {
             DisplayOCRNormalizedBox(
