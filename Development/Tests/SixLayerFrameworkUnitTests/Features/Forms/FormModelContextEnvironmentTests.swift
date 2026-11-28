@@ -61,13 +61,14 @@ struct FormModelContextEnvironmentTests {
 
     @Test @MainActor func typeOnlyFormDoesNotStoreModelContext() throws {
         let modelName = DataIntrospectionEngine.hintsModelName(for: FormModelContextProbe589.self)
-        let hintsURL = try writeFullyDeclarativeHints(modelName: modelName)
-        defer { try? FileManager.default.removeItem(at: hintsURL) }
+        let hintsFolder = try makeFullyDeclarativeHintsFolder(modelName: modelName)
+        defer { HintsTestFixtures.removeRoot(ofHintsFolder: hintsFolder) }
+        let registry = DataHintsRegistry(loader: FileBasedDataHintsLoader(searchDirectories: [hintsFolder]))
 
-        let analysis = DataIntrospectionEngine.analyzeFromType(FormModelContextProbe589.self)
+        let analysis = DataIntrospectionEngine.analyzeFromType(FormModelContextProbe589.self, hintsRegistry: registry)
         #expect(analysis != nil, "Probe must take the type-only form path")
 
-        let view = IntelligentFormView.generateForm(for: FormModelContextProbe589.self)
+        let view = IntelligentFormView.generateForm(for: FormModelContextProbe589.self, hintsRegistry: registry)
         #expect(
             viewTreeContainsTypeName(view, fragment: "TypeOnlyFormWrapper"),
             "Type-only generation did not build TypeOnlyFormWrapper"
@@ -105,28 +106,15 @@ struct FormModelContextEnvironmentTests {
     #endif
 }
 
-@MainActor
-private func writeFullyDeclarativeHints(modelName: String) throws -> URL {
-    let fileManager = FileManager.default
-    guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-        throw NSError(
-            domain: "FormModelContextEnvironmentTests",
-            code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Documents directory unavailable"]
-        )
-    }
-    let hintsDir = documentsURL.appendingPathComponent("Hints", isDirectory: true)
-    try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-    let url = hintsDir.appendingPathComponent("\(modelName).hints")
-    let json: [String: Any] = [
-        "title": [
-            "fieldType": "string",
-            "isOptional": false
-        ]
-    ]
-    let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted])
-    try data.write(to: url, options: .atomic)
-    return url
+/// Temp `Hints/` folder holding a fully declarative `{modelName}.hints` (never under Documents, #715).
+private func makeFullyDeclarativeHintsFolder(modelName: String) throws -> URL {
+    let folder = try HintsTestFixtures.makeHintsFolder()
+    try HintsTestFixtures.writeHints(
+        ["title": ["fieldType": "string", "isOptional": false]],
+        named: modelName,
+        in: folder
+    )
+    return folder
 }
 
 /// True when a stored `@Environment(\.modelContext)` is in the view value.
