@@ -135,7 +135,7 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
                 : NavigationSidebarProfile.textSidebar
             shellContent(presentation: presentation, availableWidth: width)
                 .environment(\.navigationSidebarRenderingProfile, renderingProfile)
-                .task(id: widthTaskID(width)) {
+                .task(id: platformNavigationWidthTaskID(width)) {
                     syncPersistedPresentationForWidth(width)
                 }
                 .onChange(of: columnVisibility.map { $0.wrappedValue }) { _, visibility in
@@ -197,10 +197,6 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
         }
     }
 
-    private func widthTaskID(_ w: CGFloat) -> Int {
-        Int((w * 100).rounded(.towardZero))
-    }
-
     @ViewBuilder
     private func shellContent(
         presentation: NavigationLayoutCompactPresentation,
@@ -237,6 +233,12 @@ private struct Layer4NestedSplitShellPresentationHost<Sidebar: View, Detail: Vie
             )
         }
     }
+}
+
+/// Non-trapping width → task ID mapping (#734). Truncates hundredths toward zero;
+/// NaN maps to 0; values outside `Int`'s range saturate (#711 policy).
+func platformNavigationWidthTaskID(_ w: CGFloat) -> Int {
+    Int(saturatingTruncating: Double(w) * 100) ?? 0
 }
 
 public extension View {
