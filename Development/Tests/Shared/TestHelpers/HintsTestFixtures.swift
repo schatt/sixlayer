@@ -49,6 +49,18 @@ enum HintsTestFixtures {
         return (hintsFolder.appendingPathComponent("\(uniqueModelName).hints"), uniqueModelName)
     }
 
+    /// Fresh fixture folder holding `{modelName}.hints` with one fully declarative `title` string field,
+    /// enough for the type-only form path (hints alone describe the model).
+    static func makeFullyDeclarativeHintsFolder(modelName: String) throws -> URL {
+        let folder = try makeHintsFolder()
+        try writeHints(
+            ["title": ["fieldType": "string", "isOptional": false]],
+            named: modelName,
+            in: folder
+        )
+        return folder
+    }
+
     /// Loader that searches only the fixture's own `Hints/` folder.
     static func loader(for fileURL: URL) -> FileBasedDataHintsLoader {
         FileBasedDataHintsLoader(searchDirectories: [fileURL.deletingLastPathComponent()])
