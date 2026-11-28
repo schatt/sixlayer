@@ -2048,7 +2048,8 @@ public enum AccessibilityTestUtilities {
                 return true
             }
 
-            if syntheticModifierIdentifiers(
+            if includeSyntheticSignals,
+               syntheticModifierIdentifiers(
                 view: view,
                 config: config,
                 expectedPattern: expectedPattern,
@@ -2059,7 +2060,8 @@ public enum AccessibilityTestUtilities {
                 return true
             }
 
-            if syntheticAutomaticComplianceIdentifiers(view: view, config: config)
+            if includeSyntheticSignals,
+               syntheticAutomaticComplianceIdentifiers(view: view, config: config)
                 .contains(where: { matchesExpectedPattern($0, expectedPattern: expectedPattern) }) {
                 return true
             }
