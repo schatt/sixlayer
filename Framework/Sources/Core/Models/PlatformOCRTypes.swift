@@ -456,7 +456,9 @@ public enum OCRLanguage: String, CaseIterable, Sendable {
 /// correction, range validation, or calculation groups.
 public struct OCRFieldSegment: Sendable, Equatable {
     public let text: String
-    /// Original-image normalized box, same coordinate space as ``OCRRecognizedText/boundingBox``.
+    /// Same normalized, bottom-left-origin space as ``OCRRecognizedText/boundingBox`` for this decode.
+    /// On the localized digit-panel path that space is the panel crop, not the full frame.
+    /// Mapping to frame coordinates is tracked in #735.
     public let boundingBox: CGRect
 
     public init(text: String, boundingBox: CGRect) {
