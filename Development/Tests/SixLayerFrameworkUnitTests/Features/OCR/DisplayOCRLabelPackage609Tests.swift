@@ -245,6 +245,46 @@ struct DisplayOCRLabelDraftSuggestions609Tests {
     }
 }
 
+@Suite("Display OCR label review follow-ups (#609)")
+struct DisplayOCRLabelReviewFollowUps609Tests {
+
+    @Test func repeatedDecodeWithPanelOnlyDoesNotDuplicateRows() {
+        var draft = DisplayOCRLabelDraft()
+        draft.setPanel(CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8))
+
+        _ = draft.applySuggestions(["32.88", "8.022"], requestGeneration: draft.generation)
+        _ = draft.applySuggestions(["32.88", "8.022"], requestGeneration: draft.generation)
+
+        #expect(draft.rows.map(\.text) == ["32.88", "8.022"])
+        #expect(draft.rows.allSatisfy { $0.box == nil })
+    }
+
+    @Test func redecodeKeepsUserEditOnBoxlessRow() {
+        var draft = DisplayOCRLabelDraft()
+        draft.setPanel(CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8))
+        _ = draft.applySuggestions(["32.88", "8.022"], requestGeneration: draft.generation)
+        draft.setText("mine", at: 0)
+
+        _ = draft.applySuggestions(["32.88", "8.022"], requestGeneration: draft.generation)
+
+        #expect(draft.rows.map(\.text) == ["mine", "8.022"])
+    }
+
+    @Test func roiDraggedPastImageEdgeIsClippedToImage() {
+        let dragged = CGRect(x: -0.2, y: 0.5, width: 0.5, height: 0.6)
+
+        let clipped = DisplayOCRLabelHarness.clampedToImage(dragged)
+
+        #expect(clipped == CGRect(x: 0, y: 0.5, width: 0.3, height: 0.5))
+    }
+
+    @Test func roiFullyOutsideImageIsRejected() {
+        let dragged = CGRect(x: 1.2, y: 0.1, width: 0.3, height: 0.2)
+
+        #expect(DisplayOCRLabelHarness.clampedToImage(dragged) == nil)
+    }
+}
+
 // MARK: - Helpers
 
 private final class RecordingOCRService: OCRServiceProtocol, @unchecked Sendable {
