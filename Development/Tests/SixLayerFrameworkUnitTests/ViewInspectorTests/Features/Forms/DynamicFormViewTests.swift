@@ -160,57 +160,8 @@ open class DynamicFormViewTests: BaseTestClass {
             }
         }
     }
-    /// Diagnostic (#728): hosted identifiers and debug-log lines mentioning
-    /// "submit" for a view that should have no SubmitButton.
-    @MainActor
-    private func hiddenFormSubmitDiagnostic<V: View>(_ view: V) -> String {
-        let isolated = TestSetupUtilities.makeIsolatedAccessibilityIdentifierConfig()
-        isolated.enableDebugLogging = true
-        isolated.clearDebugLog()
-        let ids: [String] = AccessibilityIdentifierConfig.$taskLocalConfig.withValue(isolated) {
-            let hosted = TestSetupUtilities.hostRootPlatformView(
-                view,
-                forceLayout: true,
-                accessibilityIdentifierConfig: isolated
-            )
-            return findAllAccessibilityIdentifiersFromPlatformView(hosted)
-        }
-        let submitIDs = ids.filter { $0.localizedCaseInsensitiveContains("submit") }
-        let logLines = isolated.getDebugLog()
-            .split(separator: "\n")
-            .filter { $0.localizedCaseInsensitiveContains("submit") }
-            .prefix(10)
-        return "DIAG ids(all=\(ids.count)) submitIDs=\(submitIDs) logSubmit=\(logLines.joined(separator: " | "))"
-    }
-
-    /// Diagnostic (#728): submit-related lines in the test's shared config log,
-    /// i.e. the log `expectsNamedCompliance` parses after its last call.
-    @MainActor
-    private func sharedConfigSubmitDiagnostic() -> String {
-        guard let config = testConfig else { return "SHARED no testConfig" }
-        let lines = config.getDebugLog()
-            .split(separator: "\n")
-            .filter { $0.localizedCaseInsensitiveContains("submit") }
-        return "SHARED submitLines=\(lines.count) \(lines.prefix(12).joined(separator: " | "))"
-    }
-    /// Diagnostic (#728): the compliance helper's collected signals for a view.
-    /// A pattern that cannot match forces the helper to print every signal.
-    @MainActor
-    private func hiddenFormSignalSample<V: View>(_ view: V) -> String {
-        runWithTaskLocalConfig {
-            var diagnostic: String?
-            _ = testComponentComplianceSinglePlatform(
-                view,
-                expectedPattern: "*NoSuchComponentForDiagnostic*",
-                platform: .iOS,
-                componentName: "NoSuchComponentForDiagnostic",
-                diagnostic: &diagnostic
-            )
-            return "SIGNALS \(diagnostic ?? "none")"
-        }
-    }
     #endif
-
+    
     @Test @MainActor func testDynamicFormViewRendersTitleAndSectionsAndSubmitButton() async {
         initializeTestConfig()
         // TDD: DynamicFormView should render:
@@ -2690,10 +2641,9 @@ open class DynamicFormViewTests: BaseTestClass {
             expectsNamedCompliance(shownView, named: "SubmitButton"),
             "showsSubmitButton true must expose SubmitButton compliance (#640)"
         )
-        let hiddenHasSubmit = expectsNamedCompliance(hiddenView, named: "SubmitButton")
         #expect(
-            !hiddenHasSubmit,
-            "showsSubmitButton false must omit SubmitButton (#640) \(hiddenFormSubmitDiagnostic(hiddenView)) \(sharedConfigSubmitDiagnostic()) \(hiddenFormSignalSample(hiddenView))"
+            !expectsNamedCompliance(hiddenView, named: "SubmitButton"),
+            "showsSubmitButton false must omit SubmitButton (#640)"
         )
         #expect(
             expectsBatchOCRButton(hiddenView, configuration: hidden),
