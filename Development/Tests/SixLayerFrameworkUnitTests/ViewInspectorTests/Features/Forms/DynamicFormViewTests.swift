@@ -131,6 +131,35 @@ open class DynamicFormViewTests: BaseTestClass {
         }
     }
 
+    /// Absence check (#728): only hosted and debug-log identifiers count, so the
+    /// pattern's own component name cannot make a hidden component look present.
+    @MainActor
+    private func expectsNamedAbsence<V: View>(_ view: V, named: String) -> Bool {
+        runWithTaskLocalConfig {
+            AccessibilityTestUtilities.testComponentLacksMatchingIdentifier(
+                view,
+                expectedPattern: "*\(named)*",
+                platform: .iOS,
+                componentName: named
+            )
+        }
+    }
+
+    /// Presence check on the rendered tree only (#728): declared `.automaticCompliance` names do not count.
+    @MainActor
+    private func expectsRenderedNamedCompliance<V: View>(_ view: V, named: String) -> Bool {
+        runWithTaskLocalConfig {
+            AccessibilityTestUtilities.testComponentComplianceSinglePlatform(
+                view,
+                expectedPattern: "*\(named)*",
+                platform: .iOS,
+                componentName: named,
+                recordFailureIssues: false,
+                includeSyntheticSignals: false
+            )
+        }
+    }
+
     @MainActor
     private func expectsBatchOCRButton<V: View>(_ view: V, configuration: DynamicFormConfiguration) -> Bool {
         guard !configuration.getOCREnabledFields().isEmpty else { return false }
@@ -2638,11 +2667,11 @@ open class DynamicFormViewTests: BaseTestClass {
         let shownView = DynamicFormView(configuration: shown, onSubmit: { _ in })
         let hiddenView = DynamicFormView(configuration: hidden, onSubmit: { _ in })
         #expect(
-            expectsNamedCompliance(shownView, named: "SubmitButton"),
-            "showsSubmitButton true must expose SubmitButton compliance (#640)"
+            expectsRenderedNamedCompliance(shownView, named: "SubmitButton"),
+            "showsSubmitButton true must render an observable SubmitButton identifier (#640, #728)"
         )
         #expect(
-            !expectsNamedCompliance(hiddenView, named: "SubmitButton"),
+            expectsNamedAbsence(hiddenView, named: "SubmitButton"),
             "showsSubmitButton false must omit SubmitButton (#640)"
         )
         #expect(
