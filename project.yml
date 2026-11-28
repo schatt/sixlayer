@@ -304,6 +304,47 @@ targets:
       - package: ViewInspector
         product: ViewInspector
 
+  # Real-photo OCR tests: labeled private fixtures, slow decodes (#729).
+  # Own schemes; not part of SLF-*-OCRImageTests.
+  SixLayerFrameworkOCRRealPhotoTests_iOS:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Development/Tests/Shared/TestHelpers
+      - path: Development/Tests/SixLayerFrameworkOCRRealPhotoTests
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.sixlayer.framework.ocr-real-photo-tests
+      SWIFT_VERSION: "6.0"
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited)
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGN_STYLE: Automatic
+      ENABLE_TESTING_SEARCH_PATHS: YES
+    dependencies:
+      - target: SixLayerFramework_iOS
+      - target: SixLayerViewInspectorTestKit_iOS
+      - package: ViewInspector
+        product: ViewInspector
+
+  SixLayerFrameworkOCRRealPhotoTests_macOS:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Development/Tests/Shared/TestHelpers
+      - path: Development/Tests/SixLayerFrameworkOCRRealPhotoTests
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.sixlayer.framework.ocr-real-photo-tests
+      SWIFT_VERSION: "6.0"
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited)
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGN_STYLE: Automatic
+      ENABLE_TESTING_SEARCH_PATHS: YES
+      DEAD_CODE_STRIPPING: YES
+    dependencies:
+      - target: SixLayerFramework_macOS
+      - target: SixLayerViewInspectorTestKit_macOS
+      - package: ViewInspector
+        product: ViewInspector
+
   # OCR image/decode tests — heavy panel/crop/lab suites (#692).
   # Not part of SLF-*-UnitTests; own schemes + release second gate.
   SixLayerFrameworkOCRImageTests_iOS:
@@ -849,6 +890,28 @@ schemes:
     test:
       targets:
         - name: SixLayerFrameworkOCRImageTests_iOS
+          parallelizable: true
+          randomExecutionOrder: true
+
+  SLF-iOS-RealPhotoTests:
+    build:
+      targets:
+        SixLayerFramework_iOS: all
+        SixLayerFrameworkOCRRealPhotoTests_iOS: all
+    test:
+      targets:
+        - name: SixLayerFrameworkOCRRealPhotoTests_iOS
+          parallelizable: true
+          randomExecutionOrder: true
+
+  SLF-macOS-RealPhotoTests:
+    build:
+      targets:
+        SixLayerFramework_macOS: all
+        SixLayerFrameworkOCRRealPhotoTests_macOS: all
+    test:
+      targets:
+        - name: SixLayerFrameworkOCRRealPhotoTests_macOS
           parallelizable: true
           randomExecutionOrder: true
 
