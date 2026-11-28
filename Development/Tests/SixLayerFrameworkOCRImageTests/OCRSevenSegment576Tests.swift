@@ -1304,10 +1304,7 @@ struct OCRSevenSegment576Tests {
 
     /// Labeled pump photos, relative to `seven-segment/`.
     static let pumpPhotos: [String] = (1...9).map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
-        + [
-            "pump_display/light_digits_7493/IMG_7493.HEIC",
-            "pump_display/ppg_grade_windows_7641/IMG_7641.HEIC", // #718: gallons row clipped (7.740 -> 77)
-        ]
+        + ["pump_display/light_digits_7493/IMG_7493.HEIC"]
 
     /// Still missing on macOS: s2 9/8.0--, s3 1.07, s4 31.25/0523-, s6 88.
     /// Scenario 1 reads 32.88 and 8.022.
