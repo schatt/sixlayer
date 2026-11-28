@@ -1299,12 +1299,6 @@ struct OCRSevenSegment576Tests {
     static let pumpPhotos: [String] = (1...9).map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
         + ["pump_display/light_digits_7493/IMG_7493.HEIC"]
 
-    /// Still missing on macOS: s2 9/8.0--, s3 1.07, s4 31.25/0523-, s6 88.
-    /// Scenario 1 reads 32.88 and 8.022.
-    static let pumpPhotosNotReadingYet: Set<String> = Set(
-        [2, 3, 4, 6].map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
-    )
-
     /// `Development/` for this checkout (`…/Tests/SixLayerFrameworkOCRImageTests/` → up 3).
     private static var developmentDirectory: URL {
         URL(fileURLWithPath: #filePath)
