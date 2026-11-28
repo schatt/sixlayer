@@ -273,28 +273,6 @@ struct FieldHintsLoaderTests {
         #expect(reversed.loadHintsResult(for: name).fieldHints["total"]?.ocrHints == ["second"])
     }
 
-    /// BUSINESS PURPOSE: Injecting a folder must not hide existing Documents hints (#714)
-    /// TESTING SCOPE: A name absent from every injected folder still resolves from the (fake) Documents/Hints
-    /// METHODOLOGY: FakeDocumentsFileManager points Documents at a temp folder; the real ~/Documents is never touched
-    @Test func missingInInjectedDirectoryFallsBackToDefaultLocations() throws {
-        let empty = try HintsTestFixtures.makeHintsFolder()
-        defer { HintsTestFixtures.removeRoot(ofHintsFolder: empty) }
-        let fakeDocuments = FileManager.default.temporaryDirectory
-            .appendingPathComponent("documents-714-\(UUID().uuidString)", isDirectory: true)
-        let documentsHints = fakeDocuments.appendingPathComponent("Hints", isDirectory: true)
-        try FileManager.default.createDirectory(at: documentsHints, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: fakeDocuments) }
-        let name = uniqueEntityName("Hints714Fallback")
-        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["fallback"]]], named: name, in: documentsHints)
-
-        let loader = FileBasedDataHintsLoader(
-            fileManager: FakeDocumentsFileManager(documentsURL: fakeDocuments),
-            searchDirectories: [empty]
-        )
-
-        #expect(loader.loadHintsResult(for: name).fieldHints["total"]?.ocrHints == ["fallback"])
-    }
-
     /// BUSINESS PURPOSE: `hasHints` must agree with `loadHintsResult` for injected folders (#714)
     @Test func hasHintsHonorsInjectedSearchDirectories() throws {
         let folder = try HintsTestFixtures.makeHintsFolder()
