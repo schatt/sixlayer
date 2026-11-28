@@ -61,7 +61,7 @@ struct FormModelContextEnvironmentTests {
 
     @Test @MainActor func typeOnlyFormDoesNotStoreModelContext() throws {
         let modelName = DataIntrospectionEngine.hintsModelName(for: FormModelContextProbe589.self)
-        let hintsFolder = try makeFullyDeclarativeHintsFolder(modelName: modelName)
+        let hintsFolder = try HintsTestFixtures.makeFullyDeclarativeHintsFolder(modelName: modelName)
         defer { HintsTestFixtures.removeRoot(ofHintsFolder: hintsFolder) }
         let registry = DataHintsRegistry(loader: FileBasedDataHintsLoader(searchDirectories: [hintsFolder]))
 
@@ -104,17 +104,6 @@ struct FormModelContextEnvironmentTests {
         #expect(context?.container === container)
     }
     #endif
-}
-
-/// Temp `Hints/` folder holding a fully declarative `{modelName}.hints` (never under Documents, #715).
-private func makeFullyDeclarativeHintsFolder(modelName: String) throws -> URL {
-    let folder = try HintsTestFixtures.makeHintsFolder()
-    try HintsTestFixtures.writeHints(
-        ["title": ["fieldType": "string", "isOptional": false]],
-        named: modelName,
-        in: folder
-    )
-    return folder
 }
 
 /// True when a stored `@Environment(\.modelContext)` is in the view value.
