@@ -182,6 +182,17 @@ open class DynamicFormViewTests: BaseTestClass {
             .prefix(10)
         return "DIAG ids(all=\(ids.count)) submitIDs=\(submitIDs) logSubmit=\(logLines.joined(separator: " | "))"
     }
+
+    /// Diagnostic (#728): submit-related lines in the test's shared config log,
+    /// i.e. the log `expectsNamedCompliance` parses after its last call.
+    @MainActor
+    private func sharedConfigSubmitDiagnostic() -> String {
+        guard let config = testConfig else { return "SHARED no testConfig" }
+        let lines = config.getDebugLog()
+            .split(separator: "\n")
+            .filter { $0.localizedCaseInsensitiveContains("submit") }
+        return "SHARED submitLines=\(lines.count) \(lines.prefix(12).joined(separator: " | "))"
+    }
     #endif
 
     @Test @MainActor func testDynamicFormViewRendersTitleAndSectionsAndSubmitButton() async {
