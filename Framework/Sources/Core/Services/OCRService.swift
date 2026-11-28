@@ -282,7 +282,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             textTypes: decoded.textTypes,
             language: context.language,
             recognizedTexts: merged,
-            chosenPanelRect: decoded.chosenPanelRect
+            chosenPanelRect: decoded.chosenPanelRect,
+            deskewDegrees: decoded.deskewDegrees
         )
         let pipeline = applyStructuredExtraction(
             from: base,
@@ -310,7 +311,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             adjustedFields: pipeline.adjustedFields,
             uncategorizedExtractions: uncategorized,
             recognizedTexts: merged,
-            chosenPanelRect: decoded.chosenPanelRect
+            chosenPanelRect: decoded.chosenPanelRect,
+            deskewDegrees: decoded.deskewDegrees
         )
     }
     
