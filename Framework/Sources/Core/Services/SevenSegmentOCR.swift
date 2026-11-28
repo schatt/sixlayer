@@ -158,6 +158,12 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
+    /// A localized panel crop shorter than this (long edge, pixels) is enlarged
+    /// before it is read (#708). A panel that fills a quarter of a 1200 px frame
+    /// is only ~350 px wide, and its glyph strokes are too thin for the mask and
+    /// lattice readers; the same crop at 2-4x reads cleanly.
+    static let smallPanelTargetLongEdge = 900
+
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
