@@ -1603,6 +1603,9 @@ struct OCRSevenSegment576Tests {
         let rect = try #require(result.chosenPanelRect)
         #expect(staysInsideUnitSquare(rect), "rect \(rect)")
         #expect(glyphsInside(rect, result: result), "rect \(rect) does not contain glyphs \(segmentBoxes(result))")
+        // The whole-frame search replaced the read, so its frame-normalized
+        // boxes are reported against the whole frame.
+        #expect(rect == DisplayOCRNormalizedBox(x: 0, y: 0, width: 1, height: 1), "rect \(rect)")
     }
 
     #if os(iOS) || os(macOS)
