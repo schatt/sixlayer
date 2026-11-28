@@ -574,30 +574,15 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
 
     // MARK: - Injected hints loader (#714)
 
-    /// Writes `{root}/Hints/{entity}.hints` and returns the Hints folder plus root for cleanup.
-    private func writeInjectedHints(
-        entity: String,
-        json: [String: Any]
-    ) throws -> (folder: URL, root: URL) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ocr-hints-714-\(UUID().uuidString)", isDirectory: true)
-        let folder = root.appendingPathComponent("Hints", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(withJSONObject: json)
-        try data.write(to: folder.appendingPathComponent("\(entity).hints"), options: .atomic)
-        return (folder, root)
-    }
-
     /// BUSINESS PURPOSE: OCR reads `ocrHints` from a host-supplied library folder, not only the bundle (#714)
     /// TESTING SCOPE: `loadHintsPatterns` uses the injected loader passed to `OCRService.init`
     @Test func injectedHintsLoaderSuppliesOCRPatterns() throws {
-        let entity = "OCRHints714Patterns_\(UUID().uuidString.prefix(8))"
-        let (folder, root) = try writeInjectedHints(entity: entity, json: [
+        let (fileURL, entity) = try HintsTestFixtures.writeHintsFile(modelName: "OCRHints714Patterns", json: [
             "total": ["ocrHints": ["grand total"]]
         ])
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { HintsTestFixtures.cleanup(fileURL) }
 
-        let service = OCRService(hintsLoader: FileBasedDataHintsLoader(searchDirectories: [folder]))
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
         let context = OCRContext(
             textTypes: [.price, .number],
             language: .english,
@@ -613,16 +598,15 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     /// TESTING SCOPE: Correction site reads ranges through the injected loader, end to end via `applyStructuredExtraction`
     /// METHODOLOGY: "8022" with range 0…100 corrects to 80.22 only when the injected range is visible
     @Test func injectedHintsExpectedRangeSteersDecimalPlacement() throws {
-        let entity = "OCRHints714Range_\(UUID().uuidString.prefix(8))"
-        let (folder, root) = try writeInjectedHints(entity: entity, json: [
+        let (fileURL, entity) = try HintsTestFixtures.writeHintsFile(modelName: "OCRHints714Range", json: [
             "gallons": [
                 "ocrHints": ["gallons"],
                 "expectedRange": ["min": 0.0, "max": 100.0]
             ]
         ])
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { HintsTestFixtures.cleanup(fileURL) }
 
-        let service = OCRService(hintsLoader: FileBasedDataHintsLoader(searchDirectories: [folder]))
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
         let context = OCRContext(
             textTypes: [.number],
             language: .english,
@@ -640,8 +624,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     /// BUSINESS PURPOSE: `calculationGroups` from a library hints file derive missing fields (#714)
     /// TESTING SCOPE: `applyCalculationGroups` reads groups through the injected loader
     @Test func injectedHintsCalculationGroupsDeriveMissingField() throws {
-        let entity = "OCRHints714Calc_\(UUID().uuidString.prefix(8))"
-        let (folder, root) = try writeInjectedHints(entity: entity, json: [
+        let (fileURL, entity) = try HintsTestFixtures.writeHintsFile(modelName: "OCRHints714Calc", json: [
             "pricePerGallon": ["ocrHints": ["price per gallon"]],
             "gallons": ["ocrHints": ["gallons"]],
             "totalCost": [
@@ -654,9 +637,9 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
                 ]]
             ]
         ])
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { HintsTestFixtures.cleanup(fileURL) }
 
-        let service = OCRService(hintsLoader: FileBasedDataHintsLoader(searchDirectories: [folder]))
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
         let context = OCRContext(
             textTypes: [.price, .number],
             language: .english,
