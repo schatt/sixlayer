@@ -38,6 +38,11 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         region(image)
     }
 
+    /// Stub for #724 (red phase): the real frame check is not written yet.
+    static func usableRegion(_ region: CGRect, imageWidth: Int, imageHeight: Int) -> CGRect? {
+        nil
+    }
+
     /// Load a custom trained panel model for OCR. Pass the result as
     /// `OCRContext.panelLocator`. Returns nil when the file is missing or
     /// is not a Core ML model — the caller then uses the classical finder.
