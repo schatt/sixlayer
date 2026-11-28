@@ -626,5 +626,5 @@ private struct DataQualityAssessmentView: View {
 /// Data-quality headline for a 0...1 score (#725). Scales before rounding, so 0.85 reads "85%";
 /// a missing score reads "0%"; NaN or infinity reads an em dash instead of trapping.
 func dataQualityPercentText(_ score: Double?) -> String {
-    platformWholeNumberText((score ?? 0) * 100) + "%"
+    platformPercentText(score ?? 0)
 }
