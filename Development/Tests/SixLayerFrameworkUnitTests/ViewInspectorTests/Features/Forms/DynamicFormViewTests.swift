@@ -160,8 +160,30 @@ open class DynamicFormViewTests: BaseTestClass {
             }
         }
     }
+    /// Diagnostic (#728): hosted identifiers and debug-log lines mentioning
+    /// "submit" for a view that should have no SubmitButton.
+    @MainActor
+    private func hiddenFormSubmitDiagnostic<V: View>(_ view: V) -> String {
+        let isolated = TestSetupUtilities.makeIsolatedAccessibilityIdentifierConfig()
+        isolated.enableDebugLogging = true
+        isolated.clearDebugLog()
+        let ids: [String] = AccessibilityIdentifierConfig.$taskLocalConfig.withValue(isolated) {
+            let hosted = TestSetupUtilities.hostRootPlatformView(
+                view,
+                forceLayout: true,
+                accessibilityIdentifierConfig: isolated
+            )
+            return findAllAccessibilityIdentifiersFromPlatformView(hosted)
+        }
+        let submitIDs = ids.filter { $0.localizedCaseInsensitiveContains("submit") }
+        let logLines = isolated.getDebugLog()
+            .split(separator: "\n")
+            .filter { $0.localizedCaseInsensitiveContains("submit") }
+            .prefix(10)
+        return "DIAG ids(all=\(ids.count)) submitIDs=\(submitIDs) logSubmit=\(logLines.joined(separator: " | "))"
+    }
     #endif
-    
+
     @Test @MainActor func testDynamicFormViewRendersTitleAndSectionsAndSubmitButton() async {
         initializeTestConfig()
         // TDD: DynamicFormView should render:
