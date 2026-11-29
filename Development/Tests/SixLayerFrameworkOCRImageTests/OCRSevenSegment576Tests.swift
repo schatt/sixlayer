@@ -261,10 +261,10 @@ struct OCRSevenSegment576Tests {
             rows: [atoms("32.88"), atoms("8.022")],
             solidGapWashVolumeOnly: true
         )
-        // The wash paints the volume gaps at ink level, decimal gap included,
-        // so that decimal is not in the pixels. Marks come only from what is
-        // seen; the decoder no longer guesses X.xxx (#661).
-        #expect(decode(image, maximum: 0).extractedText == "32.88\n8022")
+        // The wash paints the volume gaps at ink level, decimal gap included.
+        // The row drawn is 8.022, so 8.022 is the correct read. Do not weaken
+        // this to 8022 to match decoder output (#721).
+        #expect(decode(image, maximum: 0).extractedText == "32.88\n8.022")
     }
 
     @Test func onePixelOnADarkSegmentDoesNotChangeTheDigit() {
