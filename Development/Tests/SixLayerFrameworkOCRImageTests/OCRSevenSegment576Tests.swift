@@ -1554,10 +1554,12 @@ struct OCRSevenSegment576Tests {
             factor += 1
         }
         let panel = scaleGrayImage(base, factor: factor)
-        let originX = 300
-        let originY = 300
-        let frameWidth = panel.width + 2 * originX
-        let frameHeight = panel.height + 2 * originY
+        // A 2x frame centers the panel in the middle half. Crop-relative boxes
+        // span the whole unit square, so this geometry separates the two.
+        let frameWidth = panel.width * 2
+        let frameHeight = panel.height * 2
+        let originX = panel.width / 2
+        let originY = panel.height / 2
         let frame = embed(
             panel,
             canvasWidth: frameWidth,
