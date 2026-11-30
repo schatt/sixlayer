@@ -1249,6 +1249,9 @@ struct OCRSevenSegment576Tests {
 
     /// Digit step. The scanline through the upper stems is erased. The band
     /// reader looks a few pixels off that line and still sees the stem.
+    /// A digit's stem survives when the scanline row through it is empty. The
+    /// production read of that image must be the digit drawn, "8" (#721:
+    /// asserts production decode, not a searchPaths matrix cell).
     @Test func bandSampleReadsStemWhenTheScanlineRowIsEmpty() {
         let glyphY = 16
         let quarter = glyphY + SegmentPanel.cellH / 4
@@ -1256,12 +1259,7 @@ struct OCRSevenSegment576Tests {
             SegmentPanel.render(rows: [atoms("8")]),
             rows: (quarter - 2)..<(quarter + 3)
         )
-        let hits = SevenSegmentOCR.searchPaths(in: punched, deskewMaximumDegrees: 0)
-        let scan = hits.first { $0.frame == .wholeFrame && $0.rows == .allGaps && $0.digits == .scanline }
-        let band = hits.first { $0.frame == .wholeFrame && $0.rows == .allGaps && $0.digits == .bandSample }
-        #expect(scan?.text != "8")
-        #expect(band?.text == "8")
-        #expect((band?.exactDigitCount ?? 0) > (scan?.exactDigitCount ?? 0))
+        #expect(decode(punched, maximum: 0).extractedText == "8")
     }
 
     /// Every labeled pump photo in the private fixtures repo, read the way
