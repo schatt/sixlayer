@@ -1509,6 +1509,81 @@ struct OCRSevenSegment576Tests {
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
 
+    /// #735: boxes from a localized decode normalize to the whole photo, so
+    /// a consumer can draw them over the original frame. Crop-relative boxes
+    /// land outside the panel.
+    @Test func localizedSegmentBoxesNormalizeToTheWholeFrame() {
+        let panel = sealedBothRowsPanel()
+        let originX = 180
+        let originY = 420
+        let frameWidth = 1200
+        let frameHeight = 1600
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(result) == ["32.88", "8.022"])
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        let boxes = segmentBoxes(result)
+        #expect(boxes.count == 2)
+        for box in boxes {
+            #expect(
+                panelBox.insetBy(dx: -0.02, dy: -0.02).contains(CGPoint(x: box.midX, y: box.midY)),
+                "box \(box) outside panel \(panelBox)"
+            )
+        }
+    }
+
+    /// #735 on a crop past the analysis cap: the crop is fitted before the
+    /// rows are read, and the boxes still normalize to the whole frame.
+    @Test func localizedSegmentBoxesNormalizeAfterTheAnalysisFit() {
+        let base = sealedBothRowsPanel()
+        var factor = 2
+        while max(base.width, base.height) * factor <= SevenSegmentOCR.digitPanelAnalysisMaxSide {
+            factor += 1
+        }
+        let panel = scaleGrayImage(base, factor: factor)
+        let originX = 300
+        let originY = 300
+        let frameWidth = panel.width + 2 * originX
+        let frameHeight = panel.height + 2 * originY
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        let boxes = segmentBoxes(result)
+        #expect(!boxes.isEmpty)
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        for box in boxes {
+            #expect(
+                panelBox.insetBy(dx: -0.02, dy: -0.02).contains(CGPoint(x: box.midX, y: box.midY)),
+                "box \(box) outside panel \(panelBox)"
+            )
+        }
+    }
+
     @Test func localizedDecodeOnEmptyFullFrameStaysQuiet() {
         let frame = solidGray(width: 1200, height: 1600, level: 180)
         let result = SevenSegmentOCR.decode(
@@ -1953,6 +2028,23 @@ struct OCRSevenSegment576Tests {
 
     private func segmentBoxes(_ result: OCRResult) -> [CGRect] {
         result.recognizedTexts.filter { $0.role == .segment }.map(\.boundingBox)
+    }
+
+    /// Where a panel sits in the frame, in Vision-style normalized coordinates
+    /// (origin bottom-left), as a consumer would draw it over the photo.
+    private func normalizedFrameRect(
+        of panel: CGImage,
+        originX: Int,
+        originY: Int,
+        frameWidth: Int,
+        frameHeight: Int
+    ) -> CGRect {
+        CGRect(
+            x: CGFloat(originX) / CGFloat(frameWidth),
+            y: 1 - CGFloat(originY + panel.height) / CGFloat(frameHeight),
+            width: CGFloat(panel.width) / CGFloat(frameWidth),
+            height: CGFloat(panel.height) / CGFloat(frameHeight)
+        )
     }
 
     private func fragment(
