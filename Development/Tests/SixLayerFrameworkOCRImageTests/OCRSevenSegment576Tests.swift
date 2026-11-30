@@ -1558,12 +1558,13 @@ struct OCRSevenSegment576Tests {
         }
         let panel = SegmentPanel.render(rows: rows, bezelLevel: 40, bezelWidth: 8, scale: scale)
         #expect(max(panel.width, panel.height) > SevenSegmentOCR.digitPanelAnalysisMaxSide)
-        // A 2x frame centers the panel in the middle half. Crop-relative boxes
-        // span the whole unit square, so this geometry separates the two.
+        // A 2x frame puts the panel in the bottom-right quadrant. Crop-relative
+        // boxes (top row near y 0.76) fall outside that quadrant, so this
+        // geometry separates the two spaces.
         let frameWidth = panel.width * 2
         let frameHeight = panel.height * 2
-        let originX = panel.width / 2
-        let originY = panel.height / 2
+        let originX = panel.width
+        let originY = panel.height
         let frame = embed(
             panel,
             canvasWidth: frameWidth,
