@@ -1548,12 +1548,16 @@ struct OCRSevenSegment576Tests {
     /// #735 on a crop past the analysis cap: the crop is fitted before the
     /// rows are read, and the boxes still normalize to the whole frame.
     @Test func localizedSegmentBoxesNormalizeAfterTheAnalysisFit() {
-        let base = sealedBothRowsPanel()
-        var factor = 2
-        while max(base.width, base.height) * factor <= SevenSegmentOCR.digitPanelAnalysisMaxSide {
-            factor += 1
+        let rows = [atoms("32.88"), atoms("8.022")]
+        let base = SegmentPanel.render(rows: rows, bezelLevel: 40, bezelWidth: 8)
+        // Native render at scale keeps strokes crisp. Nearest-neighbor enlarge
+        // made the crop read fall back to the whole frame.
+        var scale = 2
+        while max(base.width, base.height) * scale <= SevenSegmentOCR.digitPanelAnalysisMaxSide {
+            scale += 1
         }
-        let panel = scaleGrayImage(base, factor: factor)
+        let panel = SegmentPanel.render(rows: rows, bezelLevel: 40, bezelWidth: 8, scale: scale)
+        #expect(max(panel.width, panel.height) > SevenSegmentOCR.digitPanelAnalysisMaxSide)
         // A 2x frame centers the panel in the middle half. Crop-relative boxes
         // span the whole unit square, so this geometry separates the two.
         let frameWidth = panel.width * 2
@@ -1568,7 +1572,12 @@ struct OCRSevenSegment576Tests {
             originY: originY,
             fill: 180
         )
+        SevenSegmentOCR.lastDecodeAnalysisLongEdge = nil
         let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        // The crop must have been chosen and fitted, or this does not test the
+        // crop path.
+        #expect(result.chosenPanelRect != nil)
+        #expect((SevenSegmentOCR.lastDecodeAnalysisLongEdge ?? .max) <= SevenSegmentOCR.digitPanelAnalysisMaxSide)
         let boxes = segmentBoxes(result)
         #expect(!boxes.isEmpty)
         let panelBox = normalizedFrameRect(
