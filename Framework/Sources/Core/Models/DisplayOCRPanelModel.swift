@@ -140,9 +140,13 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     }
 
     #if canImport(CoreML) && canImport(Vision) && !os(watchOS)
+    private struct CompiledModelCacheEntry {
+        var fingerprint: DisplayOCRModelSourceFingerprint
+        var compiledURL: URL
+    }
+
     private static let modelLock = NSLock()
-    nonisolated(unsafe) private static var compiledModelURLs: [String: URL] = [:]
-    nonisolated(unsafe) private static var compiledModelFingerprints: [String: DisplayOCRModelSourceFingerprint] = [:]
+    nonisolated(unsafe) private static var compiledModelCache: [String: CompiledModelCacheEntry] = [:]
 
     private static func loadableModel(at url: URL) -> MLModel? {
         let key = url.standardizedFileURL.path
@@ -170,8 +174,10 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     ) -> URL? {
         modelLock.lock()
         defer { modelLock.unlock() }
-        guard compiledModelFingerprints[sourcePath] == fingerprint else { return nil }
-        return compiledModelURLs[sourcePath]
+        guard let entry = compiledModelCache[sourcePath],
+              entry.fingerprint == fingerprint
+        else { return nil }
+        return entry.compiledURL
     }
 
     private static func storeCompiledURL(
@@ -180,16 +186,17 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         fingerprint: DisplayOCRModelSourceFingerprint
     ) {
         modelLock.lock()
-        compiledModelURLs[sourcePath] = compiledURL
-        compiledModelFingerprints[sourcePath] = fingerprint
+        compiledModelCache[sourcePath] = CompiledModelCacheEntry(
+            fingerprint: fingerprint,
+            compiledURL: compiledURL
+        )
         modelLock.unlock()
     }
 
     /// Test seam: clear the compiled-model cache (#724).
     static func resetCompiledModelCacheForTesting() {
         modelLock.lock()
-        compiledModelURLs.removeAll()
-        compiledModelFingerprints.removeAll()
+        compiledModelCache.removeAll()
         modelLock.unlock()
     }
 
