@@ -1492,12 +1492,12 @@ struct OCRSevenSegment576Tests {
         let crop = try #require(image.cropping(to: panel.integral))
         let off = SevenSegmentOCR.decode(
             cgImage: crop,
-            deskewMaximumDegrees: 3,
+            deskewMaximumDegrees: 0,
             localizeDigitPanel: false
         ).extractedText
         let on = SevenSegmentOCR.decode(
             cgImage: crop,
-            deskewMaximumDegrees: 3,
+            deskewMaximumDegrees: 0,
             localizeDigitPanel: true
         ).extractedText
         let offOne = off.replacingOccurrences(of: "\n", with: " | ")
