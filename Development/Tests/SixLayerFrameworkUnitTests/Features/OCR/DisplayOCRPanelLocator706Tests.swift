@@ -97,4 +97,84 @@ struct DisplayOCRPanelLocator706Tests {
         )
         #expect(empty == nil)
     }
+
+    // MARK: - CoreML source cache fingerprint (#724)
+
+    @Test func sourceFingerprintChangesWhenFileIsOverwritten() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ocr-724-fp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        try Data("model-v1".utf8).write(to: url)
+        let first = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: url))
+        try Data("model-v2-longer-bytes".utf8).write(to: url)
+        let second = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: url))
+        #expect(first != second)
+    }
+
+    @Test func loadCoreMLDistinguishesMissingAndCorrupt() throws {
+        let missing = URL(fileURLWithPath: "/tmp/display-ocr-lab-missing-\(UUID().uuidString).mlmodel")
+        switch DisplayOCRPanelLocator.loadCoreML(modelAt: missing) {
+        case .failed(.missing):
+            break
+        default:
+            Issue.record("missing file must be .failed(.missing)")
+        }
+        #expect(DisplayOCRPanelLocator.coreML(modelAt: missing) == nil)
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ocr-724-corrupt-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let corrupt = dir.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        try Data("not a Core ML model".utf8).write(to: corrupt)
+        switch DisplayOCRPanelLocator.loadCoreML(modelAt: corrupt) {
+        case .failed(.corrupt):
+            break
+        default:
+            Issue.record("garbage bytes must be .failed(.corrupt)")
+        }
+        #expect(DisplayOCRPanelLocator.coreML(modelAt: corrupt) == nil)
+    }
+
+    #if canImport(CoreML) && canImport(Vision) && !os(watchOS)
+    @Test func compiledCacheMissesAfterSourceFingerprintChanges() throws {
+        DisplayOCRPanelLocator.resetCompiledModelCacheForTesting()
+        defer { DisplayOCRPanelLocator.resetCompiledModelCacheForTesting() }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ocr-724-cache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        try Data("model-v1".utf8).write(to: url)
+        let firstFingerprint = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: url))
+        let compiled = dir.appendingPathComponent("seeded.mlmodelc", isDirectory: true)
+        try FileManager.default.createDirectory(at: compiled, withIntermediateDirectories: true)
+        DisplayOCRPanelLocator.seedCompiledModelCacheForTesting(
+            sourcePath: url.standardizedFileURL.path,
+            fingerprint: firstFingerprint,
+            compiledURL: compiled
+        )
+
+        try Data("not a Core ML model".utf8).write(to: url)
+        let secondFingerprint = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: url))
+        #expect(firstFingerprint != secondFingerprint)
+        #expect(
+            DisplayOCRPanelLocator.cachedCompiledURLForTesting(
+                sourcePath: url.standardizedFileURL.path,
+                fingerprint: secondFingerprint
+            ) == nil
+        )
+
+        switch DisplayOCRPanelLocator.loadCoreML(modelAt: url) {
+        case .failed(.corrupt):
+            break
+        default:
+            Issue.record("overwrite with garbage must recompile and fail as corrupt")
+        }
+        #expect(DisplayOCRPanelLocator.coreML(modelAt: url) == nil)
+    }
+    #endif
 }
