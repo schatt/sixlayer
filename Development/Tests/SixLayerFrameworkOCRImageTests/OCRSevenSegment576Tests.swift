@@ -1375,6 +1375,57 @@ struct OCRSevenSegment576Tests {
         #expect(elapsed < .seconds(30), "elapsed \(elapsed)")
     }
 
+    /// s7 sale glass from the lab hand panel (normalized on the upright
+    /// 3024×4032 frame). Theory (#721): localize on that crop picks an interior
+    /// `"88"` pocket; localize off should keep the sale rows.
+    static let scenario7Photo = developmentDirectory
+        .appendingPathComponent("TestFixtures/private/seven-segment/fuel_purchase/scenario_7/ti_fp_s7_pump.jpg")
+        .path
+
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario7Photo))
+    )
+    func scenario7HandPanelLocalizeFalseVsTrue() throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario7Photo))
+        let image = try #require(PlatformImage.cgImage(opening: data))
+        // Lab hand panel (schema packet on s7 editing example).
+        let nx = 0.042369836030664396
+        let ny = 0.3632104031206691
+        let nw = 0.870228652044293
+        let nh = 0.3088499520868825
+        let rect = CGRect(
+            x: nx * CGFloat(image.width),
+            y: ny * CGFloat(image.height),
+            width: nw * CGFloat(image.width),
+            height: nh * CGFloat(image.height)
+        )
+        let hand = try #require(image.cropping(to: rect))
+        let off = SevenSegmentOCR.decode(
+            cgImage: hand,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: false
+        ).extractedText
+        let on = SevenSegmentOCR.decode(
+            cgImage: hand,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: true
+        ).extractedText
+        let report = [
+            "image=\(image.width)x\(image.height)",
+            "crop=\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height))",
+            "localizeOff=\(off.replacingOccurrences(of: "\n", with: " | "))",
+            "localizeOn=\(on.replacingOccurrences(of: "\n", with: " | "))"
+        ].joined(separator: "\n")
+        try report.write(
+            toFile: "/tmp/ci-diag-721/s7-localize.txt",
+            atomically: true,
+            encoding: .utf8
+        )
+        // Production must keep the sale rows on a tight hand crop even when
+        // localization is on (#721: must not collapse to an interior "88").
+        #expect(on == "33.82\n6.974", "localizeOn [\(on)] localizeOff [\(off)]")
+    }
+
     /// Library photos are multi-megapixel. Panel localization must analyze a
     /// capped long edge and map the rect back (#650).
     ///
