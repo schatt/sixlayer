@@ -314,42 +314,6 @@ public enum SevenSegmentOCR {
                 chosenPanelPixels = region
                 gray = cropped
             }
-            // Second localize is applied below only when it improves a noisy
-            // decimal read without collapsing the panel (#721 s7 vs s1).
-            if let inner = gray.digitPanelBounds(),
-               let tight = gray.panelCrop(inner),
-               inner.width * inner.height + 1 < CGFloat(gray.width * gray.height) {
-                let before = SevenSegmentLatticeReader.readRefined(
-                    pixels: gray.pixels, width: gray.width, height: gray.height
-                )
-                let after = SevenSegmentLatticeReader.readRefined(
-                    pixels: tight.pixels, width: tight.width, height: tight.height
-                )
-                let beforeDots = before.flatMap { $0 }.filter { $0.character == "." }.count
-                let afterDots = after.flatMap { $0 }.filter { $0.character == "." }.count
-                let beforeDigits = before.flatMap { $0 }.filter { $0.character.isNumber }.count
-                let afterDigits = after.flatMap { $0 }.filter { $0.character.isNumber }.count
-                let rankUp = SevenSegmentLatticeReader.rank(after) > SevenSegmentLatticeReader.rank(before)
-                // s7: `6.97.4` → `6.974` drops an extra decimal without losing digits.
-                let cleanerDecimals = afterDots < beforeDots
-                    && afterDigits >= max(4, beforeDigits - 1)
-                let confidentUpgrade = SevenSegmentLatticeReader.isConfident(after)
-                    && !SevenSegmentLatticeReader.isConfident(before)
-                    && afterDigits >= max(4, beforeDigits)
-                if (rankUp && afterDigits >= max(4, beforeDigits - 1))
-                    || cleanerDecimals
-                    || confidentUpgrade {
-                    if let outer = chosenPanelPixels {
-                        chosenPanelPixels = CGRect(
-                            x: outer.minX + inner.minX,
-                            y: outer.minY + inner.minY,
-                            width: inner.width,
-                            height: inner.height
-                        )
-                    }
-                    gray = tight
-                }
-            }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
@@ -459,7 +423,16 @@ public enum SevenSegmentOCR {
                 func information(_ text: String) -> String { text.filter { $0.isNumber && $0 != "1" } }
                 let sameDigits = information(legacy.extractedText) == information(lattice.extractedText)
                 if quality(legacy) > quality(lattice) { return legacy }
-                return quality(legacy) == quality(lattice) && sameDigits ? legacy : lattice
+                if quality(legacy) == quality(lattice) && sameDigits {
+                    // Same informative digits: keep legacy spacing unless it
+                    // invented extra decimals (`6.97.4` vs lattice `6.974` on
+                    // s7, #721).
+                    let legacyDots = legacy.extractedText.filter { $0 == "." }.count
+                    let latticeDots = lattice.extractedText.filter { $0 == "." }.count
+                    if latticeDots < legacyDots { return lattice }
+                    return legacy
+                }
+                return lattice
             }
             // Same mark-bearing guard as the non-confident branch (#661 / #667):
             // `isPlausible` rejects `_`, so without this a confident lattice that
