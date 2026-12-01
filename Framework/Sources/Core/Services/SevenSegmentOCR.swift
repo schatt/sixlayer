@@ -6165,7 +6165,19 @@ private enum FlatSevenSegment {
 // 7. Decimal: baseline ink in the gap between two cells, empty above.
 
 
+/// Counts ``SevenSegmentLatticeReader/locateAndRead`` crop attempts for the
+/// current task. Used by #748 cancellation tests; production hosts leave it nil.
+final class SevenSegmentLocateCropCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    func increment() { lock.withLock { _count += 1 } }
+}
+
 struct SevenSegmentLatticeReader {
+    /// Optional per-task crop-attempt counter for cooperative-cancel tests (#748).
+    @TaskLocal static var locateCropCounter: SevenSegmentLocateCropCounter?
+
     struct Cell {
         var character: Character
         var confidence: Float
@@ -6911,6 +6923,7 @@ extension SevenSegmentLatticeReader {
         for box in candidateBoxes(pixels: pixels, width: width, height: height) {
             let (x0, y0, x1, y1) = box
             guard x1 - x0 >= 16, y1 - y0 >= 16 else { continue }
+            locateCropCounter?.increment()
             let crop = cropped(pixels, width: width, x0: x0, y0: y0, x1: x1, y1: y1)
             let rows = readRefined(pixels: crop, width: x1 - x0, height: y1 - y0)
                 .map { row in row.map { $0.offset(dx: Double(x0), dy: Double(y0)) } }
