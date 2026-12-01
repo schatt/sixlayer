@@ -1375,6 +1375,27 @@ struct OCRSevenSegment576Tests {
         #expect(elapsed < .seconds(30), "elapsed \(elapsed)")
     }
 
+    // DIAGNOSTIC (temporary, #721): sweep the deskew limit on scenario 1.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
+    )
+    func diagnosticScenario1DeskewSweep() throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario1Photo))
+        let image = try #require(PlatformImage.cgImage(opening: data))
+        var lines: [String] = []
+        for limit in [0, 1, 2, 3] {
+            let read = SevenSegmentOCR.decode(
+                cgImage: image,
+                deskewMaximumDegrees: Double(limit),
+                localizeDigitPanel: true
+            ).extractedText
+            lines.append("limit=\(limit) read=\(read.replacingOccurrences(of: "\n", with: " | "))")
+        }
+        try lines.joined(separator: "\n").write(
+            toFile: "/tmp/ci-diag-721/s1-sweep.txt", atomically: true, encoding: .utf8
+        )
+    }
+
     /// Library photos are multi-megapixel. Panel localization must analyze a
     /// capped long edge and map the rect back (#650).
     ///
