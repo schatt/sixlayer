@@ -25,6 +25,7 @@ public struct IntelligentDetailView {
         hints: PresentationHints? = nil,
         showEditButton: Bool = true,
         onEdit: (() -> Void)? = nil,
+        hintsRegistry: DataHintsRegistry = .standard,
         @ViewBuilder customFieldView: @escaping (String, Any, FieldType) -> some View = { _, value, _ in
             // Explicit label/value: macOS XCUI often leaves Text.label empty under automaticCompliance (#316).
             Text(String(describing: value))
@@ -33,7 +34,7 @@ public struct IntelligentDetailView {
                 .accessibilityValue(String(describing: value))
         }
     ) -> some View {
-        let analysis = DataIntrospectionEngine.analyze(data)
+        let analysis = DataIntrospectionEngine.analyze(data, hintsRegistry: hintsRegistry)
         let layoutStrategy = determineLayoutStrategy(analysis: analysis, hints: hints)
         switch layoutStrategy {
         case .compact:

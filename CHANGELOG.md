@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### 🐛 Fixed
+- **Hints tests no longer write into `~/Documents`**: every unit test that needs a `.hints` file now uses a temp fixture folder (`HintsTestFixtures`) and an injected loader or registry (#715, #719).
+
+### ⚠️ Breaking
+- **Hints default to the app bundle only.** `FileBasedDataHintsLoader` no longer searches `~/Documents/Hints` implicitly. Apps that keep hints there pass the folder in `searchDirectories` (#719).
+- **`DataHintsRegistry` is a `final class`, not an `actor`**, with a per-instance cache and `cachePolicy: DataHintsCachePolicy` (`.none` reads disk every time; `.inMemory` caches per registry). `DataHintsRegistry.standard` replaces `globalDataHintsRegistry` and uses `.inMemory`. `await` call sites still compile (#719).
+- **Removed** `globalDataHintsRegistry`, `DataHintsRegistry.hasCachedHints`, `getCachedHints` and `preloadAllHintsSync`, and the static process-wide hints cache (#719).
+- **`DynamicFormConfiguration.applyingHints(hintsLoader:)` is now `applyingHints(hintsRegistry:)`.** No in-tree caller passed the old parameter (#719).
+
+### ✨ Added
+- **`hintsRegistry:` injection** (default `.standard`) on `IntelligentFormView.generateForm` (both overloads), `IntelligentDetailView.platformDetailView`, `DynamicFormView`, `DataIntrospectionEngine.analyze` / `analyzeFromType`, and `platformPresentFormData_L1` (#719).
+- `DataHintsRegistry.loadHintsResultSynchronously(for:)`, used by view initializers; with `.none` it calls the loader directly (#719).
+
+### Behavior notes
+- `platformPresentFormData_L1` now resolves hint-driven sections synchronously in `AsyncFormView.init` and recomputes them from the current `fields` on each body evaluation; the loading spinner is gone (#719).
+- `DataHintsRegistry.clearCache(for:)` now clears the entry it is meant to clear (#719).
+
+---
+
 ## v8.4.0 - September 7, 2026
 
 ### ✨ Added

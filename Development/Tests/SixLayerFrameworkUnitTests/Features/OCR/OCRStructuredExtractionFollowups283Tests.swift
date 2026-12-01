@@ -13,12 +13,10 @@ import Testing
 @Suite("OCR structured extraction follow-ups (#283–#287)")
 struct OCRStructuredExtractionFollowups283Tests {
 
-    private let service = OCRService()
-
     // MARK: #283 — calculation-group field names
 
     @Test func jointDecimalCorrection_usesFuelCostAndVolumeFieldNames() throws {
-        let (modelName, cleanup) = try createAliasFuelHintsFile()
+        let (modelName, service, cleanup) = try createAliasFuelHintsFile()
         defer { try? cleanup() }
 
         let context = OCRContext(
@@ -29,7 +27,7 @@ struct OCRStructuredExtractionFollowups283Tests {
         )
         let text = "This Sale 3726 Volume 6.775"
 
-        let pipeline = structuredPipeline(from: text, context: context)
+        let pipeline = structuredPipeline(from: text, context: context, service: service)
 
         let fuelCost = doubleValue(pipeline.structuredData["fuelCost"])
         let volume = doubleValue(pipeline.structuredData["volume"])
@@ -42,13 +40,13 @@ struct OCRStructuredExtractionFollowups283Tests {
     // MARK: #284 — printed PPG
 
     @Test func jointDecimalCorrection_prefersPairMatchingPrintedPPG() throws {
-        let (modelName, cleanup) = try createPumpFuelPurchaseHintsFile()
+        let (modelName, service, cleanup) = try createPumpFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = pumpOCRContext(entityName: modelName)
         let text = "This Sale 3726 Gallons 6.775 Price per gallon 5.50"
 
-        let pipeline = structuredPipeline(from: text, context: context)
+        let pipeline = structuredPipeline(from: text, context: context, service: service)
 
         let total = doubleValue(pipeline.structuredData["totalCost"])
         let gallons = doubleValue(pipeline.structuredData["gallons"])
@@ -62,7 +60,7 @@ struct OCRStructuredExtractionFollowups283Tests {
     // MARK: #286 — fail closed
 
     @Test func jointDecimalCorrection_flagsFailureWithoutPerFieldOverride() throws {
-        let (modelName, cleanup) = try createTightRangeFuelHintsFile()
+        let (modelName, service, cleanup) = try createTightRangeFuelHintsFile()
         defer { try? cleanup() }
 
         let context = OCRContext(
@@ -73,7 +71,7 @@ struct OCRStructuredExtractionFollowups283Tests {
         )
         let text = "This Sale 5000 Gallons 5000"
 
-        let pipeline = structuredPipeline(from: text, context: context)
+        let pipeline = structuredPipeline(from: text, context: context, service: service)
 
         let adjustment = pipeline.adjustedFields["totalCost"] ?? ""
         #expect(adjustment.contains("no retail-plausible pair"))
@@ -132,7 +130,7 @@ struct OCRStructuredExtractionFollowups283Tests {
     // MARK: #287 — locale decimal comma
 
     @Test func jointDecimalCorrection_parsesCommaDecimalVolume() throws {
-        let (modelName, cleanup) = try createPumpFuelPurchaseHintsFile()
+        let (modelName, service, cleanup) = try createPumpFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = OCRContext(
@@ -143,7 +141,7 @@ struct OCRStructuredExtractionFollowups283Tests {
         )
         let text = "This Sale 2000 Gallons 3,704"
 
-        let pipeline = structuredPipeline(from: text, context: context)
+        let pipeline = structuredPipeline(from: text, context: context, service: service)
 
         let total = doubleValue(pipeline.structuredData["totalCost"])
         let gallons = doubleValue(pipeline.structuredData["gallons"])
@@ -162,7 +160,7 @@ struct OCRStructuredExtractionFollowups283Tests {
         )
     }
 
-    private func structuredPipeline(from extractedText: String, context: OCRContext) -> (
+    private func structuredPipeline(from extractedText: String, context: OCRContext, service: OCRService) -> (
         structuredData: [String: String],
         adjustedFields: [String: String],
         extractionConfidence: Float
@@ -184,23 +182,23 @@ struct OCRStructuredExtractionFollowups283Tests {
         return Double(string.replacingOccurrences(of: ",", with: "."))
     }
 
-    private func createPumpFuelPurchaseHintsFile() throws -> (modelName: String, cleanup: () throws -> Void) {
-        try writeHintsFile(named: "FuelPurchasePump283", json: pumpHintsJSON(
+    private func createPumpFuelPurchaseHintsFile() throws -> (modelName: String, service: OCRService, cleanup: () throws -> Void) {
+        try makeOCRFixture(named: "FuelPurchasePump283", json: pumpHintsJSON(
             productKey: "totalCost",
             volumeKey: "gallons",
             rateKey: "pricePerGallon"
         ))
     }
 
-    private func createAliasFuelHintsFile() throws -> (modelName: String, cleanup: () throws -> Void) {
-        try writeHintsFile(named: "FuelPurchaseAlias283", json: pumpHintsJSON(
+    private func createAliasFuelHintsFile() throws -> (modelName: String, service: OCRService, cleanup: () throws -> Void) {
+        try makeOCRFixture(named: "FuelPurchaseAlias283", json: pumpHintsJSON(
             productKey: "fuelCost",
             volumeKey: "volume",
             rateKey: "unitRate"
         ))
     }
 
-    private func createTightRangeFuelHintsFile() throws -> (modelName: String, cleanup: () throws -> Void) {
+    private func createTightRangeFuelHintsFile() throws -> (modelName: String, service: OCRService, cleanup: () throws -> Void) {
         var json = pumpHintsJSON(productKey: "totalCost", volumeKey: "gallons", rateKey: "pricePerGallon")
         if var total = json["totalCost"] as? [String: Any] {
             total["expectedRange"] = ["min": 1.0, "max": 5.0]
@@ -210,7 +208,7 @@ struct OCRStructuredExtractionFollowups283Tests {
             gallons["expectedRange"] = ["min": 0.1, "max": 0.5]
             json["gallons"] = gallons
         }
-        return try writeHintsFile(named: "FuelPurchaseTight286", json: json)
+        return try makeOCRFixture(named: "FuelPurchaseTight286", json: json)
     }
 
     private func pumpHintsJSON(productKey: String, volumeKey: String, rateKey: String) -> [String: Any] {
@@ -255,17 +253,9 @@ struct OCRStructuredExtractionFollowups283Tests {
         ]
     }
 
-    private func writeHintsFile(named prefix: String, json: [String: Any]) throws -> (String, () throws -> Void) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1)
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let modelName = "\(prefix)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(modelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        return (modelName, { try fileManager.removeItem(at: testFile) })
+    private func makeOCRFixture(named prefix: String, json: [String: Any]) throws -> (String, OCRService, () throws -> Void) {
+        let (fileURL, modelName) = try HintsTestFixtures.writeHintsFile(modelName: prefix, json: json)
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
+        return (modelName, service, { HintsTestFixtures.cleanup(fileURL) })
     }
 }

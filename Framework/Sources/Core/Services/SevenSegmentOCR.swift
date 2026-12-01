@@ -307,7 +307,7 @@ public enum SevenSegmentOCR {
                 rows.flatMap { $0 }.filter { $0.confidence >= oneSegmentOff }
                     .reduce(0) { $0 + $1.text.filter(\.isNumber).count }
             }
-            let flatFragments = sure.map { recognizedGroups($0, width: gray.width, height: gray.height) }
+            let flatFragments = sure.map { recognizedGroups($0, in: gray) }
             let flatSure = sureDigits(flatFragments)
             let maskSure = sureDigits(fragments)
             // Flat wins on more sure digits. An unknown-cell `_` in the mask
@@ -323,7 +323,7 @@ public enum SevenSegmentOCR {
         // uneven light defeat the fixed-pixel path above. The lattice reader
         // measures everything from the panel itself (#576 real photos).
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
-        var lattice = result(rows.map { [latticeFragment($0, width: gray.width, height: gray.height)] })
+        var lattice = result(rows.map { [latticeFragment($0, in: gray)] })
         let cropLattice = lattice.extractedText
         // The panel finder above can pick the wrong region of a real photo
         // (a payment screen, an ad). When the crop does not read cleanly,
@@ -342,7 +342,7 @@ public enum SevenSegmentOCR {
             )
             if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
                 rows = located
-                lattice = result(located.map { [latticeFragment($0, width: frame.width, height: frame.height)] })
+                lattice = result(located.map { [latticeFragment($0, in: frame)] })
                 // The searched glyphs are normalized to the whole frame, so the
                 // reported panel must be the whole frame too (#724).
                 chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
@@ -519,33 +519,37 @@ public enum SevenSegmentOCR {
 
     private static func latticeFragment(
         _ row: [SevenSegmentLatticeReader.Cell],
-        width: Int,
-        height: Int
+        in buffer: GrayBuffer
     ) -> OCRRecognizedText {
         let minX = row.map(\.minX).min() ?? 0
         let maxX = row.map(\.maxX).max() ?? 0
         let minY = row.map(\.minY).min() ?? 0
         let maxY = row.map(\.maxY).max() ?? 0
-        let w = Double(max(1, width))
-        let h = Double(max(1, height))
         return OCRRecognizedText(
             text: String(row.map(\.character)),
-            boundingBox: CGRect(
-                x: minX / w,
-                y: 1 - maxY / h,
-                width: max(1, maxX - minX) / w,
-                height: max(1, maxY - minY) / h
-            ),
+            boundingBox: buffer.frameBox(minX: minX, maxX: maxX, minY: minY, maxY: maxY),
             confidence: row.map(\.confidence).min() ?? 0,
             role: .segment
         )
     }
 }
 
+/// The photo decode was given, as seen from a derived buffer (#735).
+/// `transform` maps the buffer's pixel edges into frame pixel edges.
+private struct FrameSpace {
+    var transform: CGAffineTransform
+    var width: Int
+    var height: Int
+}
+
 private struct GrayBuffer {
     var pixels: [UInt8]
     var width: Int
     var height: Int
+    /// Nil for the frame itself. Crops, fits and turns compose onto the
+    /// parent's frame, so row boxes read from any crop still normalize to the
+    /// whole photo (#735).
+    var frameSpace: FrameSpace?
 
     static func read(_ image: CGImage) -> GrayBuffer? {
         let width = image.width
@@ -1768,7 +1772,12 @@ private struct GrayBuffer {
                 output[y * newW + x] = pixels[sourceY * width + sourceX]
             }
         }
-        return GrayBuffer(pixels: output, width: newW, height: newH)
+        return derived(
+            pixels: output,
+            width: newW,
+            height: newH,
+            local: CGAffineTransform(scaleX: CGFloat(1 / ratio), y: CGFloat(1 / ratio))
+        )
     }
 
     private func rotated(degrees: Double) -> GrayBuffer {
@@ -1804,7 +1813,16 @@ private struct GrayBuffer {
                 output[y * newW + x] = pixels[sourceY * width + sourceX]
             }
         }
-        return GrayBuffer(pixels: output, width: newW, height: newH)
+        // Destination pixel -> source pixel, the same map the loop samples.
+        let local = CGAffineTransform(
+            a: CGFloat(cosine),
+            b: CGFloat(-sine),
+            c: CGFloat(sine),
+            d: CGFloat(cosine),
+            tx: CGFloat(centerX - cosine * destCenterX - sine * destCenterY),
+            ty: CGFloat(centerY + sine * destCenterX - cosine * destCenterY)
+        )
+        return derived(pixels: output, width: newW, height: newH, local: local)
     }
 
     /// Median level of the outer border. Four corner pixels are not enough
@@ -1968,7 +1986,7 @@ private struct Cell {
     }
 }
 
-private func recognizedGroups(_ cells: [Cell], width: Int, height: Int) -> [OCRRecognizedText] {
+private func recognizedGroups(_ cells: [Cell], in buffer: GrayBuffer) -> [OCRRecognizedText] {
     let pieces = GrayBuffer.group(cells)
     return pieces.map { group in
         let text = String(group.map(\.character))
@@ -1978,16 +1996,16 @@ private func recognizedGroups(_ cells: [Cell], width: Int, height: Int) -> [OCRR
             maxX: group.map(\.maxX).max() ?? 0,
             minY: group.map(\.minY).min() ?? 0,
             maxY: group.map(\.maxY).max() ?? 0,
-            width: width,
-            height: height
+            width: buffer.width,
+            height: buffer.height
         )
         return OCRRecognizedText(
             text: text,
-            boundingBox: CGRect(
-                x: CGFloat(box.minX) / CGFloat(width),
-                y: 1 - CGFloat(box.maxY) / CGFloat(height),
-                width: CGFloat(max(1, box.maxX - box.minX)) / CGFloat(width),
-                height: CGFloat(max(1, box.maxY - box.minY)) / CGFloat(height)
+            boundingBox: buffer.frameBox(
+                minX: Double(box.minX),
+                maxX: Double(box.maxX),
+                minY: Double(box.minY),
+                maxY: Double(box.maxY)
             ),
             confidence: confidence,
             role: .segment
@@ -2046,7 +2064,7 @@ private extension GrayBuffer {
             chosen = rows
         }
         return chosen.compactMap { row in
-            let texts = recognizedGroups(vetted(row, in: buffer), width: buffer.width, height: buffer.height)
+            let texts = recognizedGroups(vetted(row, in: buffer), in: buffer)
             return texts.isEmpty ? nil : texts
         }
     }
@@ -2064,7 +2082,7 @@ private extension GrayBuffer {
             sampleBand: sampleBand,
             rowFinder: rowFinder
         ).compactMap { row in
-            let texts = recognizedGroups(row, width: buffer.width, height: buffer.height)
+            let texts = recognizedGroups(row, in: buffer)
             return texts.isEmpty ? nil : texts
         }
     }
@@ -2442,6 +2460,46 @@ private extension GrayBuffer {
         return cropped
     }
 
+    /// The frame this buffer reports into. A buffer that is the frame maps to itself.
+    private var resolvedFrame: FrameSpace {
+        frameSpace ?? FrameSpace(transform: .identity, width: width, height: height)
+    }
+
+    /// A buffer cut or turned from this one. `local` maps the child's pixel
+    /// edges into this buffer's pixel edges; the result composes onto this
+    /// buffer's frame.
+    private func derived(pixels: [UInt8], width: Int, height: Int, local: CGAffineTransform) -> GrayBuffer {
+        let parent = resolvedFrame
+        return GrayBuffer(
+            pixels: pixels,
+            width: width,
+            height: height,
+            frameSpace: FrameSpace(
+                transform: local.concatenating(parent.transform),
+                width: parent.width,
+                height: parent.height
+            )
+        )
+    }
+
+    /// Normalized, bottom-left-origin box for the pixel edges of a row or
+    /// group in this buffer, measured against the whole photo (#735). Boxes
+    /// keep at least one pixel of width and height, anchored on `maxY`.
+    func frameBox(minX: Double, maxX: Double, minY: Double, maxY: Double) -> CGRect {
+        let width = max(1, maxX - minX)
+        let height = max(1, maxY - minY)
+        let frame = resolvedFrame
+        let rect = CGRect(x: minX, y: maxY - height, width: width, height: height).applying(frame.transform)
+        let frameWidth = CGFloat(max(1, frame.width))
+        let frameHeight = CGFloat(max(1, frame.height))
+        return CGRect(
+            x: rect.minX / frameWidth,
+            y: 1 - rect.maxY / frameHeight,
+            width: rect.width / frameWidth,
+            height: rect.height / frameHeight
+        )
+    }
+
     func cropped(x0: Int, y0: Int, x1: Int, y1: Int) -> GrayBuffer {
         let left = max(0, min(width, x0))
         let top = max(0, min(height, y0))
@@ -2458,7 +2516,12 @@ private extension GrayBuffer {
                 with: pixels[source..<(source + newW)]
             )
         }
-        return GrayBuffer(pixels: out, width: newW, height: newH)
+        return derived(
+            pixels: out,
+            width: newW,
+            height: newH,
+            local: CGAffineTransform(translationX: CGFloat(left), y: CGFloat(top))
+        )
     }
 
     /// Area-average into a smaller buffer. Used so the finder does not walk
@@ -2485,7 +2548,15 @@ private extension GrayBuffer {
                 out[y * targetWidth + x] = count > 0 ? UInt8(sum / count) : 0
             }
         }
-        return GrayBuffer(pixels: out, width: targetWidth, height: targetHeight)
+        return derived(
+            pixels: out,
+            width: targetWidth,
+            height: targetHeight,
+            local: CGAffineTransform(
+                scaleX: CGFloat(width) / CGFloat(targetWidth),
+                y: CGFloat(height) / CGFloat(targetHeight)
+            )
+        )
     }
 
     /// Locate a sealed LCD glass (non-ink pocket closed by bezel ink) and

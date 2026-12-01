@@ -147,7 +147,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     /// Hints source for `.hints`-driven extraction (#714). Default matches pre-injection behavior.
     private let hintsLoader: DataHintsLoader
 
-    public init(hintsLoader: DataHintsLoader = FileBasedDataHintsLoader()) {
+    public init(hintsLoader: DataHintsLoader = FileBasedDataHintsLoader.standard) {
         self.hintsLoader = hintsLoader
     }
 
@@ -284,7 +284,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             recognizedTexts: merged,
             chosenPanelRect: decoded.chosenPanelRect
         )
-        let pipeline = applyStructuredExtraction(
+        let pipeline = structuredExtractionOutcome(
             from: base,
             context: context,
             recognitionLines: merged
@@ -310,7 +310,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             adjustedFields: pipeline.adjustedFields,
             uncategorizedExtractions: uncategorized,
             recognizedTexts: merged,
-            chosenPanelRect: decoded.chosenPanelRect
+            chosenPanelRect: decoded.chosenPanelRect,
+            fieldSegments: pipeline.fieldSegments
         )
     }
     
@@ -338,6 +339,15 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     
     // MARK: - Structured Extraction
     
+    /// Pipeline result plus the segment each hints field was bound to (#720).
+    internal struct StructuredExtractionOutcome {
+        let structuredData: [String: String]
+        let adjustedFields: [String: String]
+        let extractionConfidence: Float
+        let missingRequiredFields: [String]
+        let fieldSegments: [String: OCRFieldSegment]
+    }
+
     /// Applies hints-based structured extraction to existing OCR text (unit tests and pipeline reuse).
     internal func applyStructuredExtraction(
         from baseResult: OCRResult,
@@ -349,11 +359,26 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         extractionConfidence: Float,
         missingRequiredFields: [String]
     ) {
-        var structuredData = extractStructuredData(
+        let outcome = structuredExtractionOutcome(
             from: baseResult,
             context: context,
             recognitionLines: recognitionLines
         )
+        return (outcome.structuredData, outcome.adjustedFields, outcome.extractionConfidence, outcome.missingRequiredFields)
+    }
+
+    /// Full structured extraction outcome, including segment boxes for bound fields (#720).
+    internal func structuredExtractionOutcome(
+        from baseResult: OCRResult,
+        context: OCRContext,
+        recognitionLines: [OCRRecognitionLine]? = nil
+    ) -> StructuredExtractionOutcome {
+        let extracted = extractStructuredData(
+            from: baseResult,
+            context: context,
+            recognitionLines: recognitionLines
+        )
+        var structuredData = extracted.data
         var adjustedFields: [String: String] = [:]
         
         let (correctedData, decimalAdjustments) = correctDecimalPlacement(in: structuredData, context: context)
@@ -377,7 +402,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             extractionConfidence = min(extractionConfidence, 0.5)
         }
         let missingFields = findMissingRequiredFields(structuredData, context: context)
-        return (structuredData, adjustedFields, extractionConfidence, missingFields)
+        return StructuredExtractionOutcome(
+            structuredData: structuredData,
+            adjustedFields: adjustedFields,
+            extractionConfidence: extractionConfidence,
+            missingRequiredFields: missingFields,
+            fieldSegments: extracted.segments
+        )
     }
     
     private func recognitionLines(texts: [String], boundingBoxes: [CGRect]) -> [OCRRecognitionLine]? {
@@ -391,16 +422,18 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         from result: OCRResult,
         context: OCRContext,
         recognitionLines: [OCRRecognitionLine]? = nil
-    ) -> [String: String] {
+    ) -> (data: [String: String], segments: [String: OCRFieldSegment]) {
         let patterns = getPatterns(for: context)
         if let recognitionLines, recognitionLines.contains(where: { $0.role == .segment }) {
-            return OCRSegmentLabelBinding.assign(fragments: recognitionLines, patterns: patterns)
+            let segments = OCRSegmentLabelBinding.assignSegments(fragments: recognitionLines, patterns: patterns)
+            return (segments.mapValues(\.text), segments)
         }
-        return OCRLabelAnchoredExtraction.extract(
+        let data = OCRLabelAnchoredExtraction.extract(
             from: result.extractedText,
             patterns: patterns,
             recognitionLines: recognitionLines
         )
+        return (data, [:])
     }
     
     private func getPatterns(for context: OCRContext) -> [String: String] {
