@@ -1375,24 +1375,27 @@ struct OCRSevenSegment576Tests {
         #expect(elapsed < .seconds(30), "elapsed \(elapsed)")
     }
 
-    // DIAGNOSTIC (temporary, #721): sweep the deskew limit on scenario 1.
+    // DIAGNOSTIC (temporary, #721): deskew limit 0 vs 3 across every pump photo.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
     )
-    func diagnosticScenario1DeskewSweep() throws {
-        let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario1Photo))
-        let image = try #require(PlatformImage.cgImage(opening: data))
+    func diagnosticPumpDeskewSweep() throws {
         var lines: [String] = []
-        for limit in [0, 1, 2, 3] {
-            let read = SevenSegmentOCR.decode(
-                cgImage: image,
-                deskewMaximumDegrees: Double(limit),
-                localizeDigitPanel: true
-            ).extractedText
-            lines.append("limit=\(limit) read=\(read.replacingOccurrences(of: "\n", with: " | "))")
+        for photoPath in OCRSevenSegment576Tests.pumpPhotos {
+            let photo = Self.sevenSegmentFixtures.appendingPathComponent(photoPath)
+            let data = try Data(contentsOf: photo)
+            let image = try #require(PlatformImage.cgImage(opening: data))
+            for limit in [0, 3] {
+                let read = SevenSegmentOCR.decode(
+                    cgImage: image,
+                    deskewMaximumDegrees: Double(limit),
+                    localizeDigitPanel: true
+                ).extractedText
+                lines.append("\(photoPath) limit=\(limit) read=\(read.replacingOccurrences(of: "\n", with: " | "))")
+            }
         }
         try lines.joined(separator: "\n").write(
-            toFile: "/tmp/ci-diag-721/s1-sweep.txt", atomically: true, encoding: .utf8
+            toFile: "/tmp/ci-diag-721/pump-sweep.txt", atomically: true, encoding: .utf8
         )
     }
 
