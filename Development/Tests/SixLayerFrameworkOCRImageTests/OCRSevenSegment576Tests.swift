@@ -1452,8 +1452,7 @@ struct OCRSevenSegment576Tests {
             deskewMaximumDegrees: 0,
             localizeDigitPanel: true
         ).extractedText
-        let readOneLine = read.replacingOccurrences(of: "
-", with: " | ")
+        let readOneLine = read.replacingOccurrences(of: "\n", with: " | ")
         var reportLines = [
             "found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))",
             "hand=\(Int(hand.minX)),\(Int(hand.minY)) \(Int(hand.width))x\(Int(hand.height))",
@@ -1472,9 +1471,7 @@ struct OCRSevenSegment576Tests {
                 "cand[\(i)] \(c.finder.rawValue) \(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height)) iou=\(cIoU)"
             )
         }
-        let report = reportLines.joined(separator: "
-")
-        try report.write(
+        try reportLines.joined(separator: "\n").write(
             toFile: "/tmp/ci-diag-721/s7-region.txt",
             atomically: true,
             encoding: .utf8
