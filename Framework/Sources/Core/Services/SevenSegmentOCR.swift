@@ -274,6 +274,31 @@ public enum SevenSegmentOCR {
         localizeDigitPanel: Bool = false,
         panelLocator: DisplayOCRPanelLocator? = nil
     ) -> OCRResult {
+        // Candidate tilts, each a full read (#721). Deskew helps some photos
+        // (s4 reads its sale row only when tilted) and breaks others (s1 reads
+        // only untilted). The read with the higher quality wins; ties keep the
+        // untilted read. Prune a tilt here once it never wins on the photo set.
+        let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
+        let reads = tilts.map { tilt in
+            decodeOnePass(
+                cgImage: cgImage,
+                deskewMaximumDegrees: tilt,
+                localizeDigitPanel: localizeDigitPanel,
+                panelLocator: panelLocator
+            )
+        }
+        return reads.dropFirst().reduce(reads[0]) { best, read in
+            quality(read) > quality(best) ? read : best
+        }
+    }
+
+    /// One full read at a single deskew limit. See ``decode(cgImage:deskewMaximumDegrees:localizeDigitPanel:panelLocator:)``.
+    private static func decodeOnePass(
+        cgImage: CGImage,
+        deskewMaximumDegrees: Double,
+        localizeDigitPanel: Bool,
+        panelLocator: DisplayOCRPanelLocator?
+    ) -> OCRResult {
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(extractedText: "", confidence: 0)
         }
