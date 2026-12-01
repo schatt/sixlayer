@@ -16,21 +16,15 @@ import SwiftUI
 struct PresentationProfilesCatalogTests {
 
     private func tempBundleWithProfiles(_ json: [String: Any]) throws -> (bundle: Bundle, tearDown: () -> Void) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PresentationProfilesCatalogTests_\(UUID().uuidString)", isDirectory: true)
-        let hintsDir = root.appendingPathComponent("Hints", isDirectory: true)
-        try FileManager.default.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let fileURL = hintsDir.appendingPathComponent("PresentationProfiles.hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted])
-        try data.write(to: fileURL, options: .atomic)
-        guard let bundle = Bundle(path: root.path) else {
+        let hintsFolder = try HintsTestFixtures.makeHintsFolder()
+        try HintsTestFixtures.writeHints(json, named: "PresentationProfiles", in: hintsFolder)
+        guard let bundle = Bundle(path: hintsFolder.deletingLastPathComponent().path) else {
+            HintsTestFixtures.removeRoot(ofHintsFolder: hintsFolder)
             throw NSError(domain: "PresentationProfilesCatalogTests", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Bundle(path:) failed"
             ])
         }
-        let tearDown: () -> Void = {
-            _ = try? FileManager.default.removeItem(at: root)
-        }
+        let tearDown: () -> Void = { HintsTestFixtures.removeRoot(ofHintsFolder: hintsFolder) }
         return (bundle, tearDown)
     }
 
@@ -107,18 +101,14 @@ struct PresentationProfilesCatalogTests {
     }
 
     @Test func resetCacheAllowsReload() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PresentationProfilesCatalogTests_reload_\(UUID().uuidString)", isDirectory: true)
-        let hintsDir = root.appendingPathComponent("Hints", isDirectory: true)
-        try FileManager.default.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let fileURL = hintsDir.appendingPathComponent("PresentationProfiles.hints")
-        defer { try? FileManager.default.removeItem(at: root) }
+        let hintsFolder = try HintsTestFixtures.makeHintsFolder()
+        defer { HintsTestFixtures.removeRoot(ofHintsFolder: hintsFolder) }
 
         let json1: [String: Any] = [
             "profiles": ["a": ["_presentationPreference": "list"] as [String: Any]] as [String: Any]
         ]
-        try JSONSerialization.data(withJSONObject: json1).write(to: fileURL)
-        guard let bundle = Bundle(path: root.path) else {
+        try HintsTestFixtures.writeHints(json1, named: "PresentationProfiles", in: hintsFolder)
+        guard let bundle = Bundle(path: hintsFolder.deletingLastPathComponent().path) else {
             Issue.record("Bundle(path:) failed")
             return
         }
@@ -129,7 +119,7 @@ struct PresentationProfilesCatalogTests {
         let json2: [String: Any] = [
             "profiles": ["a": ["_presentationPreference": "cards"] as [String: Any]] as [String: Any]
         ]
-        try JSONSerialization.data(withJSONObject: json2).write(to: fileURL)
+        try HintsTestFixtures.writeHints(json2, named: "PresentationProfiles", in: hintsFolder)
         catalog.resetCache(bundle: bundle)
         #expect(catalog.presentationHints(forProfileID: "a", bundle: bundle).presentationPreference == .cards)
     }

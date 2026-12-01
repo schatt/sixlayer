@@ -45,7 +45,7 @@ struct FieldHintsDRYTests {
         let hints = await PresentationHints(
             dataType: .form,
             modelName: "User",
-            registry: globalDataHintsRegistry
+            registry: .standard
         )
         
         // Access fieldHints (may be empty if no file exists)
@@ -56,7 +56,7 @@ struct FieldHintsDRYTests {
         let hints = await EnhancedPresentationHints(
             dataType: .form,
             modelName: "User",
-            registry: globalDataHintsRegistry
+            registry: .standard
         )
         
         // Access fieldHints (may be empty if no file exists)

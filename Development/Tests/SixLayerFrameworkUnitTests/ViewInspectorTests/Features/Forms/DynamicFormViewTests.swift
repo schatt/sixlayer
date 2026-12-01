@@ -2086,30 +2086,16 @@ open class DynamicFormViewTests: BaseTestClass {
 
     // MARK: - Auto-Loading Hints Tests (Issue #71)
     
-    /// Helper to write a test hints file to the documents directory
-    /// Returns the unique model name used (to avoid conflicts during parallel test execution)
-    private func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: ["NSLocalizedDescription": "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        // Use unique filename to prevent conflicts during parallel test execution
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        // Verify file exists
-        guard fileManager.fileExists(atPath: testFile.path) else {
-            throw NSError(domain: "TestError", code: 2, userInfo: ["NSLocalizedDescription": "File was not created"])
-        }
-        return (testFile, uniqueModelName)
-    }
     
-    /// Helper to apply hints to a configuration (uses the same method as DynamicFormView)
-    private func applyHintsToConfiguration(_ configuration: DynamicFormConfiguration) -> DynamicFormConfiguration {
-        return configuration.applyingHints()
+    /// Helper to apply hints to a configuration (uses the same method as DynamicFormView).
+    /// `hintsFile` is a fixture from `HintsTestFixtures.writeHintsFile`; its folder is the only place read.
+    /// Without one, the standard registry is used (no hints expected).
+    private func applyHintsToConfiguration(
+        _ configuration: DynamicFormConfiguration,
+        hintsFile: URL? = nil
+    ) -> DynamicFormConfiguration {
+        let registry = hintsFile.map { DataHintsRegistry(loader: HintsTestFixtures.loader(for: $0)) } ?? .standard
+        return configuration.applyingHints(hintsRegistry: registry)
     }
 
     @Test @MainActor func testDynamicFormViewAutoLoadsHintsWhenModelNameProvided() async throws {
@@ -2129,9 +2115,9 @@ open class DynamicFormViewTests: BaseTestClass {
             ]
         ]
         
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: hintsJSON)
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: hintsJSON)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
 
         // Create fields without hints in metadata
@@ -2168,7 +2154,7 @@ open class DynamicFormViewTests: BaseTestClass {
         )
 
         // Apply hints manually (same logic as DynamicFormView.init)
-        let effectiveConfiguration = applyHintsToConfiguration(configuration)
+        let effectiveConfiguration = applyHintsToConfiguration(configuration, hintsFile: fileURL)
         
         // Verify hints were applied to username field
         let updatedUsernameField = effectiveConfiguration.sections.first?.fields.first { $0.id == "username" }
@@ -2212,9 +2198,9 @@ open class DynamicFormViewTests: BaseTestClass {
             ]
         ]
         
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: hintsJSON)
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: hintsJSON)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
 
         // Create field with metadata hints (metadata is preserved, OCR hints are added)
@@ -2243,7 +2229,7 @@ open class DynamicFormViewTests: BaseTestClass {
         )
 
         // Apply hints manually to verify behavior
-        let effectiveConfiguration = applyHintsToConfiguration(configuration)
+        let effectiveConfiguration = applyHintsToConfiguration(configuration, hintsFile: fileURL)
         let updatedField = effectiveConfiguration.sections.first?.fields.first
         
         // Verify metadata is preserved
@@ -2280,9 +2266,9 @@ open class DynamicFormViewTests: BaseTestClass {
             ]
         ]
         
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: hintsJSON)
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: hintsJSON)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
 
         let totalField = DynamicFormField(
@@ -2305,7 +2291,7 @@ open class DynamicFormViewTests: BaseTestClass {
         )
 
         // Apply hints manually to verify behavior
-        let effectiveConfiguration = applyHintsToConfiguration(configuration)
+        let effectiveConfiguration = applyHintsToConfiguration(configuration, hintsFile: fileURL)
         let updatedField = effectiveConfiguration.sections.first?.fields.first
         
         // Verify calculation hints were applied
@@ -2349,7 +2335,7 @@ open class DynamicFormViewTests: BaseTestClass {
         )
 
         // Apply hints manually - should return original configuration when no hints found
-        let effectiveConfiguration = applyHintsToConfiguration(configuration)
+        let effectiveConfiguration = applyHintsToConfiguration(configuration, hintsFile: nil)
         
         // Verify field remains unchanged
         let updatedField = effectiveConfiguration.sections.first?.fields.first
@@ -2383,9 +2369,9 @@ open class DynamicFormViewTests: BaseTestClass {
             ]
         ]
         
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: hintsJSON)
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: hintsJSON)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
 
         let section1 = DynamicFormSection(
@@ -2413,7 +2399,7 @@ open class DynamicFormViewTests: BaseTestClass {
         )
 
         // Apply hints manually to verify behavior
-        let effectiveConfiguration = applyHintsToConfiguration(configuration)
+        let effectiveConfiguration = applyHintsToConfiguration(configuration, hintsFile: fileURL)
         
         // Verify hints applied to section 1 fields
         let section1Fields = effectiveConfiguration.sections.first { $0.id == "section1" }?.fields ?? []
@@ -2487,9 +2473,9 @@ open class DynamicFormViewTests: BaseTestClass {
                 ]
             ]
             
-            let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "User", json: hintsJSON)
+            let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "User", json: hintsJSON)
             defer {
-                try? FileManager.default.removeItem(at: fileURL)
+                HintsTestFixtures.cleanup(fileURL)
             }
             
             // Create form configuration with modelName
