@@ -646,7 +646,7 @@ await registry.clearAllCache()
 # All field hints tests
 swift test --filter FieldDisplayHintsTests
 swift test --filter FieldHintsLoaderTests
-swift test --filter FieldHintsDRYTests
+swift test --filter HintsCachePolicyTests
 swift test --filter FieldHintsIntegrationTests
 
 # All at once
@@ -657,7 +657,7 @@ swift test --filter FieldHints
 
 ✅ Basic functionality  
 ✅ Hints loading from files  
-✅ Caching behavior  
+✅ Caching behavior (`HintsCachePolicyTests`; `.inMemory` vs `.none`)  
 ✅ Multiple models  
 ✅ Hints merging  
 ✅ Integration workflow  
