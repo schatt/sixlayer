@@ -57,32 +57,47 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         region(image)
     }
 
+    /// Minimum fraction of a region that must lie inside the frame (#724 pixels).
+    static let usableRegionMinimumInsideFraction: CGFloat = 0.75
+    /// Vision boxes are often a few percent past 1.0 (#755 lab repro ≈59% inside).
+    /// Half-inside still clamps; mostly-outside still rejects.
+    static let usableVisionBoxMinimumInsideFraction: CGFloat = 0.5
+
     /// A located region clamped to the image, or nil when it is not finite or
     /// less than three quarters of it lies inside the frame (#724). A model
     /// region that is mostly off-frame cannot describe where the glyphs were read.
     static func usableRegion(_ region: CGRect, imageWidth: Int, imageHeight: Int) -> CGRect? {
         usableRect(
             region,
-            in: CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
+            in: CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight),
+            minimumInsideFraction: usableRegionMinimumInsideFraction
         )
     }
 
     /// Vision bottom-left normalized box clamped to the unit square, or nil when
-    /// it is not finite or less than three quarters of it lies inside (#755).
-    /// Tiny overhang past 1.0 clamps; mostly-outside boxes reject.
+    /// it is not finite or less than half of it lies inside (#755). Tiny overhang
+    /// past 1.0 clamps; mostly-outside boxes reject.
     static func usableVisionBox(_ box: CGRect) -> CGRect? {
-        usableRect(box, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        usableRect(
+            box,
+            in: CGRect(x: 0, y: 0, width: 1, height: 1),
+            minimumInsideFraction: usableVisionBoxMinimumInsideFraction
+        )
     }
 
-    /// Shared clamp/reject: intersect with `frame`, keep when ≥75% of area remains.
-    private static func usableRect(_ region: CGRect, in frame: CGRect) -> CGRect? {
+    /// Shared clamp/reject: intersect with `frame`, keep when enough area remains.
+    private static func usableRect(
+        _ region: CGRect,
+        in frame: CGRect,
+        minimumInsideFraction: CGFloat
+    ) -> CGRect? {
         let values = [region.minX, region.minY, region.width, region.height]
         guard values.allSatisfy(\.isFinite) else { return nil }
         let area = region.width * region.height
         guard area > 0 else { return nil }
         let inside = region.intersection(frame)
         guard !inside.isNull, inside.width > 0, inside.height > 0 else { return nil }
-        guard inside.width * inside.height >= 0.75 * area else { return nil }
+        guard inside.width * inside.height >= minimumInsideFraction * area else { return nil }
         return inside
     }
 
