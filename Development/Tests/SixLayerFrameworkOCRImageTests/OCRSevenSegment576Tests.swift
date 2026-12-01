@@ -1441,6 +1441,7 @@ struct OCRSevenSegment576Tests {
             height: 0.3088499520868825 * CGFloat(image.height)
         )
         let found = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let frames = SevenSegmentOCR.frameCandidates(in: image)
         let inter = found.intersection(hand)
         let uni = found.union(hand)
         let interArea = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
@@ -1451,13 +1452,28 @@ struct OCRSevenSegment576Tests {
             deskewMaximumDegrees: 0,
             localizeDigitPanel: true
         ).extractedText
-        let readOneLine = read.replacingOccurrences(of: "\n", with: " | ")
-        let report = """
-        found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))
-        hand=\(Int(hand.minX)),\(Int(hand.minY)) \(Int(hand.width))x\(Int(hand.height))
-        iou=\(iou)
-        read=\(readOneLine)
-        """
+        let readOneLine = read.replacingOccurrences(of: "
+", with: " | ")
+        var reportLines = [
+            "found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))",
+            "hand=\(Int(hand.minX)),\(Int(hand.minY)) \(Int(hand.width))x\(Int(hand.height))",
+            "iou=\(iou)",
+            "read=\(readOneLine)",
+            "frameCandidates=\(frames.count)"
+        ]
+        for (i, c) in frames.enumerated() {
+            let r = c.rect
+            let cInter = r.intersection(hand)
+            let cUni = r.union(hand)
+            let cInterA = max(0 as CGFloat, cInter.width) * max(0 as CGFloat, cInter.height)
+            let cUniA = max(0 as CGFloat, cUni.width) * max(0 as CGFloat, cUni.height)
+            let cIoU = cUniA > 0 ? cInterA / cUniA : 0
+            reportLines.append(
+                "cand[\(i)] \(c.finder.rawValue) \(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height)) iou=\(cIoU)"
+            )
+        }
+        let report = reportLines.joined(separator: "
+")
         try report.write(
             toFile: "/tmp/ci-diag-721/s7-region.txt",
             atomically: true,
