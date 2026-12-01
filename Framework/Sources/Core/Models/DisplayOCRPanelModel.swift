@@ -107,12 +107,13 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     }
 
     /// Pixel panel from a chosen Vision box: notify ``rawVisionBoxHandler``, then
-    /// clamp and convert (#755). Red stub: clamp/convert only — handler not called.
+    /// clamp and convert (#755).
     static func pixelRegion(
         fromChosenVisionBox visionBox: CGRect,
         imageWidth: Int,
         imageHeight: Int
     ) -> CGRect? {
+        rawVisionBoxHandler?(visionBox)
         guard let usable = usableVisionBox(visionBox) else { return nil }
         return topLeftPixelRect(
             visionBox: usable,
@@ -285,11 +286,9 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
                 )
             }
         }
-        guard let visionBox = chosenVisionBox(from: candidates),
-              let usable = usableVisionBox(visionBox)
-        else { return nil }
-        return topLeftPixelRect(
-            visionBox: usable,
+        guard let visionBox = chosenVisionBox(from: candidates) else { return nil }
+        return pixelRegion(
+            fromChosenVisionBox: visionBox,
             imageWidth: image.width,
             imageHeight: image.height
         )
