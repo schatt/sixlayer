@@ -1449,7 +1449,7 @@ struct OCRSevenSegment576Tests {
         let iou = unionArea > 0 ? interArea / unionArea : 0
         let read = SevenSegmentOCR.decode(
             cgImage: image,
-            deskewMaximumDegrees: 0,
+            deskewMaximumDegrees: 3,
             localizeDigitPanel: true
         ).extractedText
         let readOneLine = read.replacingOccurrences(of: "\n", with: " | ")
