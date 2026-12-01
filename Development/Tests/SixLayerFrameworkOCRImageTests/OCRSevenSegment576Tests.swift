@@ -1426,6 +1426,48 @@ struct OCRSevenSegment576Tests {
         #expect(on == "33.82\n6.974", "localizeOn [\(on)] localizeOff [\(off)]")
     }
 
+    /// Classical full-frame locator on s7 must land on the sale glass, not the
+    /// fragment pocket that reads as `"88"` (#721).
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario7Photo))
+    )
+    func scenario7DigitPanelRegionOverlapsSaleGlass() throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario7Photo))
+        let image = try #require(PlatformImage.cgImage(opening: data))
+        let hand = CGRect(
+            x: 0.042369836030664396 * CGFloat(image.width),
+            y: 0.3632104031206691 * CGFloat(image.height),
+            width: 0.870228652044293 * CGFloat(image.width),
+            height: 0.3088499520868825 * CGFloat(image.height)
+        )
+        let found = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let inter = found.intersection(hand)
+        let uni = found.union(hand)
+        let interArea = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
+        let unionArea = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
+        let iou = unionArea > 0 ? interArea / unionArea : 0
+        let read = SevenSegmentOCR.decode(
+            cgImage: image,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: true
+        ).extractedText
+        var lines: [String] = []
+        lines.append("found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))")
+        lines.append("hand=\(Int(hand.minX)),\(Int(hand.minY)) \(Int(hand.width))x\(Int(hand.height))")
+        lines.append("iou=\(iou)")
+        lines.append("read=\(read.replacingOccurrences(of: "
+", with: " | "))")
+        try lines.joined(separator: "
+").write(
+            toFile: "/tmp/ci-diag-721/s7-region.txt",
+            atomically: true,
+            encoding: .utf8
+        )
+        #expect(iou > 0.4, "iou \(iou) found \(found) hand \(hand)")
+        #expect(read == "33.82
+6.974", "read [\(read)]")
+    }
+
     /// Library photos are multi-megapixel. Panel localization must analyze a
     /// capped long edge and map the rect back (#650).
     ///
