@@ -314,6 +314,22 @@ public enum SevenSegmentOCR {
                 chosenPanelPixels = region
                 gray = cropped
             }
+            // A second pass on the sealed sale-glass crop tightens to the digit
+            // field. Without it s7 keeps a bezel-ish read (`6.97.4`); with it the
+            // same crop matches the lab hand panel (`6.974`, #721).
+            if let inner = gray.digitPanelBounds(),
+               let tight = gray.panelCrop(inner),
+               inner.width * inner.height + 1 < CGFloat(gray.width * gray.height) {
+                if let outer = chosenPanelPixels {
+                    chosenPanelPixels = CGRect(
+                        x: outer.minX + inner.minX,
+                        y: outer.minY + inner.minY,
+                        width: inner.width,
+                        height: inner.height
+                    )
+                }
+                gray = tight
+            }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
