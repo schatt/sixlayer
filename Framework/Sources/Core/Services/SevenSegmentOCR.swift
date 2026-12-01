@@ -2622,14 +2622,11 @@ private extension GrayBuffer {
                 height: rect.height - top
             )
         }
-        // Prefer the larger full-res pocket when the fitted pick looks like a
-        // fragment (s7 `"88"` strip) or the full-res read is clearly better.
-        // A blanket ≥2× area rule stole s1's correct fitted panel (#721).
-        let fittedIsFragment = analysisScore.digits < 4
-        let fullHasMoreRows = fullScoreValue.rows > analysisScore.rows
-        if fullArea >= analysisArea * 2,
-           fullScoreValue.digits >= 2,
-           fittedIsFragment || fullHasMoreRows || beatsFull(fullScoreValue, analysisScore) {
+        // Prefer the larger full-res pocket when it has more digit rows (s7
+        // sale glass vs one-row `"88"` strip) or a better lattice score. Do not
+        // take it on area alone — that stole s1's correct fitted panel (#721).
+        if fullArea >= analysisArea * 2, fullScoreValue.digits >= 2,
+           fullScoreValue.rows > analysisScore.rows || beatsFull(fullScoreValue, analysisScore) {
             return saleGlassInset(fullLargest)
         }
         if beatsFull(fullScoreValue, analysisScore) {
