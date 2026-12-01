@@ -98,6 +98,56 @@ struct DisplayOCRPanelLocator706Tests {
         #expect(empty == nil)
     }
 
+    // MARK: - Vision unit-square clamp (#755)
+
+    /// Lab repro: right/bottom edges past 1.0. Raw Vision domain is already
+    /// out of [0,1]; the locator must clamp so tiny overhang is not "outside".
+    @Test func usableVisionBoxClampsTinyOverhangPastUnitSquare() {
+        let raw = CGRect(x: 0.9656, y: 0.9464, width: 0.0395, height: 0.0789)
+        #expect(raw.maxX > 1 || raw.maxY > 1, "fixture must be Vision-domain OOB")
+        let usable = DisplayOCRPanelLocator.usableVisionBox(raw)
+        let box = usable ?? .null
+        #expect(usable != nil)
+        #expect(box.minX >= 0)
+        #expect(box.minY >= 0)
+        #expect(box.maxX <= 1 + 0.000_001)
+        #expect(box.maxY <= 1 + 0.000_001)
+        #expect(abs(box.minX - 0.9656) < 0.000_001)
+        #expect(abs(box.minY - 0.9464) < 0.000_001)
+        #expect(abs(box.maxX - 1) < 0.000_001)
+        #expect(abs(box.maxY - 1) < 0.000_001)
+    }
+
+    @Test func usableVisionBoxRejectsMostlyOutsideUnitSquare() {
+        // Only the 0.1×0.1 corner is inside → 4% of area; must reject.
+        let mostlyOff = CGRect(x: 0.9, y: 0.9, width: 0.5, height: 0.5)
+        #expect(DisplayOCRPanelLocator.usableVisionBox(mostlyOff) == nil)
+
+        let inside = CGRect(x: 0.2, y: 0.3, width: 0.4, height: 0.1)
+        #expect(DisplayOCRPanelLocator.usableVisionBox(inside) == inside)
+
+        #expect(DisplayOCRPanelLocator.usableVisionBox(.null) == nil)
+        #expect(
+            DisplayOCRPanelLocator.usableVisionBox(CGRect(x: 0, y: 0, width: 0, height: 1)) == nil
+        )
+    }
+
+    @Test func topLeftPixelRectUsesClampedVisionBoxForOverhang() {
+        let raw = CGRect(x: 0.9656, y: 0.9464, width: 0.0395, height: 0.0789)
+        let usable = DisplayOCRPanelLocator.usableVisionBox(raw) ?? raw
+        let pixels = DisplayOCRPanelLocator.topLeftPixelRect(
+            visionBox: usable,
+            imageWidth: 4000,
+            imageHeight: 3000
+        )
+        let rect = pixels ?? .null
+        #expect(pixels != nil)
+        #expect(rect.minX >= 0)
+        #expect(rect.minY >= 0)
+        #expect(rect.maxX <= 4000 + 0.001)
+        #expect(rect.maxY <= 3000 + 0.001)
+    }
+
     // MARK: - CoreML source cache fingerprint (#724)
 
     @Test func sourceFingerprintChangesWhenFileIsOverwritten() throws {
