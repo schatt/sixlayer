@@ -1147,7 +1147,7 @@ public struct FormProgressIndicator: View {
         .background(Color.gray.opacity(0.1))
         .cornerRadius(8)
         .automaticCompliance(named: "FormProgressIndicator")
-        .accessibilityLabel("Form progress: \(Int(progress.percentage * 100)) percent complete, \(progress.completed) of \(progress.total) required fields filled")
+        .accessibilityLabel("Form progress: \(platformWholeNumberText(progress.percentage * 100)) percent complete, \(progress.completed) of \(progress.total) required fields filled")
         .accessibilityValue("\(progress.completed) of \(progress.total) fields completed")
     }
 }
