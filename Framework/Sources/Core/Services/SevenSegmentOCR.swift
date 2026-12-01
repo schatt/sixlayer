@@ -2436,11 +2436,16 @@ private extension GrayBuffer {
         return cropped
     }
 
+    /// The frame this buffer reports into. A buffer that is the frame maps to itself.
+    private var resolvedFrame: FrameSpace {
+        frameSpace ?? FrameSpace(transform: .identity, width: width, height: height)
+    }
+
     /// A buffer cut or turned from this one. `local` maps the child's pixel
     /// edges into this buffer's pixel edges; the result composes onto this
     /// buffer's frame.
     private func derived(pixels: [UInt8], width: Int, height: Int, local: CGAffineTransform) -> GrayBuffer {
-        let parent = frameSpace ?? FrameSpace(transform: .identity, width: self.width, height: self.height)
+        let parent = resolvedFrame
         return GrayBuffer(
             pixels: pixels,
             width: width,
@@ -2459,10 +2464,10 @@ private extension GrayBuffer {
     func frameBox(minX: Double, maxX: Double, minY: Double, maxY: Double) -> CGRect {
         let width = max(1, maxX - minX)
         let height = max(1, maxY - minY)
-        let space = frameSpace ?? FrameSpace(transform: .identity, width: self.width, height: self.height)
-        let rect = CGRect(x: minX, y: maxY - height, width: width, height: height).applying(space.transform)
-        let frameWidth = CGFloat(max(1, space.width))
-        let frameHeight = CGFloat(max(1, space.height))
+        let frame = resolvedFrame
+        let rect = CGRect(x: minX, y: maxY - height, width: width, height: height).applying(frame.transform)
+        let frameWidth = CGFloat(max(1, frame.width))
+        let frameHeight = CGFloat(max(1, frame.height))
         return CGRect(
             x: rect.minX / frameWidth,
             y: 1 - rect.maxY / frameHeight,
