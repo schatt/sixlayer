@@ -84,31 +84,35 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     /// corrupt / non-model file (#724).
     public static func loadCoreML(modelAt url: URL) -> DisplayOCRPanelModelLoadOutcome {
         #if canImport(CoreML) && canImport(Vision) && !os(watchOS)
-        // Red stub (#724): every failure is `.missing`, so corrupt files are
-        // not distinct yet. Fingerprint/cache still path-only below.
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .failed(.missing)
         }
         guard let model = loadableModel(at: url),
               let visionModel = try? VNCoreMLModel(for: model) else {
-            return .failed(.missing)
+            return .failed(.corrupt)
         }
         return .loaded(DisplayOCRPanelLocator { image in
             region(in: image, model: visionModel)
         })
         #else
         _ = url
-        return .failed(.missing)
+        return FileManager.default.fileExists(atPath: url.path)
+            ? .failed(.corrupt)
+            : .failed(.missing)
         #endif
     }
 
-    /// Source fingerprint for the compiled-model cache (#724). Red stub:
-    /// constant value so overwrite does not invalidate the cache yet.
+    /// mtime + size of the model source. A retrain that overwrites the same
+    /// path must not reuse a compiled model from the previous bytes (#724).
     static func sourceFingerprint(at url: URL) -> DisplayOCRModelSourceFingerprint? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let path = url.path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let modification = attrs[.modificationDate] as? Date,
+              let sizeNumber = attrs[.size] as? NSNumber
+        else { return nil }
         return DisplayOCRModelSourceFingerprint(
-            modificationTimeNanoseconds: 0,
-            fileSize: 0
+            modificationTimeNanoseconds: Int64(modification.timeIntervalSince1970 * 1_000_000_000),
+            fileSize: sizeNumber.int64Value
         )
     }
 
@@ -137,17 +141,13 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
 
     #if canImport(CoreML) && canImport(Vision) && !os(watchOS)
     private static let modelLock = NSLock()
-    /// Red stub (#724): still keyed by path alone; fingerprint is ignored.
     nonisolated(unsafe) private static var compiledModelURLs: [String: URL] = [:]
     nonisolated(unsafe) private static var compiledModelFingerprints: [String: DisplayOCRModelSourceFingerprint] = [:]
 
     private static func loadableModel(at url: URL) -> MLModel? {
         let key = url.standardizedFileURL.path
-        let fingerprint = sourceFingerprint(at: url)
-        modelLock.lock()
-        let cached = compiledModelURLs[key]
-        modelLock.unlock()
-        if let cached,
+        guard let fingerprint = sourceFingerprint(at: url) else { return nil }
+        if let cached = cachedCompiledURL(sourcePath: key, fingerprint: fingerprint),
            FileManager.default.fileExists(atPath: cached.path),
            let model = try? MLModel(contentsOf: cached) {
             return model
@@ -160,13 +160,29 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
             compiledURL = compiled
         }
         guard let model = try? MLModel(contentsOf: compiledURL) else { return nil }
-        modelLock.lock()
-        compiledModelURLs[key] = compiledURL
-        if let fingerprint {
-            compiledModelFingerprints[key] = fingerprint
-        }
-        modelLock.unlock()
+        storeCompiledURL(compiledURL, sourcePath: key, fingerprint: fingerprint)
         return model
+    }
+
+    private static func cachedCompiledURL(
+        sourcePath: String,
+        fingerprint: DisplayOCRModelSourceFingerprint
+    ) -> URL? {
+        modelLock.lock()
+        defer { modelLock.unlock() }
+        guard compiledModelFingerprints[sourcePath] == fingerprint else { return nil }
+        return compiledModelURLs[sourcePath]
+    }
+
+    private static func storeCompiledURL(
+        _ compiledURL: URL,
+        sourcePath: String,
+        fingerprint: DisplayOCRModelSourceFingerprint
+    ) {
+        modelLock.lock()
+        compiledModelURLs[sourcePath] = compiledURL
+        compiledModelFingerprints[sourcePath] = fingerprint
+        modelLock.unlock()
     }
 
     /// Test seam: clear the compiled-model cache (#724).
@@ -177,29 +193,21 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         modelLock.unlock()
     }
 
-    /// Test seam: seed a compiled URL for a source path (#724).
+    /// Test seam: seed a compiled URL for a source path + fingerprint (#724).
     static func seedCompiledModelCacheForTesting(
         sourcePath: String,
         fingerprint: DisplayOCRModelSourceFingerprint,
         compiledURL: URL
     ) {
-        modelLock.lock()
-        compiledModelURLs[sourcePath] = compiledURL
-        compiledModelFingerprints[sourcePath] = fingerprint
-        modelLock.unlock()
+        storeCompiledURL(compiledURL, sourcePath: sourcePath, fingerprint: fingerprint)
     }
 
-    /// Test seam: lookup that should honor the fingerprint (#724). Red stub
-    /// ignores fingerprint and returns the path-keyed entry.
+    /// Test seam: lookup honoring the source fingerprint (#724).
     static func cachedCompiledURLForTesting(
         sourcePath: String,
         fingerprint: DisplayOCRModelSourceFingerprint
     ) -> URL? {
-        _ = fingerprint
-        modelLock.lock()
-        let cached = compiledModelURLs[sourcePath]
-        modelLock.unlock()
-        return cached
+        cachedCompiledURL(sourcePath: sourcePath, fingerprint: fingerprint)
     }
 
     private static func region(in image: CGImage, model: VNCoreMLModel) -> CGRect? {
