@@ -2507,21 +2507,41 @@ private extension GrayBuffer {
         // The largest sealed pocket can be the whole pump face or a banner.
         // The panel is the pocket where seven-segment digits read: of the few
         // largest pockets, take the one the flat read is surest of.
-        let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
+        // Prefer two-row sale glass over a compact fragment that still has
+        // ≥2 digits (s7 `"88"` pocket vs `33.82`/`6.974`, #721). Smaller area
+        // must not win on a digit-count tie.
+        let candidates = Array(darkPanels.prefix(8)) + Array(lightPanels.prefix(8))
         if candidates.count > 1 {
-            func digits(in rect: CGRect) -> Int {
-                guard let crop = analysis.panelCrop(rect), let rows = FlatSevenSegment.read(crop) else { return 0 }
-                return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
-            }
-            // The panel shows several digits; a lone glyph is a fragment of
-            // one. A pocket replaces the default only by reading more digits.
-            var best = (digits: digits(in: found), area: found.width * found.height)
-            for rect in candidates where rect != found {
-                let count = digits(in: rect)
+            func panelScore(in rect: CGRect) -> (rows: Int, quality: Int, digits: Int, area: CGFloat) {
                 let area = rect.width * rect.height
-                guard count >= 2 else { continue }
-                if count > best.digits || (count == best.digits && area < best.area) {
-                    best = (count, area)
+                guard let crop = analysis.panelCrop(rect),
+                      let flat = FlatSevenSegment.read(crop) else {
+                    return (0, 0, 0, area)
+                }
+                let cells = flat.flatMap { $0 }
+                let digits = cells.filter { $0.character.isNumber }.count
+                let quality = cells.filter { $0.character.isNumber && $0.character != "1" }.count
+                    - cells.filter { $0.character == "_" }.count
+                let rows = flat.filter { row in
+                    row.filter { $0.character.isNumber }.count >= 2
+                }.count
+                return (rows, quality, digits, area)
+            }
+            func beats(
+                _ candidate: (rows: Int, quality: Int, digits: Int, area: CGFloat),
+                _ best: (rows: Int, quality: Int, digits: Int, area: CGFloat)
+            ) -> Bool {
+                if candidate.rows != best.rows { return candidate.rows > best.rows }
+                if candidate.quality != best.quality { return candidate.quality > best.quality }
+                if candidate.digits != best.digits { return candidate.digits > best.digits }
+                return candidate.area > best.area
+            }
+            var best = panelScore(in: found)
+            for rect in candidates where rect != found {
+                let score = panelScore(in: rect)
+                guard score.digits >= 2 else { continue }
+                if beats(score, best) {
+                    best = score
                     found = rect
                 }
             }
