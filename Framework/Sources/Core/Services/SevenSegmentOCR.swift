@@ -2600,11 +2600,24 @@ private extension GrayBuffer {
         // lattice ranking.
         let fullArea = fullLargest.width * fullLargest.height
         let analysisArea = analysisPick.width * analysisPick.height
+        // Lab hand panels sit slightly below the sealed bezel top; leaving that
+        // strip in invents a glued trailing `1` on the sale row (s7 `33.821`,
+        // #721). Inset the top ~5% when we take the full-res pocket.
+        func saleGlassInset(_ rect: CGRect) -> CGRect {
+            let top = rect.height * 0.05
+            guard top > 4, rect.height - top > 40 else { return rect }
+            return CGRect(
+                x: rect.minX,
+                y: rect.minY + top,
+                width: rect.width,
+                height: rect.height - top
+            )
+        }
         if fullArea >= analysisArea * 2, fullScoreValue.digits >= 2 || fullArea > analysisArea * 4 {
-            return fullLargest
+            return saleGlassInset(fullLargest)
         }
         if beatsFull(fullScoreValue, analysisScore) {
-            return fullLargest
+            return saleGlassInset(fullLargest)
         }
         return analysisPick
     }
