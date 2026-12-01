@@ -1596,6 +1596,93 @@ struct OCRSevenSegment576Tests {
         }
     }
 
+    /// #735: a panel stored on its side goes through the deskew turn. Its row
+    /// boxes must still normalize to the whole photo.
+    @Test func localizedSegmentBoxesNormalizeAfterAQuarterTurn() {
+        let panel = SegmentPanel.render(rows: [atoms("32.88"), atoms("8.022")], tiltDegrees: 90)
+        let originX = 180
+        let originY = 420
+        let frameWidth = 1200
+        let frameHeight = 1600
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(result) == ["32.88", "8.022"])
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        let boxes = segmentBoxes(result)
+        #expect(boxes.count == 2)
+        for box in boxes {
+            #expect(
+                panelBox.insetBy(dx: -0.02, dy: -0.02).contains(CGPoint(x: box.midX, y: box.midY)),
+                "box \(box) outside panel \(panelBox)"
+            )
+        }
+    }
+
+    /// #735: labels are full-photo boxes (Vision). Row boxes from a localized
+    /// decode must share that space, or the binder pairs labels with the
+    /// wrong rows.
+    @Test func localizedStructuredBindingUsesFullPhotoRowBoxes() async throws {
+        let panel = sealedBothRowsPanel()
+        let originX = 180
+        let originY = 420
+        let frameWidth = 1200
+        let frameHeight = 1600
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        let labels = [
+            OCRRecognizedText(
+                text: "This Sale",
+                boundingBox: CGRect(x: panelBox.minX, y: panelBox.maxY + 0.01, width: panelBox.width, height: 0.03),
+                confidence: 0.2,
+                role: .label
+            ),
+            OCRRecognizedText(
+                text: "Gallons",
+                boundingBox: CGRect(x: panelBox.minX, y: panelBox.minY - 0.04, width: panelBox.width, height: 0.025),
+                confidence: 0.15,
+                role: .label
+            )
+        ]
+        let service = OCRService()
+        let before = service.visionTextRecognitionRequestCount
+        let context = OCRContext(
+            extractionHints: ["sale": "This Sale", "volume": "Gallons"],
+            extractionMode: .custom,
+            processingMode: .ssocr,
+            suppliedLabelFragments: labels
+        )
+        let result = try await service.processStructuredExtraction(PlatformImage(cgImage: frame), context: context)
+        #expect(service.visionTextRecognitionRequestCount == before)
+        #expect(result.structuredData["sale"] == "32.88")
+        #expect(result.structuredData["volume"] == "8.022")
+    }
+
     @Test func localizedDecodeOnEmptyFullFrameStaysQuiet() {
         let frame = solidGray(width: 1200, height: 1600, level: 180)
         let result = SevenSegmentOCR.decode(
