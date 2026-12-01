@@ -88,7 +88,7 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     /// Diagnostic / test seam (#755): chosen Vision-normalized box **before**
     /// unit-square clamp. `@TaskLocal` so parallel tests do not race; wrap
     /// lab/test work in `$rawVisionBoxHandler.withValue(...)`.
-    @TaskLocal static var rawVisionBoxHandler: ((CGRect) -> Void)?
+    @TaskLocal static var rawVisionBoxHandler: (@Sendable (CGRect) -> Void)?
 
     /// Shared clamp/reject: intersect with `frame`, keep when enough area remains.
     private static func usableRect(
