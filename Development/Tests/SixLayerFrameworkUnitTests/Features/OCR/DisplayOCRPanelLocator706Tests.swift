@@ -11,6 +11,24 @@ import Foundation
 import Testing
 @testable import SixLayerFramework
 
+/// Captures a Vision box from the `@Sendable` `#755` TaskLocal seam under parallel tests.
+private final class RawVisionBoxCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: CGRect?
+
+    var value: CGRect? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func record(_ box: CGRect) {
+        lock.lock()
+        stored = box
+        lock.unlock()
+    }
+}
+
 @Suite("Display OCR panel locator load (#706)")
 struct DisplayOCRPanelLocator706Tests {
 
@@ -157,8 +175,8 @@ struct DisplayOCRPanelLocator706Tests {
     @Test func rawVisionBoxHandlerSeesUnclampedBoxBeforePixelRegion() throws {
         let raw = CGRect(x: 0.9656, y: 0.9464, width: 0.0395, height: 0.0789)
         #expect(raw.maxX > 1 || raw.maxY > 1)
-        var seen: CGRect?
-        try DisplayOCRPanelLocator.$rawVisionBoxHandler.withValue({ seen = $0 }) {
+        let seen = RawVisionBoxCapture()
+        try DisplayOCRPanelLocator.$rawVisionBoxHandler.withValue({ seen.record($0) }) {
             let pixels = try #require(
                 DisplayOCRPanelLocator.pixelRegion(
                     fromChosenVisionBox: raw,
@@ -166,7 +184,7 @@ struct DisplayOCRPanelLocator706Tests {
                     imageHeight: 3000
                 )
             )
-            let observed = try #require(seen)
+            let observed = try #require(seen.value)
             #expect(abs(observed.minX - raw.minX) < 0.000_001)
             #expect(abs(observed.minY - raw.minY) < 0.000_001)
             #expect(abs(observed.width - raw.width) < 0.000_001)
@@ -181,15 +199,15 @@ struct DisplayOCRPanelLocator706Tests {
 
     @Test func rawVisionBoxHandlerStillFiresWhenVisionBoxIsRejected() {
         let mostlyOff = CGRect(x: 0.9, y: 0.9, width: 0.5, height: 0.5)
-        var seen: CGRect?
-        DisplayOCRPanelLocator.$rawVisionBoxHandler.withValue({ seen = $0 }) {
+        let seen = RawVisionBoxCapture()
+        DisplayOCRPanelLocator.$rawVisionBoxHandler.withValue({ seen.record($0) }) {
             let pixels = DisplayOCRPanelLocator.pixelRegion(
                 fromChosenVisionBox: mostlyOff,
                 imageWidth: 1000,
                 imageHeight: 1000
             )
             #expect(pixels == nil)
-            #expect(seen == mostlyOff)
+            #expect(seen.value == mostlyOff)
         }
     }
 
