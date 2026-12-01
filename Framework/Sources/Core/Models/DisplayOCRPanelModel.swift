@@ -69,13 +69,9 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
 
     /// Vision bottom-left normalized box clamped to the unit square, or nil when
     /// it is not finite or less than three quarters of it lies inside (#755).
-    /// Tiny overhang past 1.0 must clamp; mostly-outside boxes must reject.
-    /// Red stub (#755): returns the raw box unchanged so overhang tests fail.
+    /// Tiny overhang past 1.0 clamps; mostly-outside boxes reject.
     static func usableVisionBox(_ box: CGRect) -> CGRect? {
-        let values = [box.minX, box.minY, box.width, box.height]
-        guard values.allSatisfy(\.isFinite) else { return nil }
-        guard box.width * box.height > 0 else { return nil }
-        return box
+        usableRect(box, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     /// Shared clamp/reject: intersect with `frame`, keep when ≥75% of area remains.
@@ -254,9 +250,11 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
                 )
             }
         }
-        guard let visionBox = chosenVisionBox(from: candidates) else { return nil }
+        guard let visionBox = chosenVisionBox(from: candidates),
+              let usable = usableVisionBox(visionBox)
+        else { return nil }
         return topLeftPixelRect(
-            visionBox: visionBox,
+            visionBox: usable,
             imageWidth: image.width,
             imageHeight: image.height
         )
