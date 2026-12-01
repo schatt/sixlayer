@@ -85,6 +85,11 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         )
     }
 
+    /// Diagnostic / test seam (#755): chosen Vision-normalized box **before**
+    /// unit-square clamp. Lab and tests can record whether overhang starts in
+    /// Vision’s domain. Nil clears the handler.
+    nonisolated(unsafe) static var rawVisionBoxHandler: ((CGRect) -> Void)?
+
     /// Shared clamp/reject: intersect with `frame`, keep when enough area remains.
     private static func usableRect(
         _ region: CGRect,
@@ -99,6 +104,21 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         guard !inside.isNull, inside.width > 0, inside.height > 0 else { return nil }
         guard inside.width * inside.height >= minimumInsideFraction * area else { return nil }
         return inside
+    }
+
+    /// Pixel panel from a chosen Vision box: notify ``rawVisionBoxHandler``, then
+    /// clamp and convert (#755). Red stub: clamp/convert only — handler not called.
+    static func pixelRegion(
+        fromChosenVisionBox visionBox: CGRect,
+        imageWidth: Int,
+        imageHeight: Int
+    ) -> CGRect? {
+        guard let usable = usableVisionBox(visionBox) else { return nil }
+        return topLeftPixelRect(
+            visionBox: usable,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight
+        )
     }
 
     /// Load a custom trained panel model for OCR. Pass the result as
