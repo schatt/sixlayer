@@ -158,41 +158,39 @@ struct DisplayOCRPanelLocator706Tests {
         let raw = CGRect(x: 0.9656, y: 0.9464, width: 0.0395, height: 0.0789)
         #expect(raw.maxX > 1 || raw.maxY > 1)
         var seen: CGRect?
-        DisplayOCRPanelLocator.rawVisionBoxHandler = { seen = $0 }
-        defer { DisplayOCRPanelLocator.rawVisionBoxHandler = nil }
-
-        let pixels = try #require(
-            DisplayOCRPanelLocator.pixelRegion(
-                fromChosenVisionBox: raw,
-                imageWidth: 4000,
-                imageHeight: 3000
+        try DisplayOCRPanelLocator.$rawVisionBoxHandler.withValue({ seen = $0 }) {
+            let pixels = try #require(
+                DisplayOCRPanelLocator.pixelRegion(
+                    fromChosenVisionBox: raw,
+                    imageWidth: 4000,
+                    imageHeight: 3000
+                )
             )
-        )
-        let observed = try #require(seen)
-        #expect(abs(observed.minX - raw.minX) < 0.000_001)
-        #expect(abs(observed.minY - raw.minY) < 0.000_001)
-        #expect(abs(observed.width - raw.width) < 0.000_001)
-        #expect(abs(observed.height - raw.height) < 0.000_001)
-        #expect(observed.maxX > 1 || observed.maxY > 1, "hook must see Vision-domain OOB")
-        #expect(pixels.minX >= 0)
-        #expect(pixels.minY >= 0)
-        #expect(pixels.maxX <= 4000 + 0.001)
-        #expect(pixels.maxY <= 3000 + 0.001)
+            let observed = try #require(seen)
+            #expect(abs(observed.minX - raw.minX) < 0.000_001)
+            #expect(abs(observed.minY - raw.minY) < 0.000_001)
+            #expect(abs(observed.width - raw.width) < 0.000_001)
+            #expect(abs(observed.height - raw.height) < 0.000_001)
+            #expect(observed.maxX > 1 || observed.maxY > 1, "hook must see Vision-domain OOB")
+            #expect(pixels.minX >= 0)
+            #expect(pixels.minY >= 0)
+            #expect(pixels.maxX <= 4000 + 0.001)
+            #expect(pixels.maxY <= 3000 + 0.001)
+        }
     }
 
     @Test func rawVisionBoxHandlerStillFiresWhenVisionBoxIsRejected() {
         let mostlyOff = CGRect(x: 0.9, y: 0.9, width: 0.5, height: 0.5)
         var seen: CGRect?
-        DisplayOCRPanelLocator.rawVisionBoxHandler = { seen = $0 }
-        defer { DisplayOCRPanelLocator.rawVisionBoxHandler = nil }
-
-        let pixels = DisplayOCRPanelLocator.pixelRegion(
-            fromChosenVisionBox: mostlyOff,
-            imageWidth: 1000,
-            imageHeight: 1000
-        )
-        #expect(pixels == nil)
-        #expect(seen == mostlyOff)
+        DisplayOCRPanelLocator.$rawVisionBoxHandler.withValue({ seen = $0 }) {
+            let pixels = DisplayOCRPanelLocator.pixelRegion(
+                fromChosenVisionBox: mostlyOff,
+                imageWidth: 1000,
+                imageHeight: 1000
+            )
+            #expect(pixels == nil)
+            #expect(seen == mostlyOff)
+        }
     }
 
     // MARK: - CoreML source cache fingerprint (#724)
