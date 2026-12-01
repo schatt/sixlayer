@@ -124,7 +124,11 @@ struct DisplayOCRPanelLocator706Tests {
         #expect(DisplayOCRPanelLocator.usableVisionBox(mostlyOff) == nil)
 
         let inside = CGRect(x: 0.2, y: 0.3, width: 0.4, height: 0.1)
-        #expect(DisplayOCRPanelLocator.usableVisionBox(inside) == inside)
+        let kept = DisplayOCRPanelLocator.usableVisionBox(inside) ?? .null
+        #expect(abs(kept.minX - inside.minX) < 0.000_001)
+        #expect(abs(kept.minY - inside.minY) < 0.000_001)
+        #expect(abs(kept.width - inside.width) < 0.000_001)
+        #expect(abs(kept.height - inside.height) < 0.000_001)
 
         #expect(DisplayOCRPanelLocator.usableVisionBox(.null) == nil)
         #expect(
@@ -132,20 +136,20 @@ struct DisplayOCRPanelLocator706Tests {
         )
     }
 
-    @Test func topLeftPixelRectUsesClampedVisionBoxForOverhang() {
+    @Test func topLeftPixelRectUsesClampedVisionBoxForOverhang() throws {
         let raw = CGRect(x: 0.9656, y: 0.9464, width: 0.0395, height: 0.0789)
-        let usable = DisplayOCRPanelLocator.usableVisionBox(raw) ?? raw
-        let pixels = DisplayOCRPanelLocator.topLeftPixelRect(
-            visionBox: usable,
-            imageWidth: 4000,
-            imageHeight: 3000
+        let usable = try #require(DisplayOCRPanelLocator.usableVisionBox(raw))
+        let pixels = try #require(
+            DisplayOCRPanelLocator.topLeftPixelRect(
+                visionBox: usable,
+                imageWidth: 4000,
+                imageHeight: 3000
+            )
         )
-        let rect = pixels ?? .null
-        #expect(pixels != nil)
-        #expect(rect.minX >= 0)
-        #expect(rect.minY >= 0)
-        #expect(rect.maxX <= 4000 + 0.001)
-        #expect(rect.maxY <= 3000 + 0.001)
+        #expect(pixels.minX >= 0)
+        #expect(pixels.minY >= 0)
+        #expect(pixels.maxX <= 4000 + 0.001)
+        #expect(pixels.maxY <= 3000 + 0.001)
     }
 
     // MARK: - CoreML source cache fingerprint (#724)
