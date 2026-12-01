@@ -2594,6 +2594,15 @@ private extension GrayBuffer {
         }
         let analysisScore = fullScore(in: analysisPick)
         let fullScoreValue = fullScore(in: fullLargest)
+        // A much larger sealed pocket is the sale glass even when a compact
+        // fragment flat/lattice-reads more cleanly as `"88"` (s7, #721). Prefer
+        // it when it is at least 2× the fitted pick's area, otherwise keep the
+        // lattice ranking.
+        let fullArea = fullLargest.width * fullLargest.height
+        let analysisArea = analysisPick.width * analysisPick.height
+        if fullArea >= analysisArea * 2, fullScoreValue.digits >= 2 || fullArea > analysisArea * 4 {
+            return fullLargest
+        }
         if beatsFull(fullScoreValue, analysisScore) {
             return fullLargest
         }
