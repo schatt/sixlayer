@@ -3266,6 +3266,7 @@ private extension GrayBuffer {
                             )
                         }
                     }
+                    row = droppingTrailingOrphanDigit(row)
                     return row.isEmpty ? nil : row
                 }
             }
@@ -3292,7 +3293,34 @@ private extension GrayBuffer {
             if preferredPitch != nil {
                 row = pitchRowMarks(row, mask: glyphs, band: band, width: buffer.width)
             }
+            row = droppingTrailingOrphanDigit(row)
             return row.isEmpty ? nil : row
+        }
+    }
+
+    /// Drop a trailing digit separated from the main run by much more than the
+    /// run's own pitch. A sealed sale-glass crop can still invent a far bezel
+    /// glyph (`6.974  8` on s7) while a tighter hand crop does not (#721).
+    private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
+        let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
+        guard digits.count >= 3 else { return row }
+        let spaced = zip(digits.dropLast(), digits.dropFirst()).map { left, right in
+            right.minX - left.maxX
+        }
+        guard spaced.count >= 2 else { return row }
+        let core = Array(spaced.dropLast())
+        let median = core.sorted()[core.count / 2]
+        let lastGap = spaced[spaced.count - 1]
+        let orphan = digits[digits.count - 1]
+        // Orphan sits well past the price/volume run (bezel / glare speck).
+        guard lastGap > max(median + orphan.width, (median * 3 + 1) / 2) else {
+            return row
+        }
+        return row.filter { cell in
+            !(cell.character == orphan.character
+                && cell.minX == orphan.minX
+                && cell.maxX == orphan.maxX
+                && cell.minY == orphan.minY)
         }
     }
 
@@ -6923,7 +6951,36 @@ extension SevenSegmentLatticeReader {
     static func readRefined(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
         let dark = readRefined(pixels: pixels, width: width, height: height, darkInk: true)
         let light = readRefined(pixels: pixels, width: width, height: height, darkInk: false)
-        return rank(light) > rank(dark) ? light : dark
+        let best = rank(light) > rank(dark) ? light : dark
+        // Sealed sale-glass crops can keep a far bezel glyph as its own
+        // fragment (`6.974  8` on s7). Drop trailing digits past the run's
+        // pitch (#721).
+        return best.map(droppingTrailingOrphanDigit)
+    }
+
+    /// Drop a trailing digit separated from the main run by much more than the
+    /// run's own gap. Matches the GrayBuffer path used for the same s7 failure.
+    private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
+        let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
+        guard digits.count >= 3 else { return row }
+        let spaced = zip(digits.dropLast(), digits.dropFirst()).map { left, right in
+            right.minX - left.maxX
+        }
+        guard spaced.count >= 2 else { return row }
+        let core = Array(spaced.dropLast())
+        let median = core.sorted()[core.count / 2]
+        let lastGap = spaced[spaced.count - 1]
+        let orphan = digits[digits.count - 1]
+        let orphanWidth = orphan.maxX - orphan.minX
+        guard lastGap > max(median + orphanWidth, (median * 3 + 1) / 2) else {
+            return row
+        }
+        return row.filter { cell in
+            !(cell.character == orphan.character
+                && cell.minX == orphan.minX
+                && cell.maxX == orphan.maxX
+                && cell.minY == orphan.minY)
+        }
     }
 
     private static func readRefined(pixels: [UInt8], width: Int, height: Int, darkInk: Bool) -> [[Cell]] {
