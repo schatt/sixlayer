@@ -189,13 +189,13 @@ Omitted `displayWidth` is not medium — fall through to `expectedLength` or fle
 Tests are available in:
 - `FieldDisplayHintsTests.swift` - Basic functionality
 - `FieldHintsLoaderTests.swift` - File loading
-- `FieldHintsDRYTests.swift` - Caching behavior
+- `HintsCachePolicyTests.swift` - Registry cache policy (`.inMemory` vs `.none`)
 - `FieldHintsIntegrationTests.swift` - End-to-end workflow
 
 ```bash
 swift test --filter FieldDisplayHintsTests
 swift test --filter FieldHintsLoaderTests
-swift test --filter FieldHintsDRYTests
+swift test --filter HintsCachePolicyTests
 swift test --filter FieldHintsIntegrationTests
 ```
 
