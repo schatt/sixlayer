@@ -314,9 +314,8 @@ public enum SevenSegmentOCR {
                 chosenPanelPixels = region
                 gray = cropped
             }
-            // A second pass on the sealed sale-glass crop can tighten to the
-            // digit field (s7 `6.97.4` → `6.974`, #721). Only keep it when the
-            // lattice rank improves — a blind re-crop regressed s1 into `8`.
+            // Second localize is applied below only when it improves a noisy
+            // decimal read without collapsing the panel (#721 s7 vs s1).
             if let inner = gray.digitPanelBounds(),
                let tight = gray.panelCrop(inner),
                inner.width * inner.height + 1 < CGFloat(gray.width * gray.height) {
@@ -326,7 +325,20 @@ public enum SevenSegmentOCR {
                 let after = SevenSegmentLatticeReader.readRefined(
                     pixels: tight.pixels, width: tight.width, height: tight.height
                 )
-                if SevenSegmentLatticeReader.rank(after) > SevenSegmentLatticeReader.rank(before) {
+                let beforeDots = before.flatMap { $0 }.filter { $0.character == "." }.count
+                let afterDots = after.flatMap { $0 }.filter { $0.character == "." }.count
+                let beforeDigits = before.flatMap { $0 }.filter { $0.character.isNumber }.count
+                let afterDigits = after.flatMap { $0 }.filter { $0.character.isNumber }.count
+                let rankUp = SevenSegmentLatticeReader.rank(after) > SevenSegmentLatticeReader.rank(before)
+                // s7: `6.97.4` → `6.974` drops an extra decimal without losing digits.
+                let cleanerDecimals = afterDots < beforeDots
+                    && afterDigits >= max(4, beforeDigits - 1)
+                let confidentUpgrade = SevenSegmentLatticeReader.isConfident(after)
+                    && !SevenSegmentLatticeReader.isConfident(before)
+                    && afterDigits >= max(4, beforeDigits)
+                if (rankUp && afterDigits >= max(4, beforeDigits - 1))
+                    || cleanerDecimals
+                    || confidentUpgrade {
                     if let outer = chosenPanelPixels {
                         chosenPanelPixels = CGRect(
                             x: outer.minX + inner.minX,
