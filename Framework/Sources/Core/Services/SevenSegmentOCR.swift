@@ -314,21 +314,29 @@ public enum SevenSegmentOCR {
                 chosenPanelPixels = region
                 gray = cropped
             }
-            // A second pass on the sealed sale-glass crop tightens to the digit
-            // field. Without it s7 keeps a bezel-ish read (`6.97.4`); with it the
-            // same crop matches the lab hand panel (`6.974`, #721).
+            // A second pass on the sealed sale-glass crop can tighten to the
+            // digit field (s7 `6.97.4` → `6.974`, #721). Only keep it when the
+            // lattice rank improves — a blind re-crop regressed s1 into `8`.
             if let inner = gray.digitPanelBounds(),
                let tight = gray.panelCrop(inner),
                inner.width * inner.height + 1 < CGFloat(gray.width * gray.height) {
-                if let outer = chosenPanelPixels {
-                    chosenPanelPixels = CGRect(
-                        x: outer.minX + inner.minX,
-                        y: outer.minY + inner.minY,
-                        width: inner.width,
-                        height: inner.height
-                    )
+                let before = SevenSegmentLatticeReader.readRefined(
+                    pixels: gray.pixels, width: gray.width, height: gray.height
+                )
+                let after = SevenSegmentLatticeReader.readRefined(
+                    pixels: tight.pixels, width: tight.width, height: tight.height
+                )
+                if SevenSegmentLatticeReader.rank(after) > SevenSegmentLatticeReader.rank(before) {
+                    if let outer = chosenPanelPixels {
+                        chosenPanelPixels = CGRect(
+                            x: outer.minX + inner.minX,
+                            y: outer.minY + inner.minY,
+                            width: inner.width,
+                            height: inner.height
+                        )
+                    }
+                    gray = tight
                 }
-                gray = tight
             }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
