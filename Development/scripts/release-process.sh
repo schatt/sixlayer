@@ -628,9 +628,11 @@ if command -v gh &> /dev/null; then
         MILESTONE_NUMBER=$(echo "$MILESTONE_DATA" | jq -r '.number' 2>/dev/null || echo "")
         
         if [ -n "$MILESTONE_NUMBER" ] && [ "$MILESTONE_NUMBER" != "null" ]; then
-            # Get all issues in this milestone (both open and closed) with their states
-            # jq outputs each object on a new line, so we can process line by line
-            MILESTONE_ISSUES_JSON=$(gh api "repos/:owner/:repo/issues?state=all" --jq ".[] | select(.milestone != null and .milestone.number == $MILESTONE_NUMBER) | \"\(.number)|\(.state)\"" 2>/dev/null || echo "")
+            # Get all issues in this milestone (both open and closed) with their states.
+            # Must filter server-side: an unpaginated /issues?state=all page (default 30)
+            # undercounts milestones whose members are not on that first page (#753).
+            # gh issue list excludes PRs and paginates via --limit; normalize state case.
+            MILESTONE_ISSUES_JSON=$(gh issue list --milestone "$MILESTONE_TITLE" --state all --limit 1000 --json number,state --jq '.[] | "\(.number)|\(.state | ascii_downcase)"' 2>/dev/null || echo "")
         
             if [ -n "$MILESTONE_ISSUES_JSON" ]; then
                 echo "✅ Found milestone $MILESTONE_TITLE with issues"
