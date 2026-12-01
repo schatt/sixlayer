@@ -2514,15 +2514,22 @@ private extension GrayBuffer {
         if candidates.count > 1 {
             func panelScore(in rect: CGRect) -> (rows: Int, quality: Int, digits: Int, area: CGFloat) {
                 let area = rect.width * rect.height
-                guard let crop = analysis.panelCrop(rect),
-                      let flat = FlatSevenSegment.read(crop) else {
+                // FlatSevenSegment can return empty on glare-heavy sale glass while
+                // still reading a compact fragment as `"88"`, so ranking with flat
+                // alone promotes the wrong pocket (s7, #721). Score with the lattice
+                // reader used on photographed panels.
+                guard let crop = analysis.panelCrop(rect) else {
                     return (0, 0, 0, area)
                 }
-                let cells = flat.flatMap { $0 }
+                let lattice = SevenSegmentLatticeReader.readRefined(
+                    pixels: crop.pixels,
+                    width: crop.width,
+                    height: crop.height
+                )
+                let cells = lattice.flatMap { $0 }
                 let digits = cells.filter { $0.character.isNumber }.count
-                let quality = cells.filter { $0.character.isNumber && $0.character != "1" }.count
-                    - cells.filter { $0.character == "_" }.count
-                let rows = flat.filter { row in
+                let quality = SevenSegmentLatticeReader.quality(lattice)
+                let rows = lattice.filter { row in
                     row.filter { $0.character.isNumber }.count >= 2
                 }.count
                 return (rows, quality, digits, area)
