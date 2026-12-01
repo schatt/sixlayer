@@ -1451,21 +1451,20 @@ struct OCRSevenSegment576Tests {
             deskewMaximumDegrees: 0,
             localizeDigitPanel: true
         ).extractedText
-        var lines: [String] = []
-        lines.append("found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))")
-        lines.append("hand=\(Int(hand.minX)),\(Int(hand.minY)) \(Int(hand.width))x\(Int(hand.height))")
-        lines.append("iou=\(iou)")
-        lines.append("read=\(read.replacingOccurrences(of: "
-", with: " | "))")
-        try lines.joined(separator: "
-").write(
+        let readOneLine = read.replacingOccurrences(of: "\n", with: " | ")
+        let report = """
+        found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))
+        hand=\(Int(hand.minX)),\(Int(hand.minY)) \(Int(hand.width))x\(Int(hand.height))
+        iou=\(iou)
+        read=\(readOneLine)
+        """
+        try report.write(
             toFile: "/tmp/ci-diag-721/s7-region.txt",
             atomically: true,
             encoding: .utf8
         )
         #expect(iou > 0.4, "iou \(iou) found \(found) hand \(hand)")
-        #expect(read == "33.82
-6.974", "read [\(read)]")
+        #expect(read == "33.82\n6.974", "read [\(read)]")
     }
 
     /// Library photos are multi-megapixel. Panel localization must analyze a
