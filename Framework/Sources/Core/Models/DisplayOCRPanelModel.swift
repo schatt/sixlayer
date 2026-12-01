@@ -86,9 +86,9 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     }
 
     /// Diagnostic / test seam (#755): chosen Vision-normalized box **before**
-    /// unit-square clamp. Lab and tests can record whether overhang starts in
-    /// Vision’s domain. Nil clears the handler.
-    nonisolated(unsafe) static var rawVisionBoxHandler: ((CGRect) -> Void)?
+    /// unit-square clamp. `@TaskLocal` so parallel tests do not race; wrap
+    /// lab/test work in `$rawVisionBoxHandler.withValue(...)`.
+    @TaskLocal static var rawVisionBoxHandler: ((CGRect) -> Void)?
 
     /// Shared clamp/reject: intersect with `frame`, keep when enough area remains.
     private static func usableRect(
