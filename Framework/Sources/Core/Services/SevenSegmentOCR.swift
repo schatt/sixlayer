@@ -2553,7 +2553,51 @@ private extension GrayBuffer {
                 }
             }
         }
-        return mapRect(found, from: analysis)
+        let analysisPick = mapRect(found, from: analysis)
+        // Fitting to digitPanelAnalysisMaxSide can open the sale glass to the
+        // border so it is no longer a sealed pocket, while a lower fragment
+        // still seals (s7: fitted pick is the `"88"` strip; full-res largest
+        // sealed pocket is the sale glass, #721). Compare the fitted choice
+        // to the full-resolution largest sealed pocket and keep the better
+        // lattice read.
+        let fullRaw = masks()
+        guard let fullLargest = Self.largerPanel(
+            sealedPanels(in: fullRaw.dark).first,
+            sealedPanels(in: fullRaw.light).first
+        ), isLocalFrame(fullLargest) else {
+            return analysisPick
+        }
+        func fullScore(in rect: CGRect) -> (rows: Int, quality: Int, digits: Int, area: CGFloat) {
+            let area = rect.width * rect.height
+            guard let crop = panelCrop(rect) else { return (0, 0, 0, area) }
+            let lattice = SevenSegmentLatticeReader.readRefined(
+                pixels: crop.pixels,
+                width: crop.width,
+                height: crop.height
+            )
+            let cells = lattice.flatMap { $0 }
+            let digits = cells.filter { $0.character.isNumber }.count
+            let quality = SevenSegmentLatticeReader.quality(lattice)
+            let rows = lattice.filter { row in
+                row.filter { $0.character.isNumber }.count >= 2
+            }.count
+            return (rows, quality, digits, area)
+        }
+        func beatsFull(
+            _ candidate: (rows: Int, quality: Int, digits: Int, area: CGFloat),
+            _ best: (rows: Int, quality: Int, digits: Int, area: CGFloat)
+        ) -> Bool {
+            if candidate.rows != best.rows { return candidate.rows > best.rows }
+            if candidate.quality != best.quality { return candidate.quality > best.quality }
+            if candidate.digits != best.digits { return candidate.digits > best.digits }
+            return candidate.area > best.area
+        }
+        let analysisScore = fullScore(in: analysisPick)
+        let fullScoreValue = fullScore(in: fullLargest)
+        if beatsFull(fullScoreValue, analysisScore) {
+            return fullLargest
+        }
+        return analysisPick
     }
 
     private static func largerPanel(_ dark: CGRect?, _ light: CGRect?) -> CGRect? {
