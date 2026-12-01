@@ -61,11 +61,29 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     /// less than three quarters of it lies inside the frame (#724). A model
     /// region that is mostly off-frame cannot describe where the glyphs were read.
     static func usableRegion(_ region: CGRect, imageWidth: Int, imageHeight: Int) -> CGRect? {
+        usableRect(
+            region,
+            in: CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
+        )
+    }
+
+    /// Vision bottom-left normalized box clamped to the unit square, or nil when
+    /// it is not finite or less than three quarters of it lies inside (#755).
+    /// Tiny overhang past 1.0 must clamp; mostly-outside boxes must reject.
+    /// Red stub (#755): returns the raw box unchanged so overhang tests fail.
+    static func usableVisionBox(_ box: CGRect) -> CGRect? {
+        let values = [box.minX, box.minY, box.width, box.height]
+        guard values.allSatisfy(\.isFinite) else { return nil }
+        guard box.width * box.height > 0 else { return nil }
+        return box
+    }
+
+    /// Shared clamp/reject: intersect with `frame`, keep when ≥75% of area remains.
+    private static func usableRect(_ region: CGRect, in frame: CGRect) -> CGRect? {
         let values = [region.minX, region.minY, region.width, region.height]
         guard values.allSatisfy(\.isFinite) else { return nil }
         let area = region.width * region.height
         guard area > 0 else { return nil }
-        let frame = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
         let inside = region.intersection(frame)
         guard !inside.isNull, inside.width > 0, inside.height > 0 else { return nil }
         guard inside.width * inside.height >= 0.75 * area else { return nil }
