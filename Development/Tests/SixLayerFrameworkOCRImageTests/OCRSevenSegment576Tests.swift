@@ -1480,6 +1480,41 @@ struct OCRSevenSegment576Tests {
         #expect(read == "33.82\n6.974", "read [\(read)]")
     }
 
+    /// Sealed sale-glass crop should tighten under a second localize pass
+    /// so trailing junk digits from the bezel fall away (#721).
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario7Photo))
+    )
+    func scenario7SealedCropRelocalizeReadsExpected() throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario7Photo))
+        let image = try #require(PlatformImage.cgImage(opening: data))
+        let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let crop = try #require(image.cropping(to: panel.integral))
+        let off = SevenSegmentOCR.decode(
+            cgImage: crop,
+            deskewMaximumDegrees: 3,
+            localizeDigitPanel: false
+        ).extractedText
+        let on = SevenSegmentOCR.decode(
+            cgImage: crop,
+            deskewMaximumDegrees: 3,
+            localizeDigitPanel: true
+        ).extractedText
+        let offOne = off.replacingOccurrences(of: "\n", with: " | ")
+        let onOne = on.replacingOccurrences(of: "\n", with: " | ")
+        let report = [
+            "panel=\(Int(panel.minX)),\(Int(panel.minY)) \(Int(panel.width))x\(Int(panel.height))",
+            "localizeOff=\(offOne)",
+            "localizeOn=\(onOne)"
+        ].joined(separator: "\n")
+        try report.write(
+            toFile: "/tmp/ci-diag-721/s7-relocalize.txt",
+            atomically: true,
+            encoding: .utf8
+        )
+        #expect(on == "33.82\n6.974", "localizeOn [\(on)] localizeOff [\(off)]")
+    }
+
     /// Library photos are multi-megapixel. Panel localization must analyze a
     /// capped long edge and map the rect back (#650).
     ///
