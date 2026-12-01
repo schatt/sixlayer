@@ -3313,7 +3313,8 @@ private extension GrayBuffer {
         let lastGap = spaced[spaced.count - 1]
         let orphan = digits[digits.count - 1]
         // Orphan sits well past the price/volume run (bezel / glare speck).
-        guard lastGap > max(median + orphan.width, (median * 3 + 1) / 2) else {
+        let orphanWidth = orphan.maxX - orphan.minX
+        guard lastGap > max(median + orphanWidth, (median * 3 + 1) / 2) else {
             return row
         }
         return row.filter { cell in
