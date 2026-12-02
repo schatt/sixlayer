@@ -498,7 +498,11 @@ public enum SevenSegmentOCR {
     private static func quality(_ result: OCRResult) -> Int {
         let text = result.extractedText
         let glyphs = text.filter { $0.isNumber && $0 != "1" }.count
-        return glyphs - text.filter { $0 == "_" }.count
+        let dots = text.filter { $0 == "." }.count
+        // A wrong deskew tilt can invent a denser digit soup without decimals
+        // (`3625` vs `31.25` when the caller asks for ±6°, #721). Count each
+        // decimal as two informative glyphs so the real price row wins.
+        return glyphs + dots * 2 - text.filter { $0 == "_" }.count
     }
 
     private static func result(_ fragments: [[OCRRecognizedText]]) -> OCRResult {
