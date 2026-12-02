@@ -36,7 +36,11 @@ enum OCRSegmentLabelBinding {
             guard let best = hits.min(by: { edgeGap($0.label.boundingBox, $0.segment.boundingBox) < edgeGap($1.label.boundingBox, $1.segment.boundingBox) }) else {
                 continue
             }
-            fields[field] = OCRFieldSegment(text: best.segment.text, boundingBox: best.segment.boundingBox)
+            fields[field] = OCRFieldSegment(
+                text: best.segment.text,
+                boundingBox: best.segment.boundingBox,
+                confidence: best.segment.confidence
+            )
         }
         return fields
     }
