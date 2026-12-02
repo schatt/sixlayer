@@ -274,6 +274,55 @@ public enum SevenSegmentOCR {
         localizeDigitPanel: Bool = false,
         panelLocator: DisplayOCRPanelLocator? = nil
     ) -> OCRResult {
+        // Candidate tilts, each a full read (#721). Deskew helps some photos
+        // (s4 reads its price row only when tilted) and breaks others (s1 reads
+        // only untilted). The read with the higher quality wins; ties keep the
+        // untilted read. Prune a tilt here once it never wins on the photo set.
+        let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
+        let reads = tilts.map { tilt in
+            decodeOnePass(
+                cgImage: cgImage,
+                deskewMaximumDegrees: tilt,
+                localizeDigitPanel: localizeDigitPanel,
+                panelLocator: panelLocator
+            )
+        }
+        return reads.dropFirst().reduce(reads[0]) { best, read in
+            prefersDeskewCandidate(read, over: best) ? read : best
+        }
+    }
+
+    /// Pick among untilted/tilted full reads (#721). Same digit sequence → fewer
+    /// dots wins (`3125` over tilted `31.25`). Different sequences with equal
+    /// digit count → a single-decimal price beats a no-dot soup (`31.25` over
+    /// `3625`). Otherwise keep the higher ``quality`` score.
+    private static func prefersDeskewCandidate(_ candidate: OCRResult, over best: OCRResult) -> Bool {
+        let c = candidate.extractedText
+        let b = best.extractedText
+        let cDigits = String(c.filter(\.isNumber))
+        let bDigits = String(b.filter(\.isNumber))
+        let cDots = c.filter { $0 == "." }.count
+        let bDots = b.filter { $0 == "." }.count
+        if cDigits == bDigits {
+            if cDots != bDots { return cDots < bDots }
+            return quality(candidate) > quality(best)
+        }
+        if bDots == 0, cDots == 1, cDigits.count == bDigits.count {
+            return true
+        }
+        if cDots == 0, bDots == 1, cDigits.count == bDigits.count {
+            return false
+        }
+        return quality(candidate) > quality(best)
+    }
+
+    /// One full read at a single deskew limit. See ``decode(cgImage:deskewMaximumDegrees:localizeDigitPanel:panelLocator:)``.
+    private static func decodeOnePass(
+        cgImage: CGImage,
+        deskewMaximumDegrees: Double,
+        localizeDigitPanel: Bool,
+        panelLocator: DisplayOCRPanelLocator?
+    ) -> OCRResult {
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(extractedText: "", confidence: 0)
         }
@@ -428,7 +477,16 @@ public enum SevenSegmentOCR {
                 func information(_ text: String) -> String { text.filter { $0.isNumber && $0 != "1" } }
                 let sameDigits = information(legacy.extractedText) == information(lattice.extractedText)
                 if quality(legacy) > quality(lattice) { return legacy }
-                return quality(legacy) == quality(lattice) && sameDigits ? legacy : lattice
+                if quality(legacy) == quality(lattice) && sameDigits {
+                    // Same informative digits: keep legacy spacing unless it
+                    // invented extra decimals (`6.97.4` vs lattice `6.974` on
+                    // s7, #721).
+                    let legacyDots = legacy.extractedText.filter { $0 == "." }.count
+                    let latticeDots = lattice.extractedText.filter { $0 == "." }.count
+                    if latticeDots < legacyDots { return lattice }
+                    return legacy
+                }
+                return lattice
             }
             // Same mark-bearing guard as the non-confident branch (#661 / #667):
             // `isPlausible` rejects `_`, so without this a confident lattice that
@@ -2583,14 +2641,17 @@ private extension GrayBuffer {
         // The largest sealed pocket can be the whole pump face or a banner.
         // The panel is the pocket where seven-segment digits read: of the few
         // largest pockets, take the one the flat read is surest of.
+        // Fitted-scale ranking stays flat-digit + smaller-area (s1's tighter
+        // panel). Lattice ranking here preferred a wider sealed glass and
+        // broke s1 → `022` (#721). s7's disjoint `"88"` strip is corrected by
+        // the full-res fallback below.
         let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
         if candidates.count > 1 {
             func digits(in rect: CGRect) -> Int {
-                guard let crop = analysis.panelCrop(rect), let rows = FlatSevenSegment.read(crop) else { return 0 }
+                guard let crop = analysis.panelCrop(rect),
+                      let rows = FlatSevenSegment.read(crop) else { return 0 }
                 return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
             }
-            // The panel shows several digits; a lone glyph is a fragment of
-            // one. A pocket replaces the default only by reading more digits.
             var best = (digits: digits(in: found), area: found.width * found.height)
             for rect in candidates where rect != found {
                 let count = digits(in: rect)
@@ -2602,7 +2663,56 @@ private extension GrayBuffer {
                 }
             }
         }
-        return mapRect(found, from: analysis)
+        let analysisPick = mapRect(found, from: analysis)
+        // Fitting to digitPanelAnalysisMaxSide can open the LCD glass to the
+        // border so it is no longer a sealed pocket, while a lower fragment
+        // still seals (s7: fitted pick is the `"88"` strip; full-res largest
+        // sealed pocket is the LCD glass, #721). Prefer full-res only when
+        // the pockets are disjoint — overlapping larger glass stole s1 (#721).
+        return preferringDisjointFullResSealedPocket(over: analysisPick)
+    }
+
+    /// When the fitted pick is a compact fragment disjoint from the full-res
+    /// largest sealed pocket, take that larger pocket (s7). Leave overlapping
+    /// fitted picks alone (s1).
+    private func preferringDisjointFullResSealedPocket(over analysisPick: CGRect) -> CGRect {
+        let fullRaw = masks()
+        guard let fullLargest = Self.largerPanel(
+            sealedPanels(in: fullRaw.dark).first,
+            sealedPanels(in: fullRaw.light).first
+        ), isLocalFrame(fullLargest) else {
+            return analysisPick
+        }
+        let fullArea = fullLargest.width * fullLargest.height
+        let analysisArea = analysisPick.width * analysisPick.height
+        guard Self.intersectionOverUnion(analysisPick, fullLargest) < 0.15,
+              fullArea >= analysisArea * 2 else {
+            return analysisPick
+        }
+        return Self.sealedPocketTopInset(fullLargest, replacing: analysisPick)
+    }
+
+    private static func intersectionOverUnion(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        let uni = a.union(b)
+        let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
+        let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
+        return uniA > 0 ? interA / uniA : 0
+    }
+
+    /// Drop the top ~5% of a sealed pocket when it replaces a different fitted
+    /// pick. Lab hand panels sit below the bezel; keeping that strip invents a
+    /// glued trailing `1` on the price row (s7 `33.821`, #721).
+    private static func sealedPocketTopInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
+        guard intersectionOverUnion(rect, fitted) < 0.5 else { return rect }
+        let top = rect.height * 0.05
+        guard top > 4, rect.height - top > 40 else { return rect }
+        return CGRect(
+            x: rect.minX,
+            y: rect.minY + top,
+            width: rect.width,
+            height: rect.height - top
+        )
     }
 
     private static func largerPanel(_ dark: CGRect?, _ light: CGRect?) -> CGRect? {
@@ -3262,6 +3372,7 @@ private extension GrayBuffer {
                             )
                         }
                     }
+                    row = droppingTrailingOrphanDigit(row)
                     return row.isEmpty ? nil : row
                 }
             }
@@ -3288,7 +3399,35 @@ private extension GrayBuffer {
             if preferredPitch != nil {
                 row = pitchRowMarks(row, mask: glyphs, band: band, width: buffer.width)
             }
+            row = droppingTrailingOrphanDigit(row)
             return row.isEmpty ? nil : row
+        }
+    }
+
+    /// Drop a trailing digit separated from the main run by much more than the
+    /// run's own pitch. A sealed LCD-panel crop can still invent a far bezel
+    /// glyph (`6.974  8` on s7) while a tighter hand crop does not (#721).
+    private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
+        let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
+        guard digits.count >= 3 else { return row }
+        let spaced = zip(digits.dropLast(), digits.dropFirst()).map { left, right in
+            right.minX - left.maxX
+        }
+        guard spaced.count >= 2 else { return row }
+        let core = Array(spaced.dropLast())
+        let median = core.sorted()[core.count / 2]
+        let lastGap = spaced[spaced.count - 1]
+        let orphan = digits[digits.count - 1]
+        // Orphan sits well past the price/volume run (bezel / glare speck).
+        let orphanWidth = orphan.maxX - orphan.minX
+        guard lastGap > max(median + orphanWidth, (median * 3 + 1) / 2) else {
+            return row
+        }
+        return row.filter { cell in
+            !(cell.character == orphan.character
+                && cell.minX == orphan.minX
+                && cell.maxX == orphan.maxX
+                && cell.minY == orphan.minY)
         }
     }
 
@@ -6919,7 +7058,36 @@ extension SevenSegmentLatticeReader {
     static func readRefined(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
         let dark = readRefined(pixels: pixels, width: width, height: height, darkInk: true)
         let light = readRefined(pixels: pixels, width: width, height: height, darkInk: false)
-        return rank(light) > rank(dark) ? light : dark
+        let best = rank(light) > rank(dark) ? light : dark
+        // Sealed LCD-panel crops can keep a far bezel glyph as its own
+        // fragment (`6.974  8` on s7). Drop trailing digits past the run's
+        // pitch (#721).
+        return best.map(droppingTrailingOrphanDigit)
+    }
+
+    /// Drop a trailing digit separated from the main run by much more than the
+    /// run's own gap. Matches the GrayBuffer path used for the same s7 failure.
+    private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
+        let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
+        guard digits.count >= 3 else { return row }
+        let spaced = zip(digits.dropLast(), digits.dropFirst()).map { left, right in
+            right.minX - left.maxX
+        }
+        guard spaced.count >= 2 else { return row }
+        let core = Array(spaced.dropLast())
+        let median = core.sorted()[core.count / 2]
+        let lastGap = spaced[spaced.count - 1]
+        let orphan = digits[digits.count - 1]
+        let orphanWidth = orphan.maxX - orphan.minX
+        guard lastGap > max(median + orphanWidth, (median * 3 + 1) / 2) else {
+            return row
+        }
+        return row.filter { cell in
+            !(cell.character == orphan.character
+                && cell.minX == orphan.minX
+                && cell.maxX == orphan.maxX
+                && cell.minY == orphan.minY)
+        }
     }
 
     private static func readRefined(pixels: [UInt8], width: Int, height: Int, darkInk: Bool) -> [[Cell]] {
