@@ -70,7 +70,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
             }
         }
         // Hold the worker on the first crop, then cancel (avoids wait/cancel race).
-        let started = midFlight.waitUntilPaused(timeout: 120)
+        let started = await midFlight.waitUntilPaused(timeout: 120)
         #expect(started, "locateAndRead should begin a crop before cancel")
         task.cancel()
         midFlight.release()
@@ -106,7 +106,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
             }
         }
         // Hold the worker on the first angle, then cancel (avoids wait/cancel race).
-        let started = midFlight.waitUntilPaused(timeout: 30)
+        let started = await midFlight.waitUntilPaused(timeout: 30)
         #expect(started, "deskew should begin an angle trial before cancel")
         task.cancel()
         midFlight.release()
