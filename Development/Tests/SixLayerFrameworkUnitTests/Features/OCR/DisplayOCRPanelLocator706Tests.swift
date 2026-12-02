@@ -226,6 +226,42 @@ struct DisplayOCRPanelLocator706Tests {
         #expect(first != second)
     }
 
+    /// `.mlpackage` directories can change interior weights without touching the
+    /// package directory's own mtime/size, so the compiled cache must not key them.
+    @Test func compiledModelCacheSkippedForPackageDirectorySources() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ocr-724-pkg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let package = root.appendingPathComponent("Panel.mlpackage", isDirectory: true)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        try Data("model-v1".utf8).write(to: file)
+
+        #expect(DisplayOCRPanelLocator.usesCompiledModelCache(forSourceAt: file))
+        #expect(!DisplayOCRPanelLocator.usesCompiledModelCache(forSourceAt: package))
+
+        #if canImport(CoreML) && canImport(Vision) && !os(watchOS)
+        DisplayOCRPanelLocator.resetCompiledModelCacheForTesting()
+        defer { DisplayOCRPanelLocator.resetCompiledModelCacheForTesting() }
+        let fingerprint = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: package))
+        let seeded = root.appendingPathComponent("seeded.mlmodelc", isDirectory: true)
+        try FileManager.default.createDirectory(at: seeded, withIntermediateDirectories: true)
+        DisplayOCRPanelLocator.seedCompiledModelCacheForTesting(
+            sourcePath: package.standardizedFileURL.path,
+            fingerprint: fingerprint,
+            compiledURL: seeded
+        )
+        #expect(
+            DisplayOCRPanelLocator.cachedCompiledURLForTesting(
+                sourcePath: package.standardizedFileURL.path,
+                fingerprint: fingerprint
+            ) == nil,
+            "directory packages must not hit the compiled cache even if seeded"
+        )
+        #endif
+    }
+
     @Test func loadCoreMLDistinguishesMissingAndCorrupt() throws {
         let missing = URL(fileURLWithPath: "/tmp/display-ocr-lab-missing-\(UUID().uuidString).mlmodel")
         switch DisplayOCRPanelLocator.loadCoreML(modelAt: missing) {
