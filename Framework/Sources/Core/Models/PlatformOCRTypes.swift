@@ -458,6 +458,11 @@ public enum OCRResultOutcome: String, Sendable, Equatable {
     case noText
     case inputFailed
     case cancelled
+
+    /// Default when callers omit ``OCRResult/outcome``: empty text → `.noText`, else `.success`.
+    public static func inferred(fromExtractedText text: String) -> OCRResultOutcome {
+        text.isEmpty ? .noText : .success
+    }
 }
 
 /// Within-call strategy row outcome (#756). Prefer an explicit skip/fail over empty text + `0`.
@@ -522,7 +527,14 @@ public struct OCRFieldSegment: Sendable, Equatable {
     }
 }
 
-/// Result of OCR text recognition
+/// Result of OCR text recognition.
+///
+/// Confidence layers (#756; thresholds are host-owned):
+/// - ``confidence`` — raw recognition quality for this extract
+/// - ``fieldSegments`` / ``OCRFieldSegment/confidence`` — per-field read quality
+/// - ``extractionConfidence`` — meta: right field set + trustworthy values
+/// - ``breakdown`` — within-call strategy rows (id, text, conf, optional duration, outcome)
+/// - ``outcome`` — success / noText / inputFailed / cancelled (not encoded in the float)
 public struct OCRResult: Sendable {
     public let extractedText: String
     public let confidence: Float
@@ -600,11 +612,7 @@ public struct OCRResult: Sendable {
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
         self.fieldSegments = fieldSegments
-        if let outcome {
-            self.outcome = outcome
-        } else {
-            self.outcome = extractedText.isEmpty ? .noText : .success
-        }
+        self.outcome = outcome ?? .inferred(fromExtractedText: extractedText)
         self.breakdown = breakdown
         
         // Set validation properties - use provided value or compute from confidence
