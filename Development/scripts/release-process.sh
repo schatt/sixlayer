@@ -621,8 +621,9 @@ if command -v gh &> /dev/null; then
     MILESTONE_TITLE="v$VERSION"
     echo "🔍 Checking for milestone: $MILESTONE_TITLE..."
     
-    # Get milestone by title
-    MILESTONE_DATA=$(gh api repos/:owner/:repo/milestones --jq ".[] | select(.title == \"$MILESTONE_TITLE\")" 2>/dev/null || echo "")
+    # Get milestone by title across all pages (default /milestones page is 30; #754).
+    # state=all includes closed milestones; --paginate walks Link headers.
+    MILESTONE_DATA=$(gh api --paginate "repos/:owner/:repo/milestones?state=all&per_page=100" --jq ".[] | select(.title == \"$MILESTONE_TITLE\")" 2>/dev/null | head -n 1 || echo "")
     
     if [ -n "$MILESTONE_DATA" ] && [ "$MILESTONE_DATA" != "null" ]; then
         MILESTONE_NUMBER=$(echo "$MILESTONE_DATA" | jq -r '.number' 2>/dev/null || echo "")
