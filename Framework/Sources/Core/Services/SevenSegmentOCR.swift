@@ -2542,9 +2542,15 @@ private extension GrayBuffer {
         // Fitting to digitPanelAnalysisMaxSide can open the sale glass to the
         // border so it is no longer a sealed pocket, while a lower fragment
         // still seals (s7: fitted pick is the `"88"` strip; full-res largest
-        // sealed pocket is the sale glass, #721). Compare the fitted choice
-        // to the full-resolution largest sealed pocket and keep the better
-        // lattice read.
+        // sealed pocket is the sale glass, #721). Prefer full-res only when
+        // the pockets are disjoint — overlapping larger glass stole s1 (#721).
+        return preferringDisjointFullResSealedPocket(over: analysisPick)
+    }
+
+    /// When the fitted pick is a compact fragment disjoint from the full-res
+    /// largest sealed pocket, take that larger pocket (s7). Leave overlapping
+    /// fitted picks alone (s1).
+    private func preferringDisjointFullResSealedPocket(over analysisPick: CGRect) -> CGRect {
         let fullRaw = masks()
         guard let fullLargest = Self.largerPanel(
             sealedPanels(in: fullRaw.dark).first,
@@ -2554,40 +2560,34 @@ private extension GrayBuffer {
         }
         let fullArea = fullLargest.width * fullLargest.height
         let analysisArea = analysisPick.width * analysisPick.height
-        // Lab hand panels sit slightly below the sealed bezel top; leaving that
-        // strip in invents a glued trailing `1` on the sale row (s7 `33.821`,
-        // #721). Inset only when replacing a *different* fitted pocket.
-        func saleGlassInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
-            let inter = rect.intersection(fitted)
-            let uni = rect.union(fitted)
-            let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
-            let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
-            let iou = uniA > 0 ? interA / uniA : 0
-            guard iou < 0.5 else { return rect }
-            let top = rect.height * 0.05
-            guard top > 4, rect.height - top > 40 else { return rect }
-            return CGRect(
-                x: rect.minX,
-                y: rect.minY + top,
-                width: rect.width,
-                height: rect.height - top
-            )
+        guard Self.intersectionOverUnion(analysisPick, fullLargest) < 0.15,
+              fullArea >= analysisArea * 2 else {
+            return analysisPick
         }
-        // Full-res largest sealed pocket is only a fallback when the fitted
-        // pick is a *disjoint* fragment (s7 `"88"` strip vs sale glass, IoU 0).
-        // Overlapping larger sealed glass stole s1's tighter fitted panel
-        // (`367,…` → correct `32.88`/`8.022`) and read `022` (#721).
-        // Geometry wins for disjoint pockets: lattice can under-score the
-        // glare sale glass at full res while `frameCandidates` still lists it.
-        let inter = analysisPick.intersection(fullLargest)
-        let uni = analysisPick.union(fullLargest)
+        return Self.saleGlassTopInset(fullLargest, replacing: analysisPick)
+    }
+
+    private static func intersectionOverUnion(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        let uni = a.union(b)
         let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
         let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
-        let pocketIoU = uniA > 0 ? interA / uniA : 0
-        if pocketIoU < 0.15, fullArea >= analysisArea * 2 {
-            return saleGlassInset(fullLargest, replacing: analysisPick)
-        }
-        return analysisPick
+        return uniA > 0 ? interA / uniA : 0
+    }
+
+    /// Drop the top ~5% of a sealed pocket when it replaces a different fitted
+    /// pick. Lab hand panels sit below the bezel; keeping that strip invents a
+    /// glued trailing `1` on the sale row (s7 `33.821`, #721).
+    private static func saleGlassTopInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
+        guard intersectionOverUnion(rect, fitted) < 0.5 else { return rect }
+        let top = rect.height * 0.05
+        guard top > 4, rect.height - top > 40 else { return rect }
+        return CGRect(
+            x: rect.minX,
+            y: rect.minY + top,
+            width: rect.width,
+            height: rect.height - top
+        )
     }
 
     private static func largerPanel(_ dark: CGRect?, _ light: CGRect?) -> CGRect? {
