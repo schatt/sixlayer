@@ -5638,12 +5638,14 @@ private let oneSegmentOff: Float = 6.0 / 7.0 - 0.001
 
 private enum FlatSevenSegment {
     static func read(_ buffer: GrayBuffer) -> [[Cell]]? {
+        if Task.isCancelled { return nil }
         let small = buffer.fitted(maxSide: 480)
         guard small.width > 16, small.height > 16 else { return nil }
         let sx = Double(buffer.width) / Double(small.width)
         let sy = Double(buffer.height) / Double(small.height)
         var best: (rows: [[Cell]], digits: Int)?
         for darkInk in [false, true] {
+            if Task.isCancelled { return nil }
             guard let rows = readPolarity(small, darkInk: darkInk, sx: sx, sy: sy) else { continue }
             let digits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
             if digits > (best?.digits ?? 0) { best = (rows, digits) }
@@ -5654,16 +5656,19 @@ private enum FlatSevenSegment {
     private static func readPolarity(
         _ buffer: GrayBuffer, darkInk: Bool, sx: Double, sy: Double
     ) -> [[Cell]]? {
+        if Task.isCancelled { return nil }
         let width = buffer.width
         let height = buffer.height
         // A window wider than any stroke (a stroke is at most an eighth of
         // the panel) removes every digit; then the measured stroke sets the
         // tighter window that tracks glare.
         var flat = flattened(buffer, darkInk: darkInk, radius: max(4, height / 6))
+        if Task.isCancelled { return nil }
         var ink = threshold(flat)
         let wide = thickness(ink, width, height)
         guard wide > 0 else { return nil }
         flat = flattened(buffer, darkInk: darkInk, radius: max(4, wide * 2))
+        if Task.isCancelled { return nil }
         ink = threshold(flat)
 
         // Unslant italic digits: the shear that makes ink columns sharpest.
@@ -5671,6 +5676,7 @@ private enum FlatSevenSegment {
         var shear = 0.0
         var bestScore = -1.0
         for step in -15...15 {
+            if Task.isCancelled { return nil }
             let trial = Double(step) * 0.02
             var columns = [Double](repeating: 0, count: width)
             for y in stride(from: 0, to: height, by: 2) {
