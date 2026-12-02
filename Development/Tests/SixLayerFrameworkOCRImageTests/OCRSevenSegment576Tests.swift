@@ -229,21 +229,15 @@ struct OCRSevenSegment576Tests {
             recognizedTexts: [OCRRecognizedText(text: "32.88", boundingBox: frameBox, confidence: 1, role: .segment)]
         )
         #expect(SevenSegmentLatticeReader.isConfident(latticeRows))
-        let crop = SevenSegmentOCR.chooseLegacyOrLattice(
+        // Same pick whether or not a frame search updated `lattice` first —
+        // there is no short-circuit flag that drops legacy checks.
+        let picked = SevenSegmentOCR.chooseLegacyOrLattice(
             fragments: [[legacyFragment]],
             legacy: legacy,
             lattice: lattice,
             latticeRows: latticeRows
         )
-        #expect(crop.boundingBoxes == [cropBox], "control boxes \(crop.boundingBoxes)")
-        let searched = SevenSegmentOCR.chooseLegacyOrLattice(
-            fragments: [[legacyFragment]],
-            legacy: legacy,
-            lattice: lattice,
-            latticeRows: latticeRows,
-            frameSearchReplaced: true
-        )
-        #expect(searched.boundingBoxes == [cropBox], "searched boxes \(searched.boundingBoxes)")
+        #expect(picked.boundingBoxes == [cropBox], "boxes \(picked.boundingBoxes)")
     }
 
     /// A sealed panel that really holds two digits: the whole-frame search
