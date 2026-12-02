@@ -6380,13 +6380,45 @@ private enum FlatSevenSegment {
 // 7. Decimal: baseline ink in the gap between two cells, empty above.
 
 
-/// Counts ``SevenSegmentLatticeReader/locateAndRead`` crop attempts for the
-/// current task. Used by #748 cancellation tests; production hosts leave it nil.
+/// Counts locate/deskew work units for the current task (#748 tests).
+/// Production hosts leave the task-local probe nil.
+///
+/// When `pauseOnAttempt` is set, ``increment`` blocks on that attempt until
+/// ``release`` so the test can cancel before the worker continues (Greptile
+/// race on PR #762).
 final class SevenSegmentLocateCropCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var _count = 0
+    private let pauseOnAttempt: Int?
+    private let entered = DispatchSemaphore(value: 0)
+    private let proceed = DispatchSemaphore(value: 0)
+
+    init(pauseOnAttempt: Int? = nil) {
+        self.pauseOnAttempt = pauseOnAttempt
+    }
+
     var count: Int { lock.withLock { _count } }
-    func increment() { lock.withLock { _count += 1 } }
+
+    func increment() {
+        let n: Int = lock.withLock {
+            _count += 1
+            return _count
+        }
+        if let pauseOnAttempt, n == pauseOnAttempt {
+            entered.signal()
+            proceed.wait()
+        }
+    }
+
+    /// Wait until the worker reaches the paused attempt.
+    func waitUntilPaused(timeout: TimeInterval = 120) -> Bool {
+        entered.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// Let a paused ``increment`` continue (call after `Task.cancel()`).
+    func release() {
+        proceed.signal()
+    }
 }
 
 struct SevenSegmentLatticeReader {
