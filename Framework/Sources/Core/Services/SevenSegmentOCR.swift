@@ -275,7 +275,7 @@ public enum SevenSegmentOCR {
         panelLocator: DisplayOCRPanelLocator? = nil
     ) -> OCRResult {
         // Candidate tilts, each a full read (#721). Deskew helps some photos
-        // (s4 reads its sale row only when tilted) and breaks others (s1 reads
+        // (s4 reads its price row only when tilted) and breaks others (s1 reads
         // only untilted). The read with the higher quality wins; ties keep the
         // untilted read. Prune a tilt here once it never wins on the photo set.
         let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
@@ -2539,10 +2539,10 @@ private extension GrayBuffer {
             }
         }
         let analysisPick = mapRect(found, from: analysis)
-        // Fitting to digitPanelAnalysisMaxSide can open the sale glass to the
+        // Fitting to digitPanelAnalysisMaxSide can open the LCD glass to the
         // border so it is no longer a sealed pocket, while a lower fragment
         // still seals (s7: fitted pick is the `"88"` strip; full-res largest
-        // sealed pocket is the sale glass, #721). Prefer full-res only when
+        // sealed pocket is the LCD glass, #721). Prefer full-res only when
         // the pockets are disjoint — overlapping larger glass stole s1 (#721).
         return preferringDisjointFullResSealedPocket(over: analysisPick)
     }
@@ -2564,7 +2564,7 @@ private extension GrayBuffer {
               fullArea >= analysisArea * 2 else {
             return analysisPick
         }
-        return Self.saleGlassTopInset(fullLargest, replacing: analysisPick)
+        return Self.sealedPocketTopInset(fullLargest, replacing: analysisPick)
     }
 
     private static func intersectionOverUnion(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -2577,8 +2577,8 @@ private extension GrayBuffer {
 
     /// Drop the top ~5% of a sealed pocket when it replaces a different fitted
     /// pick. Lab hand panels sit below the bezel; keeping that strip invents a
-    /// glued trailing `1` on the sale row (s7 `33.821`, #721).
-    private static func saleGlassTopInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
+    /// glued trailing `1` on the price row (s7 `33.821`, #721).
+    private static func sealedPocketTopInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
         guard intersectionOverUnion(rect, fitted) < 0.5 else { return rect }
         let top = rect.height * 0.05
         guard top > 4, rect.height - top > 40 else { return rect }
@@ -3280,7 +3280,7 @@ private extension GrayBuffer {
     }
 
     /// Drop a trailing digit separated from the main run by much more than the
-    /// run's own pitch. A sealed sale-glass crop can still invent a far bezel
+    /// run's own pitch. A sealed LCD-panel crop can still invent a far bezel
     /// glyph (`6.974  8` on s7) while a tighter hand crop does not (#721).
     private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
         let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
@@ -6934,7 +6934,7 @@ extension SevenSegmentLatticeReader {
         let dark = readRefined(pixels: pixels, width: width, height: height, darkInk: true)
         let light = readRefined(pixels: pixels, width: width, height: height, darkInk: false)
         let best = rank(light) > rank(dark) ? light : dark
-        // Sealed sale-glass crops can keep a far bezel glyph as its own
+        // Sealed LCD-panel crops can keep a far bezel glyph as its own
         // fragment (`6.974  8` on s7). Drop trailing digits past the run's
         // pitch (#721).
         return best.map(droppingTrailingOrphanDigit)
