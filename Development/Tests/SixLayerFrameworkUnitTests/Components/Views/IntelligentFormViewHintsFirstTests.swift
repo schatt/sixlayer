@@ -12,23 +12,6 @@ import Foundation
 @Suite("Intelligent Form View Hints-First Discovery")
 struct IntelligentFormViewHintsFirstTests {
     
-    /// Helper to write a hints file to documents directory
-    private func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: ["NSLocalizedDescription": "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        guard fileManager.fileExists(atPath: testFile.path) else {
-            throw NSError(domain: "TestError", code: 2, userInfo: ["NSLocalizedDescription": "File was not created"])
-        }
-        return (testFile, uniqueModelName)
-    }
     
     // MARK: - Test Models
     
@@ -68,9 +51,9 @@ struct IntelligentFormViewHintsFirstTests {
             ]
         ]
         
-        let (testFile, uniqueModelName) = try writeHintsFile(modelName: modelName, json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: modelName, json: json)
         defer {
-            try? FileManager.default.removeItem(at: testFile)
+            HintsTestFixtures.cleanup(testFile)
         }
         
         // When: Analyzing a TestUserModel instance
@@ -81,8 +64,7 @@ struct IntelligentFormViewHintsFirstTests {
         // The analyze method will look for hints using the type name
         // Since we can't easily change the type name, we'll test the hints loading directly
         // and verify that DataIntrospectionEngine would use them
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: uniqueModelName)
+        let hintsResult = HintsTestFixtures.loader(for: testFile).loadHintsResult(for: uniqueModelName)
         
         // Verify hints are loaded and fully declarative
         #expect(hintsResult.fieldHints.count == 4)
@@ -144,13 +126,12 @@ struct IntelligentFormViewHintsFirstTests {
             ]
         ]
         
-        let (testFile, uniqueModelName) = try writeHintsFile(modelName: modelName, json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: modelName, json: json)
         defer {
-            try? FileManager.default.removeItem(at: testFile)
+            HintsTestFixtures.cleanup(testFile)
         }
         
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: uniqueModelName)
+        let hintsResult = HintsTestFixtures.loader(for: testFile).loadHintsResult(for: uniqueModelName)
         
         // Verify some hints are fully declarative, some are not
         #expect(hintsResult.fieldHints["username"]?.isFullyDeclarative == true)
@@ -161,7 +142,10 @@ struct IntelligentFormViewHintsFirstTests {
         // - username and age from hints (fully declarative)
         // - email from Mirror (not fully declarative)
         let user = TestUserModel(username: "test", email: "test@example.com", age: 30, isActive: true)
-        let analysis = DataIntrospectionEngine.analyze(user)
+        let analysis = DataIntrospectionEngine.analyze(
+            user,
+            hintsRegistry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile))
+        )
         
         // Should have all fields (hints + Mirror)
         #expect(analysis.fields.count >= 3)

@@ -29,13 +29,16 @@ public struct DataIntrospectionEngine {
     /// - Parameters:
     ///   - modelType: The type to analyze
     ///   - modelName: Optional model name for hints lookup (defaults to type name)
+    ///   - hintsRegistry: Where hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
     /// - Returns: DataAnalysisResult if hints are fully declarative, nil otherwise
-    public static func analyzeFromType<T>(_ modelType: T.Type, modelName: String? = nil) -> DataAnalysisResult? {
+    public static func analyzeFromType<T>(
+        _ modelType: T.Type,
+        modelName: String? = nil,
+        hintsRegistry: DataHintsRegistry = .standard
+    ) -> DataAnalysisResult? {
         let typeName = modelName ?? hintsModelName(for: modelType)
         
-        // Load hints
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: typeName)
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: typeName)
         
         // Check if we have any hints
         guard !hintsResult.fieldHints.isEmpty else {
@@ -95,7 +98,8 @@ public struct DataIntrospectionEngine {
     /// Analyze a data model and provide UI recommendations
     /// Supports Core Data (NSManagedObject), SwiftData (PersistentModel), and regular Swift types
     /// Uses hints-first discovery: checks for fully declarative hints, falls back to Mirror introspection
-    public static func analyze<T>(_ data: T) -> DataAnalysisResult {
+    /// - Parameter hintsRegistry: Where hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
+    public static func analyze<T>(_ data: T, hintsRegistry: DataHintsRegistry = .standard) -> DataAnalysisResult {
         // Check if this is a Core Data managed object
         if let managedObject = data as? NSManagedObject {
             return analyzeCoreData(managedObject)
@@ -105,13 +109,13 @@ public struct DataIntrospectionEngine {
         #if canImport(SwiftData)
         if #available(macOS 14.0, iOS 17.0, *) {
             if let persistentModel = data as? any PersistentModel {
-                return analyzeSwiftData(persistentModel)
+                return analyzeSwiftData(persistentModel, hintsRegistry: hintsRegistry)
             }
         }
         #endif
 
         // Try hints-first discovery, fall back to Mirror introspection
-        if let hintsResult = tryHintsFirstDiscovery(for: data) {
+        if let hintsResult = tryHintsFirstDiscovery(for: data, hintsRegistry: hintsRegistry) {
             return hintsResult
         }
 
@@ -138,8 +142,8 @@ public struct DataIntrospectionEngine {
     /// Analyze a SwiftData `@Model` instance.
     /// Prefer hints; otherwise ``Schema`` entity metadata (Mirror values are `_SwiftDataNoType`).
     @available(macOS 14.0, iOS 17.0, *)
-    private static func analyzeSwiftData(_ model: any PersistentModel) -> DataAnalysisResult {
-        if let hintsResult = tryHintsFirstDiscovery(for: model) {
+    private static func analyzeSwiftData(_ model: any PersistentModel, hintsRegistry: DataHintsRegistry) -> DataAnalysisResult {
+        if let hintsResult = tryHintsFirstDiscovery(for: model, hintsRegistry: hintsRegistry) {
             return hintsResult
         }
 
@@ -233,13 +237,11 @@ public struct DataIntrospectionEngine {
     
     /// Try to discover fields using hints first, falling back to Mirror if hints are incomplete
     /// Returns nil if hints are not available or not fully declarative
-    private static func tryHintsFirstDiscovery<T>(for data: T) -> DataAnalysisResult? {
+    private static func tryHintsFirstDiscovery<T>(for data: T, hintsRegistry: DataHintsRegistry) -> DataAnalysisResult? {
         // Determine model name from type
         let modelName = hintsModelName(for: type(of: data))
         
-        // Load hints
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: modelName)
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: modelName)
         
         // Check if we have any hints
         guard !hintsResult.fieldHints.isEmpty else {
