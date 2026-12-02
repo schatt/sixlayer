@@ -1271,9 +1271,8 @@ struct OCRSevenSegment576Tests {
     /// the app reads a library photo (panel search on). The sale panel's
     /// total and gallons in the photo's `expected_values.json` must come
     /// back as rows. (Price per gallon is on a separate grade window on
-    /// these pumps, not in the sale panel.) Photos that
-    /// do not read yet are known issues; one that starts reading fails here
-    /// until it leaves `pumpPhotosNotReadingYet`, so progress is kept.
+    /// these pumps, not in the sale panel.) A photo that does not read is a
+    /// failing test, not a known issue.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)),
         arguments: OCRSevenSegment576Tests.pumpPhotos
@@ -1290,13 +1289,7 @@ struct OCRSevenSegment576Tests {
         let read = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true).extractedText
         let rows = Set(read.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") })
         let missing = expected.filter { !rows.contains($0) }
-        if Self.pumpPhotosNotReadingYet.contains(photoPath) {
-            withKnownIssue("Pump photo \(photoPath) does not read yet (#600)") {
-                #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
-            }
-        } else {
-            #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
-        }
+        #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
     /// `seven-segment/` in the private fixtures repo.
@@ -1308,12 +1301,6 @@ struct OCRSevenSegment576Tests {
     /// Labeled pump photos, relative to `seven-segment/`.
     static let pumpPhotos: [String] = (1...9).map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
         + ["pump_display/light_digits_7493/IMG_7493.HEIC"]
-
-    /// Still missing on macOS: s2 9/8.0--, s3 1.07, s4 31.25/0523-, s6 88.
-    /// Scenario 1 reads 32.88 and 8.022.
-    static let pumpPhotosNotReadingYet: Set<String> = Set(
-        [2, 3, 4, 6].map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
-    )
 
     /// `Development/` for this checkout (`…/Tests/SixLayerFrameworkOCRImageTests/` → up 3).
     private static var developmentDirectory: URL {
@@ -1351,11 +1338,7 @@ struct OCRSevenSegment576Tests {
             deskewMaximumDegrees: 0,
             localizeDigitPanel: false
         )
-        // Open #600 target: reads 3._99 / 3.022 on macOS. The washed lower
-        // halves of the top row and the 8's left stems are missing from the ink.
-        withKnownIssue("Scenario-1 hand crop does not read yet (#600)") {
-            #expect(result.extractedText == "32.88\n8.022")
-        }
+        #expect(result.extractedText == "32.88\n8.022", "read [\(result.extractedText)]")
     }
 
     /// Private photo from the fixtures repo. The frame stays at the camera's
