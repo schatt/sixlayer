@@ -2516,48 +2516,24 @@ private extension GrayBuffer {
         // The largest sealed pocket can be the whole pump face or a banner.
         // The panel is the pocket where seven-segment digits read: of the few
         // largest pockets, take the one the flat read is surest of.
-        // Prefer two-row sale glass over a compact fragment that still has
-        // ≥2 digits (s7 `"88"` pocket vs `33.82`/`6.974`, #721). Smaller area
-        // must not win on a digit-count tie.
-        let candidates = Array(darkPanels.prefix(8)) + Array(lightPanels.prefix(8))
+        // Fitted-scale ranking stays flat-digit + smaller-area (s1's tighter
+        // panel). Lattice ranking here preferred a wider sealed glass and
+        // broke s1 → `022` (#721). s7's disjoint `"88"` strip is corrected by
+        // the full-res fallback below.
+        let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
         if candidates.count > 1 {
-            func panelScore(in rect: CGRect) -> (rows: Int, quality: Int, digits: Int, area: CGFloat) {
-                let area = rect.width * rect.height
-                // FlatSevenSegment can return empty on glare-heavy sale glass while
-                // still reading a compact fragment as `"88"`, so ranking with flat
-                // alone promotes the wrong pocket (s7, #721). Score with the lattice
-                // reader used on photographed panels.
-                guard let crop = analysis.panelCrop(rect) else {
-                    return (0, 0, 0, area)
-                }
-                let lattice = SevenSegmentLatticeReader.readRefined(
-                    pixels: crop.pixels,
-                    width: crop.width,
-                    height: crop.height
-                )
-                let cells = lattice.flatMap { $0 }
-                let digits = cells.filter { $0.character.isNumber }.count
-                let quality = SevenSegmentLatticeReader.quality(lattice)
-                let rows = lattice.filter { row in
-                    row.filter { $0.character.isNumber }.count >= 2
-                }.count
-                return (rows, quality, digits, area)
+            func digits(in rect: CGRect) -> Int {
+                guard let crop = analysis.panelCrop(rect),
+                      let rows = FlatSevenSegment.read(crop) else { return 0 }
+                return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
             }
-            func beats(
-                _ candidate: (rows: Int, quality: Int, digits: Int, area: CGFloat),
-                _ best: (rows: Int, quality: Int, digits: Int, area: CGFloat)
-            ) -> Bool {
-                if candidate.rows != best.rows { return candidate.rows > best.rows }
-                if candidate.quality != best.quality { return candidate.quality > best.quality }
-                if candidate.digits != best.digits { return candidate.digits > best.digits }
-                return candidate.area > best.area
-            }
-            var best = panelScore(in: found)
+            var best = (digits: digits(in: found), area: found.width * found.height)
             for rect in candidates where rect != found {
-                let score = panelScore(in: rect)
-                guard score.digits >= 2 else { continue }
-                if beats(score, best) {
-                    best = score
+                let count = digits(in: rect)
+                let area = rect.width * rect.height
+                guard count >= 2 else { continue }
+                if count > best.digits || (count == best.digits && area < best.area) {
+                    best = (count, area)
                     found = rect
                 }
             }
