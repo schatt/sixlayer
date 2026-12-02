@@ -691,8 +691,10 @@ private struct GrayBuffer {
         var bestAngle = 0
         var bestScore = uprightScore
         for angle in -limit...limit where angle != 0 {
-            if Task.isCancelled { return turned }
+            // Increment (and optional test pause) before the cancel check so
+            // tests can cancel while held on the first angle (#762 Greptile).
             SevenSegmentOCR.deskewAngleCounter?.increment()
+            if Task.isCancelled { return turned }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
             // A tilt that lights an extra segment is a worse read, even when
@@ -7208,10 +7210,12 @@ extension SevenSegmentLatticeReader {
         if Task.isCancelled { return [] }
         var best: [[Cell]] = []
         for box in candidateBoxes(pixels: pixels, width: width, height: height) {
-            if Task.isCancelled { return [] }
             let (x0, y0, x1, y1) = box
             guard x1 - x0 >= 16, y1 - y0 >= 16 else { continue }
+            // Increment (and optional test pause) before the cancel check so
+            // tests can cancel while held on the first crop (#762 Greptile).
             locateCropCounter?.increment()
+            if Task.isCancelled { return [] }
             let crop = cropped(pixels, width: width, x0: x0, y0: y0, x1: x1, y1: y1)
             let rows = readRefined(pixels: crop, width: x1 - x0, height: y1 - y0)
                 .map { row in row.map { $0.offset(dx: Double(x0), dy: Double(y0)) } }
