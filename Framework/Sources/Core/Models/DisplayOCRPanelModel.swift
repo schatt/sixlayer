@@ -85,11 +85,6 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         )
     }
 
-    /// Diagnostic / test seam (#755): chosen Vision-normalized box **before**
-    /// unit-square clamp. `@TaskLocal` so parallel tests do not race; wrap
-    /// lab/test work in `$rawVisionBoxHandler.withValue(...)`.
-    @TaskLocal static var rawVisionBoxHandler: (@Sendable (CGRect) -> Void)?
-
     /// Shared clamp/reject: intersect with `frame`, keep when enough area remains.
     private static func usableRect(
         _ region: CGRect,
@@ -106,9 +101,14 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         return inside
     }
 
+    /// Diagnostic seam (#755): chosen Vision-normalized box **before** unit-square
+    /// clamp. `@TaskLocal` so parallel tests do not race; lab and tests wrap work
+    /// in `$rawVisionBoxHandler.withValue(...)`.
+    @TaskLocal public static var rawVisionBoxHandler: (@Sendable (CGRect) -> Void)?
+
     /// Pixel panel from a chosen Vision box: notify ``rawVisionBoxHandler``, then
     /// clamp and convert (#755).
-    static func pixelRegion(
+    public static func pixelRegion(
         fromChosenVisionBox visionBox: CGRect,
         imageWidth: Int,
         imageHeight: Int
