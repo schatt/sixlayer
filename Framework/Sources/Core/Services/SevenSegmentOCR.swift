@@ -6998,10 +6998,12 @@ extension SevenSegmentLatticeReader {
     /// are looked for in both polarities: dark digits on light glass and
     /// light digits on dark glass.
     private static func candidateBoxes(pixels: [UInt8], width: Int, height: Int) -> [(Int, Int, Int, Int)] {
+        if Task.isCancelled { return [] }
         let scale = 900.0 / Double(max(width, height))
         let sw = max(1, Int((Double(width) * scale).rounded()))
         let sh = max(1, Int((Double(height) * scale).rounded()))
         let dark = median3(boxResize(pixels, width: width, height: height, toWidth: sw, toHeight: sh), width: sw, height: sh)
+        if Task.isCancelled { return [] }
         let short = Double(min(sw, sh))
         var found: [(area: Int, box: (Double, Double, Double, Double))] = []
         for small in [dark, dark.map { 255 - $0 }] {
@@ -7113,6 +7115,9 @@ private func boxResize(_ source: [UInt8], width: Int, height: Int, toWidth: Int,
     let wy = weights(height, toHeight)
     var horizontal = [Double](repeating: 0, count: toWidth * height)
     for y in 0..<height {
+        if Task.isCancelled {
+            return [UInt8](repeating: 0, count: toWidth * toHeight)
+        }
         let row = y * width
         for x in 0..<toWidth {
             var sum = 0.0
@@ -7122,6 +7127,9 @@ private func boxResize(_ source: [UInt8], width: Int, height: Int, toWidth: Int,
     }
     var out = [UInt8](repeating: 0, count: toWidth * toHeight)
     for y in 0..<toHeight {
+        if Task.isCancelled {
+            return [UInt8](repeating: 0, count: toWidth * toHeight)
+        }
         for x in 0..<toWidth {
             var sum = 0.0
             for (j, weight) in wy[y] { sum += horizontal[j * toWidth + x] * weight }
@@ -7135,6 +7143,7 @@ private func median3(_ source: [UInt8], width: Int, height: Int) -> [UInt8] {
     var out = source
     var window = [UInt8](repeating: 0, count: 9)
     for y in 0..<height {
+        if Task.isCancelled { return out }
         for x in 0..<width {
             var n = 0
             for dy in -1...1 {
@@ -7165,6 +7174,7 @@ private func slidingExtreme(
         var output = input
         var deque = [Int](repeating: 0, count: count)
         for line in 0..<lines {
+            if Task.isCancelled { return output }
             var head = 0, tail = 0
             var next = 0
             for i in 0..<count {
