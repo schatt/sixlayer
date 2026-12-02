@@ -288,8 +288,32 @@ public enum SevenSegmentOCR {
             )
         }
         return reads.dropFirst().reduce(reads[0]) { best, read in
-            quality(read) > quality(best) ? read : best
+            prefersDeskewCandidate(read, over: best) ? read : best
         }
+    }
+
+    /// Pick among untilted/tilted full reads (#721). Same digit sequence → fewer
+    /// dots wins (`3125` over tilted `31.25`). Different sequences with equal
+    /// digit count → a single-decimal price beats a no-dot soup (`31.25` over
+    /// `3625`). Otherwise keep the higher ``quality`` score.
+    private static func prefersDeskewCandidate(_ candidate: OCRResult, over best: OCRResult) -> Bool {
+        let c = candidate.extractedText
+        let b = best.extractedText
+        let cDigits = String(c.filter(\.isNumber))
+        let bDigits = String(b.filter(\.isNumber))
+        let cDots = c.filter { $0 == "." }.count
+        let bDots = b.filter { $0 == "." }.count
+        if cDigits == bDigits {
+            if cDots != bDots { return cDots < bDots }
+            return quality(candidate) > quality(best)
+        }
+        if bDots == 0, cDots == 1, cDigits.count == bDigits.count {
+            return true
+        }
+        if cDots == 0, bDots == 1, cDigits.count == bDigits.count {
+            return false
+        }
+        return quality(candidate) > quality(best)
     }
 
     /// One full read at a single deskew limit. See ``decode(cgImage:deskewMaximumDegrees:localizeDigitPanel:panelLocator:)``.
@@ -498,14 +522,7 @@ public enum SevenSegmentOCR {
     private static func quality(_ result: OCRResult) -> Int {
         let text = result.extractedText
         let glyphs = text.filter { $0.isNumber && $0 != "1" }.count
-        let dots = text.filter { $0 == "." }.count
-        let lines = max(1, text.split(whereSeparator: \.isNewline).count)
-        // A wrong deskew tilt can invent a denser digit soup without decimals
-        // (`3625` vs `31.25` when the caller asks for ±6°, #721). Reward at
-        // most one decimal per line — extra dots (`6.97.4` vs `6.974`) must
-        // not outrank the clean read.
-        let decimalBonus = min(dots, lines) * 2
-        return glyphs + decimalBonus - text.filter { $0 == "_" }.count
+        return glyphs - text.filter { $0 == "_" }.count
     }
 
     private static func result(_ fragments: [[OCRRecognizedText]]) -> OCRResult {
