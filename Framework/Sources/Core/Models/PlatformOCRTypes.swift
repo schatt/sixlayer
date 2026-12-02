@@ -448,7 +448,60 @@ public enum OCRLanguage: String, CaseIterable, Sendable {
     }
 }
 
-// MARK: - OCR Result
+// MARK: - OCR Result (#756 confidence / outcome / breakdown)
+
+/// Top-level result outcome. Orthogonal to confidence floats (#756).
+/// Cancel identity for cooperative cancel remains on `Task`; `.cancelled` is only for
+/// hosts that materialize an empty result shape (same empty/`0` text contract as #748).
+public enum OCRResultOutcome: String, Sendable, Equatable {
+    case success
+    case noText
+    case inputFailed
+    case cancelled
+}
+
+/// Within-call strategy row outcome (#756). Prefer an explicit skip/fail over empty text + `0`.
+public enum OCRDecodeBreakdownOutcome: Sendable, Equatable {
+    case success
+    case noText
+    case inputFailed
+    case skipped(reason: String)
+    case failed(reason: String)
+}
+
+/// One within-call decode strategy row on ``OCRResult/breakdown`` (#756).
+public struct OCRDecodeBreakdown: Sendable, Equatable {
+    public let id: String
+    public let text: String?
+    public let confidence: Float
+    public let duration: TimeInterval?
+    public let outcome: OCRDecodeBreakdownOutcome
+
+    public init(
+        id: String,
+        text: String?,
+        confidence: Float,
+        duration: TimeInterval? = nil,
+        outcome: OCRDecodeBreakdownOutcome
+    ) {
+        self.id = id
+        self.text = text
+        self.confidence = confidence
+        self.duration = duration
+        self.outcome = outcome
+    }
+}
+
+/// Composes field / derived confidences (#756).
+public enum OCRConfidenceComposition: Sendable {
+    /// Product of input confidences (e.g. created Y from X·Z → conf(X) * conf(Z)).
+    ///
+    /// #756 red stub: returns `1` until green wires the product.
+    public static func product(of confidences: [Float]) -> Float {
+        _ = confidences
+        return 1
+    }
+}
 
 /// The recognized segment a hints field was bound to (#720).
 ///
@@ -460,10 +513,14 @@ public struct OCRFieldSegment: Sendable, Equatable {
     /// On the localized digit-panel path that space is the panel crop, not the full frame.
     /// Mapping to frame coordinates is tracked in #735.
     public let boundingBox: CGRect
+    /// Host decision score for this field's raw segment read (#756).
+    public let confidence: Float
 
-    public init(text: String, boundingBox: CGRect) {
+    public init(text: String, boundingBox: CGRect, confidence: Float = 1) {
         self.text = text
         self.boundingBox = boundingBox
+        // #756 red stub: ignore caller confidence until green stores it.
+        self.confidence = 1
     }
 }
 
@@ -504,6 +561,12 @@ public struct OCRResult: Sendable {
     /// May contain a field that range validation later removed from ``structuredData``;
     /// each entry's text is the raw recognition, before decimal correction.
     public let fieldSegments: [String: OCRFieldSegment]
+
+    /// Distinct empty/success/cancel shape (#756). Orthogonal to ``confidence``.
+    public let outcome: OCRResultOutcome
+
+    /// Within-call strategy breakdown for lab/host observability (#756).
+    public let breakdown: [OCRDecodeBreakdown]
     
     public init(
         extractedText: String,
@@ -521,7 +584,9 @@ public struct OCRResult: Sendable {
         isValid: Bool? = nil,
         validationReason: String? = nil,
         chosenPanelRect: DisplayOCRNormalizedBox? = nil,
-        fieldSegments: [String: OCRFieldSegment] = [:]
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        outcome: OCRResultOutcome? = nil,
+        breakdown: [OCRDecodeBreakdown] = []
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -537,6 +602,11 @@ public struct OCRResult: Sendable {
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
         self.fieldSegments = fieldSegments
+        // #756 red stub: ignore outcome/breakdown until green wires the contract.
+        self.outcome = .success
+        self.breakdown = []
+        _ = outcome
+        _ = breakdown
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
@@ -562,7 +632,9 @@ public struct OCRResult: Sendable {
                 uncategorizedExtractions: [],
                 isValid: false,
                 validationReason: "Confidence below threshold (\(threshold))",
-                fieldSegments: [:]
+                fieldSegments: [:],
+                outcome: .noText,
+                breakdown: []
             )
         }
     }
