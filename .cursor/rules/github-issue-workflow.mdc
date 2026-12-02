@@ -42,6 +42,14 @@ Dedicated issue worktrees are **temporary local checkouts** — used across mach
 
 GitHub is the durable record: **post each comment in the same step as the event it documents** — immediately after the failing run (red), immediately after the passing run you are recording (green/refactor), not batched at the end of the session. Do not defer comments until work is “all done”; that falsifies the timeline and undermines the issue as audit trail. Prefer Taska `add_comment`; `gh` only if Taska is down.
 
+## Scratchpad vs durable comments
+
+Working state and durable evidence are **different comment classes** — do not conflate them.
+
+- **Scratchpad:** exactly one rolling comment headed `## Current thoughts`, **rewritten in place** (goal, branch/tip, beliefs, open theories, next dig). Full contract: [issue-scratchpad.mdc](mdc:.cursor/rules/issue-scratchpad.mdc). Create early on non-trivial issue work; read it first when resuming; update before pausing. Taska create + `gh api -X PATCH …/issues/comments/ID` for edits (Taska has no comment-update tool).
+- **Durable evidence:** new append-only comments (TDD red/green/refactor, Quality Check, land/close audit). Never fold these into the scratchpad; never “update history away” by editing evidence comments.
+- **Issue body:** reserved for acceptance / Final Record — not the scratchpad.
+
 ## TDD red-phase log on the issue (MANDATORY when issue-driven)
 
 When work maps to a GitHub issue, post the **deliberately red** test evidence to that issue **as soon as** you have that failing run (before green implementation). The comment must include:
