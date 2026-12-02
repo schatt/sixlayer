@@ -314,8 +314,8 @@ public enum SevenSegmentOCR {
     private static func prefersDeskewCandidate(_ candidate: OCRResult, over best: OCRResult) -> Bool {
         let c = candidate.extractedText
         let b = best.extractedText
-        let cDigits = String(c.filter(\isNumber))
-        let bDigits = String(b.filter(\isNumber))
+        let cDigits = String(c.filter(\.isNumber))
+        let bDigits = String(b.filter(\.isNumber))
         let cDots = c.filter { $0 == "." }.count
         let bDots = b.filter { $0 == "." }.count
         if cDigits == bDigits {
