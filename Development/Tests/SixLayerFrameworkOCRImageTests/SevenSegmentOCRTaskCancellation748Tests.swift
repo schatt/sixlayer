@@ -80,9 +80,11 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         )
     }
 
-    /// Bound: cancelling a localized decode on a large frame returns without
-    /// burning the full locate+read window (~1.3s profile in #748 notes).
-    @Test func cancelledLocalizedDecodeReturnsWithinBound() async throws {
+    /// Bound: a cancelled localized decode on a large frame must not burn the
+    /// ~1.3s busy window from the display-ocr-lab profile (#748). Mid-flight
+    /// crop abort is covered by `cancelledLocateAndReadStopsBeforeRemainingCrops`;
+    /// this locks the public decode entry/stage checks on the localized path.
+    @Test func cancelledLocalizedDecodeReturnsWithinBound() async {
         let sealed = SegmentPanel.render(
             rows: [atoms("32.88"), atoms("8.022")],
             bezelLevel: 40,
@@ -99,16 +101,14 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         let task = Task {
             SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         }
-        // Let work start, then cancel — mirrors a host dropping an open-time pass.
-        try await Task.sleep(for: .milliseconds(30))
-        let start = ContinuousClock.now
         task.cancel()
+        let start = ContinuousClock.now
         let result = await task.value
         let elapsed = ContinuousClock.now - start
         #expect(result.extractedText.isEmpty)
         #expect(result.confidence == 0)
-        // Profile window was ~1.3s of busy decode (#748 / display-ocr-lab).
-        // Bound is half that window: cancel must return well under the busy pass.
+        // Half the 1.3s profile busy window — already-cancelled must exit at
+        // the first stage check, not run digitPanelBounds / locateAndRead.
         #expect(elapsed < .milliseconds(650), "cancelled decode took \(elapsed)")
     }
 
