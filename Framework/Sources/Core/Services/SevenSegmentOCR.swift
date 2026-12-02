@@ -268,12 +268,18 @@ public enum SevenSegmentOCR {
     /// After localization, analysis is fitted to ``digitPanelAnalysisMaxSide``
     /// so full-resolution panel crops from the training harness do not stall
     /// in `localRange` (#654). Normalized glyph boxes stay valid (same aspect).
+    ///
+    /// **Cancellation (#748):** cooperative. If the enclosing ``Task`` is
+    /// cancelled, returns an empty result (`extractedText` empty,
+    /// `confidence` 0) and stops remaining crops / lattice work. Cancel
+    /// identity stays on the Task — not a confidence sentinel (see #757).
     public static func decode(
         cgImage: CGImage,
         deskewMaximumDegrees: Double = 3,
         localizeDigitPanel: Bool = false,
         panelLocator: DisplayOCRPanelLocator? = nil
     ) -> OCRResult {
+        if Task.isCancelled { return cancelledOCRResult }
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(extractedText: "", confidence: 0)
         }
@@ -292,10 +298,12 @@ public enum SevenSegmentOCR {
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
+        if Task.isCancelled { return cancelledOCRResult }
         gray = gray.trimmingUniformMargin()
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
         let upright = GrayBuffer.deskew(gray, maximumDegrees: deskewMaximumDegrees)
+        if Task.isCancelled { return cancelledOCRResult }
         var fragments = GrayBuffer.fragments(in: upright)
         // The mask reader can lose or merge digits on glare, shading and
         // scratches and still report full confidence (IMG_7493 → `8818`), and
@@ -319,11 +327,13 @@ public enum SevenSegmentOCR {
                 fragments = flatFragments
             }
         }
+        if Task.isCancelled { return cancelledOCRResult }
         let legacy = result(fragments)
         // Photographed panels: italic digits, segment gaps, reflections and
         // uneven light defeat the fixed-pixel path above. The lattice reader
         // measures everything from the panel itself (#576 real photos).
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
+        if Task.isCancelled { return cancelledOCRResult }
         var lattice = result(rows.map { [latticeFragment($0, in: gray)] })
         let cropLattice = lattice.extractedText
         // The panel finder above can pick the wrong region of a real photo
@@ -337,14 +347,17 @@ public enum SevenSegmentOCR {
         // panel and the search must not replace it.
         let cropDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
+            if Task.isCancelled { return cancelledOCRResult }
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
             )
+            if Task.isCancelled { return cancelledOCRResult }
             if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
                 rows = located
                 lattice = result(located.map { [latticeFragment($0, in: frame)] })
             }
         }
+        if Task.isCancelled { return cancelledOCRResult }
         let picked = chooseLegacyOrLattice(
             fragments: fragments,
             legacy: legacy,
@@ -375,6 +388,12 @@ public enum SevenSegmentOCR {
             validationReason: picked.validationReason,
             chosenPanelRect: chosenPanelRect
         )
+    }
+
+    /// Empty result for cooperative Task cancellation (#748). Same shape as
+    /// other empty failures; hosts that need cancel identity check the Task.
+    static var cancelledOCRResult: OCRResult {
+        OCRResult(extractedText: "", confidence: 0)
     }
 
     /// Legacy vs lattice pick after both reads. Testable seam for #667.
@@ -6312,6 +6331,7 @@ private struct Reader {
         // like strokes and still read worse.
         var candidates: [(mask: BitMask, stroke: Double, plain: Int, score: Int)] = []
         for fraction in topHatFractions {
+            if Task.isCancelled { return [] }
             let contrast = topHat(smoothed, width: smallWidth, height: h, window: Int(Double(h) * fraction))
             let selected = contrast.filter { $0 > 0.03 }
             let cut = selected.count > 200 ? otsu(selected) : 0.2
@@ -6338,6 +6358,7 @@ private struct Reader {
         }
         var best: (key: (Int, Int, Int, Int), rows: [[SevenSegmentLatticeReader.Cell]])?
         for candidate in candidates {
+            if Task.isCancelled { return [] }
             let rows = readRows(candidate.mask, stroke: candidate.stroke)
             let rank = SevenSegmentLatticeReader.rank(rows)
             let key = (rank.0, rank.1, candidate.plain, candidate.score)
@@ -6899,13 +6920,17 @@ extension SevenSegmentLatticeReader {
     /// Panels show dark digits on light glass or light digits on dark glass,
     /// so both polarities are read and the better read wins (dark on a tie).
     static func readRefined(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         let dark = readRefined(pixels: pixels, width: width, height: height, darkInk: true)
+        if Task.isCancelled { return [] }
         let light = readRefined(pixels: pixels, width: width, height: height, darkInk: false)
         return rank(light) > rank(dark) ? light : dark
     }
 
     private static func readRefined(pixels: [UInt8], width: Int, height: Int, darkInk: Bool) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         let first = read(pixels: pixels, width: width, height: height, darkInk: darkInk)
+        if Task.isCancelled { return [] }
         guard let box = rowsBox(first, width: width, height: height) else { return first }
         let (x0, y0, x1, y1) = box
         if x0 == 0, y0 == 0, x1 == width, y1 == height { return first }
@@ -6918,9 +6943,14 @@ extension SevenSegmentLatticeReader {
     /// Find the digit panel in a whole photo: clusters of stroke-like ink are
     /// candidates, and the candidate that reads best wins. Cells are in the
     /// full image's pixel coordinates.
+    ///
+    /// Honors ``Task`` cancellation (#748): returns empty when cancelled so
+    /// remaining crops are not started.
     static func locateAndRead(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         var best: [[Cell]] = []
         for box in candidateBoxes(pixels: pixels, width: width, height: height) {
+            if Task.isCancelled { return [] }
             let (x0, y0, x1, y1) = box
             guard x1 - x0 >= 16, y1 - y0 >= 16 else { continue }
             locateCropCounter?.increment()
@@ -6974,7 +7004,9 @@ extension SevenSegmentLatticeReader {
         let short = Double(min(sw, sh))
         var found: [(area: Int, box: (Double, Double, Double, Double))] = []
         for small in [dark, dark.map { 255 - $0 }] {
+        if Task.isCancelled { break }
         for fraction in [0.012, 0.02, 0.032] {
+            if Task.isCancelled { break }
             let stroke = max(2, short * fraction)
             let k = Int(stroke * 2.4) | 1
             let values = small.map(Double.init)
@@ -7251,11 +7283,13 @@ private func thicknesses(_ mask: BitMask, labels: [Int], count: Int) -> [Double]
         return d
     }
     for x in 0..<w {
+        if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
         let column = (0..<h).map { grid[$0 * w + x] }
         let done = transform(column)
         for y in 0..<h { grid[y * w + x] = done[y] }
     }
     for y in 0..<h {
+        if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
         let row = Array(grid[(y * w)..<(y * w + w)])
         let done = transform(row)
         for x in 0..<w { grid[y * w + x] = done[x] }
