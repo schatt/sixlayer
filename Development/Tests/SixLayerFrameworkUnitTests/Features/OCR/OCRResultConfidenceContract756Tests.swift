@@ -1,0 +1,133 @@
+//
+//  OCRResultConfidenceContract756Tests.swift
+//  SixLayerFrameworkUnitTests
+//
+//  OCRResult confidence / outcome / breakdown contract (#756).
+//
+
+import CoreGraphics
+import Foundation
+import Testing
+@testable import SixLayerFramework
+
+@Suite("OCRResult confidence contract (#756)")
+struct OCRResultConfidenceContract756Tests {
+
+    // MARK: - Outcome distinguishes empty shapes
+
+    @Test func emptyResults_exposeDistinctOutcomes_notOnlyConfidenceZero() {
+        let noText = OCRResult(extractedText: "", confidence: 0, outcome: .noText)
+        let inputFailed = OCRResult(extractedText: "", confidence: 0, outcome: .inputFailed)
+        let cancelledShape = OCRResult(extractedText: "", confidence: 0, outcome: .cancelled)
+
+        #expect(noText.outcome == .noText)
+        #expect(inputFailed.outcome == .inputFailed)
+        #expect(cancelledShape.outcome == .cancelled)
+        #expect(noText.outcome != inputFailed.outcome)
+        #expect(inputFailed.outcome != cancelledShape.outcome)
+    }
+
+    @Test func successfulRead_defaultsOutcomeToSuccess() {
+        let result = OCRResult(extractedText: "32.88", confidence: 1)
+
+        #expect(result.outcome == .success)
+    }
+
+    @Test func emptyText_withoutExplicitOutcome_isNoText_notSuccess() {
+        let result = OCRResult(extractedText: "", confidence: 0)
+
+        #expect(result.outcome == .noText)
+    }
+
+    // MARK: - Field segment confidence
+
+    @Test func fieldSegment_carriesConfidence() {
+        let segment = OCRFieldSegment(
+            text: "8.022",
+            boundingBox: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.1),
+            confidence: 0.8
+        )
+
+        #expect(segment.confidence == 0.8)
+        #expect(segment.text == "8.022")
+    }
+
+    @Test func createdFieldConfidence_isProductOfInputConfidences() {
+        let product = OCRConfidenceComposition.product(of: [1.0, 0.8])
+
+        #expect(abs(product - 0.8) < 0.0001)
+    }
+
+    @Test func createdFieldConfidence_threeInputs_multipliesAll() {
+        let product = OCRConfidenceComposition.product(of: [0.9, 0.8, 0.5])
+
+        #expect(abs(product - 0.36) < 0.0001)
+    }
+
+    // MARK: - Breakdown (within-call detail)
+
+    @Test func breakdown_exposesPerStrategyRows() {
+        let lattice = OCRDecodeBreakdown(
+            id: "lattice",
+            text: "32.88",
+            confidence: 0.95,
+            duration: 0.02,
+            outcome: .success
+        )
+        let flat = OCRDecodeBreakdown(
+            id: "flat",
+            text: "32.88",
+            confidence: 1.0,
+            duration: 0.01,
+            outcome: .success
+        )
+        let result = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            breakdown: [lattice, flat]
+        )
+
+        #expect(result.breakdown.count == 2)
+        #expect(result.breakdown.map(\.id) == ["lattice", "flat"])
+        #expect(result.breakdown[0].duration == 0.02)
+        #expect(result.breakdown[1].confidence == 1.0)
+        #expect(result.breakdown[0].outcome == .success)
+    }
+
+    @Test func breakdown_allowsSkippedStrategyWithoutFakeEmptyText() {
+        let skipped = OCRDecodeBreakdown(
+            id: "trainedLocator",
+            text: nil,
+            confidence: 0,
+            duration: nil,
+            outcome: .skipped(reason: "modelMissing")
+        )
+        let result = OCRResult(
+            extractedText: "32.88",
+            confidence: 0.9,
+            breakdown: [skipped]
+        )
+
+        #expect(result.breakdown[0].text == nil)
+        #expect(result.breakdown[0].outcome == .skipped(reason: "modelMissing"))
+        #expect(result.outcome == .success)
+    }
+
+    @Test func singleStrategyResult_stillHasOneBreakdownRow_whenProvided() {
+        let only = OCRDecodeBreakdown(
+            id: "lattice",
+            text: "8.022",
+            confidence: 0.85,
+            duration: 0.03,
+            outcome: .success
+        )
+        let result = OCRResult(
+            extractedText: "8.022",
+            confidence: 0.85,
+            breakdown: [only]
+        )
+
+        #expect(result.breakdown.count == 1)
+        #expect(result.breakdown[0].id == "lattice")
+    }
+}
