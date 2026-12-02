@@ -324,7 +324,19 @@ public enum SevenSegmentOCR {
         panelLocator: DisplayOCRPanelLocator?
     ) -> OCRResult {
         guard var gray = GrayBuffer.read(cgImage) else {
-            return OCRResult(extractedText: "", confidence: 0)
+            return OCRResult(
+                extractedText: "",
+                confidence: 0,
+                outcome: .inputFailed,
+                breakdown: [
+                    OCRDecodeBreakdown(
+                        id: "grayBuffer",
+                        text: nil,
+                        confidence: 0,
+                        outcome: .inputFailed
+                    )
+                ]
+            )
         }
         let frame = gray
         /// Panel used for decode, in original-frame pixels (#677).
