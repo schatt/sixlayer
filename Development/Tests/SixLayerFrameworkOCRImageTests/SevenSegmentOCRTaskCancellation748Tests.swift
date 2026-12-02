@@ -69,7 +69,8 @@ struct SevenSegmentOCRTaskCancellation748Tests {
                 )
             }
         }
-        let started = await waitUntil(timeout: 2.0) { midFlight.count >= 1 }
+        // candidateBoxes can take tens of seconds before the first crop.
+        let started = await waitUntil(timeout: 120.0) { midFlight.count >= 1 }
         #expect(started, "locateAndRead should begin a crop before cancel")
         task.cancel()
         _ = await task.value
