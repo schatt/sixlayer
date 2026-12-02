@@ -499,10 +499,13 @@ public enum SevenSegmentOCR {
         let text = result.extractedText
         let glyphs = text.filter { $0.isNumber && $0 != "1" }.count
         let dots = text.filter { $0 == "." }.count
+        let lines = max(1, text.split(whereSeparator: \.isNewline).count)
         // A wrong deskew tilt can invent a denser digit soup without decimals
-        // (`3625` vs `31.25` when the caller asks for ±6°, #721). Count each
-        // decimal as two informative glyphs so the real price row wins.
-        return glyphs + dots * 2 - text.filter { $0 == "_" }.count
+        // (`3625` vs `31.25` when the caller asks for ±6°, #721). Reward at
+        // most one decimal per line — extra dots (`6.97.4` vs `6.974`) must
+        // not outrank the clean read.
+        let decimalBonus = min(dots, lines) * 2
+        return glyphs + decimalBonus - text.filter { $0 == "_" }.count
     }
 
     private static func result(_ fragments: [[OCRRecognizedText]]) -> OCRResult {
