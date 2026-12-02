@@ -2611,8 +2611,15 @@ private extension GrayBuffer {
         let analysisArea = analysisPick.width * analysisPick.height
         // Lab hand panels sit slightly below the sealed bezel top; leaving that
         // strip in invents a glued trailing `1` on the sale row (s7 `33.821`,
-        // #721). Inset the top ~5% when we take the full-res pocket.
-        func saleGlassInset(_ rect: CGRect) -> CGRect {
+        // #721). Inset only when replacing a *different* fitted pocket — insetting
+        // s1's already-correct sealed glass (IoU≈1 with full-res) read as `022`.
+        func saleGlassInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
+            let inter = rect.intersection(fitted)
+            let uni = rect.union(fitted)
+            let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
+            let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
+            let iou = uniA > 0 ? interA / uniA : 0
+            guard iou < 0.5 else { return rect }
             let top = rect.height * 0.05
             guard top > 4, rect.height - top > 40 else { return rect }
             return CGRect(
@@ -2623,14 +2630,26 @@ private extension GrayBuffer {
             )
         }
         // Prefer the larger full-res pocket when it has more digit rows (s7
-        // sale glass vs one-row `"88"` strip) or a better lattice score. Do not
-        // take it on area alone — that stole s1's correct fitted panel (#721).
-        if fullArea >= analysisArea * 2, fullScoreValue.digits >= 2,
-           fullScoreValue.rows > analysisScore.rows || beatsFull(fullScoreValue, analysisScore) {
-            return saleGlassInset(fullLargest)
+        // sale glass vs one-row `"88"` strip) or a better lattice score. Also
+        // when fitted and full-res are disjoint and full-res is much larger —
+        // lattice can score the `"88"` strip above the sale glass.
+        let inter = analysisPick.intersection(fullLargest)
+        let uni = analysisPick.union(fullLargest)
+        let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
+        let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
+        let pocketIoU = uniA > 0 ? interA / uniA : 0
+        let disjointLargerGlass = fullArea >= analysisArea * 2
+            && fullScoreValue.digits >= 2
+            && pocketIoU < 0.15
+            && (fullScoreValue.rows >= 2 || fullScoreValue.rows > analysisScore.rows)
+        if disjointLargerGlass
+            || (fullArea >= analysisArea * 2
+                && fullScoreValue.digits >= 2
+                && (fullScoreValue.rows > analysisScore.rows || beatsFull(fullScoreValue, analysisScore))) {
+            return saleGlassInset(fullLargest, replacing: analysisPick)
         }
         if beatsFull(fullScoreValue, analysisScore) {
-            return saleGlassInset(fullLargest)
+            return saleGlassInset(fullLargest, replacing: analysisPick)
         }
         return analysisPick
     }
