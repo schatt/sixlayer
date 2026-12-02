@@ -6383,6 +6383,7 @@ private struct Reader {
 
         var rows: [[SevenSegmentLatticeReader.Cell]] = []
         for band in rowBands(mask, stroke: stroke) {
+            if Task.isCancelled { return [] }
             let cells = readBand(mask, top: band.0, bottom: band.1, stroke: stroke)
             if cells.contains(where: { $0.character.isNumber }) {
                 rows.append(cells)
