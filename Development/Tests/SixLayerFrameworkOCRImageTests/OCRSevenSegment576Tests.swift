@@ -1519,33 +1519,33 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
     )
-    func diagnoseS1S7PanelPicks() throws {
+        func diagnoseS1S7PanelPicks() throws {
         func report(label: String, path: String) throws -> String {
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
             let image = try #require(PlatformImage.cgImage(opening: data))
             let found = SevenSegmentOCR.digitPanelRegion(in: image)
             let frames = SevenSegmentOCR.frameCandidates(in: image)
             let sealed = frames.first { $0.finder == .sealedPocket }?.rect
-            let read = SevenSegmentOCR.decode(
-                cgImage: image,
-                deskewMaximumDegrees: 3,
-                localizeDigitPanel: true
+            let on = SevenSegmentOCR.decode(
+                cgImage: image, deskewMaximumDegrees: 3, localizeDigitPanel: true
             ).extractedText.replacingOccurrences(of: "\n", with: " | ")
-            var lines = ["=== \(label) ===", "read=\(read)"]
+            let off = SevenSegmentOCR.decode(
+                cgImage: image, deskewMaximumDegrees: 3, localizeDigitPanel: false
+            ).extractedText.replacingOccurrences(of: "\n", with: " | ")
+            let untilted = SevenSegmentOCR.decode(
+                cgImage: image, deskewMaximumDegrees: 0, localizeDigitPanel: true
+            ).extractedText.replacingOccurrences(of: "\n", with: " | ")
+            var lines = [
+                "=== \(label) ===",
+                "localizeOn=\(on)",
+                "localizeOff=\(off)",
+                "untiltedOn=\(untilted)"
+            ]
             if let found {
                 lines.append("found=\(Int(found.minX)),\(Int(found.minY)) \(Int(found.width))x\(Int(found.height))")
-            } else {
-                lines.append("found=nil")
             }
             if let sealed {
                 lines.append("fullSealed=\(Int(sealed.minX)),\(Int(sealed.minY)) \(Int(sealed.width))x\(Int(sealed.height))")
-                if let found {
-                    let inter = found.intersection(sealed)
-                    let uni = found.union(sealed)
-                    let ia = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
-                    let ua = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
-                    lines.append("foundVsSealedIoU=\(ua > 0 ? ia / ua : 0)")
-                }
             }
             return lines.joined(separator: "\n")
         }
