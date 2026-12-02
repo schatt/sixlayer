@@ -393,9 +393,14 @@ public enum SevenSegmentOCR {
               let clamped = DisplayOCRPanelLocator.usableRegion(region, imageWidth: gray.width, imageHeight: gray.height),
               let crop = gray.panelCrop(clamped)
         else { return nil }
-        // Same lattice reader the decode uses, so "no digits" means the read
-        // itself finds none (the flat reader misses partial digit runs).
-        let rows = SevenSegmentLatticeReader.readRefined(pixels: crop.pixels, width: crop.width, height: crop.height)
+        // Probe at the same analysis cap decode uses; keep the full-res crop
+        // for the returned result (Greptile P2 / #758).
+        let probe = crop.fitted(maxSide: digitPanelAnalysisMaxSide)
+        let rows = SevenSegmentLatticeReader.readRefined(
+            pixels: probe.pixels,
+            width: probe.width,
+            height: probe.height
+        )
         guard rows.flatMap({ $0 }).contains(where: \.character.isNumber) else { return nil }
         return (clamped, crop)
     }
