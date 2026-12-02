@@ -80,6 +80,40 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         )
     }
 
+    /// Cancelling mid-deskew must stop before the remaining angle trials
+    /// (Greptile P1 on #762 / #748).
+    @Test func cancelledDecodeStopsDeskewAngleSearch() async throws {
+        let image = SegmentPanel.render(rows: [atoms("31.25")])
+        let baseline = SevenSegmentLocateCropCounter()
+        await SevenSegmentOCR.$deskewAngleCounter.withValue(baseline) {
+            _ = SevenSegmentOCR.decode(
+                cgImage: image,
+                deskewMaximumDegrees: 3,
+                localizeDigitPanel: false
+            )
+        }
+        try #require(baseline.count >= 2, "deskew must try multiple angles; got \(baseline.count)")
+
+        let midFlight = SevenSegmentLocateCropCounter()
+        let task = Task {
+            await SevenSegmentOCR.$deskewAngleCounter.withValue(midFlight) {
+                _ = SevenSegmentOCR.decode(
+                    cgImage: image,
+                    deskewMaximumDegrees: 3,
+                    localizeDigitPanel: false
+                )
+            }
+        }
+        let started = await waitUntil(timeout: 30.0) { midFlight.count >= 1 }
+        #expect(started, "deskew should begin an angle trial before cancel")
+        task.cancel()
+        _ = await task.value
+        #expect(
+            midFlight.count < baseline.count,
+            "cancelled deskew kept going: mid=\(midFlight.count) baseline=\(baseline.count)"
+        )
+    }
+
     /// Bound: a cancelled localized decode on a large frame must not burn the
     /// ~1.3s busy window from the display-ocr-lab profile (#748). Mid-flight
     /// crop abort is covered by `cancelledLocateAndReadStopsBeforeRemainingCrops`;
