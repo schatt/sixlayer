@@ -6385,14 +6385,14 @@ private enum FlatSevenSegment {
 /// Counts locate/deskew work units for the current task (#748 tests).
 /// Production hosts leave the task-local probe nil.
 ///
-/// When `pauseOnAttempt` is set, ``increment`` blocks on that attempt until
-/// ``release`` so the test can cancel before the worker continues (Greptile
-/// race on PR #762).
+/// When `pauseOnAttempt` is set, ``increment`` blocks the *worker* on that
+/// attempt until ``release``. Tests poll ``isPaused`` asynchronously so they
+/// do not occupy an executor thread while waiting (Greptile on PR #762).
 final class SevenSegmentLocateCropCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var _count = 0
+    private var _paused = false
     private let pauseOnAttempt: Int?
-    private let entered = DispatchSemaphore(value: 0)
     private let proceed = DispatchSemaphore(value: 0)
 
     init(pauseOnAttempt: Int? = nil) {
@@ -6400,6 +6400,7 @@ final class SevenSegmentLocateCropCounter: @unchecked Sendable {
     }
 
     var count: Int { lock.withLock { _count } }
+    var isPaused: Bool { lock.withLock { _paused } }
 
     func increment() {
         let n: Int = lock.withLock {
@@ -6407,14 +6408,19 @@ final class SevenSegmentLocateCropCounter: @unchecked Sendable {
             return _count
         }
         if let pauseOnAttempt, n == pauseOnAttempt {
-            entered.signal()
+            lock.withLock { _paused = true }
             proceed.wait()
         }
     }
 
-    /// Wait until the worker reaches the paused attempt.
-    func waitUntilPaused(timeout: TimeInterval = 120) -> Bool {
-        entered.wait(timeout: .now() + timeout) == .success
+    /// Suspend until the worker reaches the paused attempt (does not block a thread).
+    func waitUntilPaused(timeout: TimeInterval = 120) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while ContinuousClock.now < deadline {
+            if isPaused { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return isPaused
     }
 
     /// Let a paused ``increment`` continue (call after `Task.cancel()`).
