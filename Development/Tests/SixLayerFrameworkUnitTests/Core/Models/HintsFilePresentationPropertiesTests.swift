@@ -17,24 +17,6 @@ import SwiftUI
 @Suite("Hints File Presentation Properties")
 struct HintsFilePresentationPropertiesTests {
     
-    /// Helper to write a hints file to documents directory where loader can find it
-    private func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: ["NSLocalizedDescription": "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        guard fileManager.fileExists(atPath: testFile.path) else {
-            throw NSError(domain: "TestError", code: 2, userInfo: ["NSLocalizedDescription": "File was not created"])
-        }
-        return (testFile, uniqueModelName)
-    }
-    
     // MARK: - DataHintsResult Parsing Tests
     
     @Test func testParseDataTypeFromHintsFile() throws {
@@ -46,10 +28,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Loading hints result
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: testFile)
         let result = loader.loadHintsResult(for: uniqueModelName)
         
         // Then: dataType should be parsed
@@ -66,10 +49,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Loading hints result
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: testFile)
         let result = loader.loadHintsResult(for: uniqueModelName)
         
         // Then: complexity should be parsed
@@ -85,10 +69,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Loading hints result
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: testFile)
         let result = loader.loadHintsResult(for: uniqueModelName)
         
         // Then: context should be parsed
@@ -107,10 +92,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Loading hints result
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: testFile)
         let result = loader.loadHintsResult(for: uniqueModelName)
         
         // Then: customPreferences should be parsed
@@ -127,10 +113,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Loading hints result
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: testFile)
         let result = loader.loadHintsResult(for: uniqueModelName)
         
         // Then: presentationPreference should be parsed
@@ -156,10 +143,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Loading hints result
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: testFile)
         let result = loader.loadHintsResult(for: uniqueModelName)
         
         // Then: presentationPreference should be parsed as countBased
@@ -185,10 +173,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints from hints file
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         
         // Then: dataType should be used
         #expect(hints.dataType == .collection)
@@ -203,10 +192,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints from hints file
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         
         // Then: complexity should be used
         #expect(hints.complexity == .complex)
@@ -221,10 +211,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints from hints file
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         
         // Then: context should be used
         #expect(hints.context == .edit)
@@ -242,10 +233,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints from hints file
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         
         // Then: customPreferences should be used
         #expect(hints.customPreferences["businessType"] == "vehicle")
@@ -261,10 +253,11 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints from hints file
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         
         // Then: presentationPreference should be used
         #expect(hints.presentationPreference == .list)
@@ -281,14 +274,16 @@ struct HintsFilePresentationPropertiesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints with code parameters that override
         let hints = await PresentationHints(
             dataType: .text,
             complexity: .complex,
             context: .edit,
-            modelName: uniqueModelName
+            modelName: uniqueModelName,
+            registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile))
         )
         
         // Then: Code parameters should override hints file values

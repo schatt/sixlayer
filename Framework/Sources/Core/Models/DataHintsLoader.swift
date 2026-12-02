@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import os
 #if canImport(SwiftUI)
 import SwiftUI
 #endif
@@ -166,6 +167,10 @@ public protocol DataHintsLoader: Sendable {
 
 /// Loads .hints files from the bundle or filesystem
 public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendable {
+    /// Shared stateless production loader (#719). Bundle-only: apps that keep `.hints` files elsewhere
+    /// (e.g. Documents) opt in with `searchDirectories`.
+    public static let standard = FileBasedDataHintsLoader()
+
     private let fileManager: FileManager
     private let bundle: Bundle
     private let searchDirectories: [URL]
@@ -212,7 +217,8 @@ public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendabl
     // MARK: - Private Helpers
 
     /// `.hints` candidate URLs in precedence order (#714):
-    /// injected `searchDirectories` → bundle `Hints/` → bundle root → Documents `Hints/`.
+    /// injected `searchDirectories` → bundle `Hints/` → bundle root. The user's Documents folder is
+    /// never searched implicitly (#715/#719); pass it in `searchDirectories` to opt in.
     /// Empty when `modelName` could escape a folder.
     private func candidateHintsURLs(for modelName: String) -> [URL] {
         guard Self.isSafeHintsName(modelName) else { return [] }
@@ -223,9 +229,6 @@ public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendabl
         }
         if let url = bundle.url(forResource: modelName, withExtension: "hints") {
             urls.append(url)
-        }
-        if let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
-            urls.append(documentsURL.appendingPathComponent("Hints").appendingPathComponent(fileName))
         }
         return urls
     }
@@ -707,242 +710,99 @@ public final class FileBasedDataHintsLoader: DataHintsLoader, @unchecked Sendabl
 
 // MARK: - Data Hints Registry
 
-/// Global registry for loading data hints
-/// Since hints are immutable during execution, we use a shared cache for synchronous access
-public actor DataHintsRegistry {
-    private var cache: [String: [String: FieldDisplayHints]] = [:]
-    private var resultCache: [String: DataHintsResult] = [:]
+/// How a ``DataHintsRegistry`` retains loaded hints (#719).
+public enum DataHintsCachePolicy: Sendable, Equatable {
+    /// No retained state: every load reads through the loader, so edits to a hints file are seen on the next load.
+    case none
+    /// The registry owns its cache; entries are never shared with another registry.
+    case inMemory
+}
+
+/// Loads hints through a ``DataHintsLoader`` and, depending on ``DataHintsCachePolicy``, caches results per registry.
+///
+/// Inject a registry wherever hints are read (`hintsRegistry: DataHintsRegistry = .standard`).
+/// Tests use the default `.none` policy over a temp folder; production uses ``standard``.
+///
+/// Concurrency: a final class, not an actor, because view initializers need a synchronous read
+/// (``loadHintsResultSynchronously(for:)``). The cache lock guards dictionary reads and writes only; it is never
+/// held while the loader runs or during `init`. The `async` methods keep the call shape they had as an actor.
+public final class DataHintsRegistry: Sendable {
+    /// Production registry: bundle-only loader with an in-memory cache.
+    public static let standard = DataHintsRegistry(loader: FileBasedDataHintsLoader.standard, cachePolicy: .inMemory)
+
+    public let cachePolicy: DataHintsCachePolicy
     private let loader: DataHintsLoader
-    
-    // Shared cache for synchronous access
-    // File-based hints are immutable, so cached values are safe to access without actor isolation
-    // Code-provided hints (like layoutSpec) are handled separately and not cached here
-    // All access (reads and writes) is protected by preloadLock for thread safety
-    // Using nonisolated(unsafe) because Swift 6 requires it for mutable static properties,
-    // even when protected by external synchronization (the lock)
-    nonisolated(unsafe) private static var sharedResultCache: [String: DataHintsResult] = [:]
-    
-    // Flag to track if hints have been preloaded (prevents redundant loading)
-    // Once true, sharedResultCache is read-only and no writes are allowed
-    // All access is protected by preloadLock for thread safety
-    // Using nonisolated(unsafe) because Swift 6 requires it for mutable static properties,
-    // even when protected by external synchronization (the lock)
-    nonisolated(unsafe) private static var hintsPreloaded = false
-    // Lock for synchronizing all cache operations (reads and writes)
-    // Protects both sharedResultCache and hintsPreloaded
-    nonisolated private static let preloadLock = NSLock()
-    
-    public init(loader: DataHintsLoader = FileBasedDataHintsLoader()) {
+    /// Only populated under `.inMemory`. Holds file-backed results; empty results (no file) are not cached.
+    private let cache = OSAllocatedUnfairLock<[String: DataHintsResult]>(initialState: [:])
+
+    public init(loader: DataHintsLoader = FileBasedDataHintsLoader.standard, cachePolicy: DataHintsCachePolicy = .none) {
         self.loader = loader
+        self.cachePolicy = cachePolicy
     }
-    
-    /// Synchronously check if file-based hints are cached (nonisolated for fast access)
-    /// File-based hints are immutable, so cached values are safe to access without actor isolation
-    /// Note: Code-provided hints (like layoutSpec) are not cached and handled separately
-    /// All access is protected by lock for thread safety
-    nonisolated public static func hasCachedHints(for modelName: String) -> Bool {
-        preloadLock.lock()
-        defer { preloadLock.unlock() }
-        return sharedResultCache[modelName] != nil
-    }
-    
-    /// Synchronously get cached file-based hints if available (nonisolated for fast access)
-    /// Returns nil if not cached - caller should use async loadHintsResult if nil
-    /// File-based hints are immutable, so cached values are safe to access without actor isolation
-    /// Note: Code-provided hints (like layoutSpec) are not cached and handled separately
-    /// All access is protected by lock for thread safety
-    nonisolated public static func getCachedHints(for modelName: String) -> DataHintsResult? {
-        preloadLock.lock()
-        defer { preloadLock.unlock() }
-        return sharedResultCache[modelName]
-    }
-    
-    /// Load hints for a data model, checking cache first (backward compatibility)
-    public func loadHints(for modelName: String) -> [String: FieldDisplayHints] {
-        return loadHintsResult(for: modelName).fieldHints
-    }
-    
-    /// Load complete hints result including field hints and sections
-    public func loadHintsResult(for modelName: String) -> DataHintsResult {
-        // Check actor-local cache first
-        if let cached = resultCache[modelName] {
-            // Only update shared cache if NOT preloaded (before preload, can write)
-            // After preload, shared cache is read-only - lazy-loaded hints stay in actor-local cache only
-            if !Self.hintsPreloaded {
-                Self.preloadLock.lock()
-                if Self.sharedResultCache[modelName] == nil {
-                    Self.sharedResultCache[modelName] = cached
+
+    /// Synchronous read for view initializers (#719).
+    /// `.none` calls the loader every time; `.inMemory` serves and fills this registry's cache.
+    public func loadHintsResultSynchronously(for modelName: String) -> DataHintsResult {
+        switch cachePolicy {
+        case .none:
+            return loader.loadHintsResult(for: modelName)
+        case .inMemory:
+            if let cached = cache.withLock({ $0[modelName] }) {
+                return cached
+            }
+            // Loader runs outside the lock. A concurrent first load may parse twice; the first insert wins.
+            let result = loader.loadHintsResult(for: modelName)
+            guard !result.fieldHints.isEmpty || !result.sectionLayouts.isEmpty else {
+                return result
+            }
+            return cache.withLock { state in
+                if let existing = state[modelName] {
+                    return existing
                 }
-                Self.preloadLock.unlock()
-            }
-            return cached
-        }
-        
-        // Check shared cache (might have been preloaded)
-        // Access is protected by lock for thread safety
-        Self.preloadLock.lock()
-        let sharedCached = Self.sharedResultCache[modelName]
-        Self.preloadLock.unlock()
-        
-        if let sharedCached = sharedCached {
-            resultCache[modelName] = sharedCached
-            cache[modelName] = sharedCached.fieldHints
-            return sharedCached
-        }
-        
-        // Load from file (fallback if not preloaded - should be rare in tests)
-        let result = loader.loadHintsResult(for: modelName)
-        
-        // Cache for future use (actor-local cache always, shared cache only before preload)
-        // Only cache file-based hints - code-provided hints are handled separately
-        if !result.fieldHints.isEmpty || !result.sectionLayouts.isEmpty {
-            resultCache[modelName] = result
-            cache[modelName] = result.fieldHints
-            
-            // Update shared cache only if NOT preloaded (with lock protection)
-            // After preload, lazy-loaded hints stay in actor-local cache only
-            if !Self.hintsPreloaded {
-                Self.preloadLock.lock()
-                Self.sharedResultCache[modelName] = result
-                Self.preloadLock.unlock()
+                state[modelName] = result
+                return result
             }
         }
-        
-        return result
     }
-    
-    /// Check if hints exist for a model
-    public func hasHints(for modelName: String) -> Bool {
-        if cache[modelName] != nil {
+
+    /// Load hints for a data model (field hints only).
+    public func loadHints(for modelName: String) async -> [String: FieldDisplayHints] {
+        loadHintsResultSynchronously(for: modelName).fieldHints
+    }
+
+    /// Load complete hints result including field hints and sections.
+    public func loadHintsResult(for modelName: String) async -> DataHintsResult {
+        loadHintsResultSynchronously(for: modelName)
+    }
+
+    /// Check if hints exist for a model.
+    public func hasHints(for modelName: String) async -> Bool {
+        if cachePolicy == .inMemory, cache.withLock({ $0[modelName] != nil }) {
             return true
         }
-        
-        if let fileLoader = loader as? FileBasedDataHintsLoader {
-            return fileLoader.hasHints(for: modelName)
-        }
-        
-        return false
+        return (loader as? FileBasedDataHintsLoader)?.hasHints(for: modelName) ?? false
     }
-    
-    /// Clear cache for a specific model
-    public func clearCache(for modelName: String) {
-        cache.removeValue(forKey: modelName)
+
+    /// Clear this registry's cached entry for a model. No effect under `.none`.
+    public func clearCache(for modelName: String) async {
+        cache.withLock { _ = $0.removeValue(forKey: modelName) }
     }
-    
-    /// Clear all cached hints
-    public func clearAllCache() {
-        cache.removeAll()
-        resultCache.removeAll()
+
+    /// Clear all of this registry's cached entries. No effect under `.none`.
+    public func clearAllCache() async {
+        cache.withLock { $0.removeAll() }
     }
-    
-    /// Preload hints for a model to ensure they're cached before use
-    /// This is useful for eager loading to avoid delays during view instantiation
-    /// Returns immediately if already cached, otherwise loads and caches
-    /// NOTE: Only updates shared cache if NOT preloaded - after preload, shared cache is read-only
-    public func preloadHints(for modelName: String) {
-        // Check shared cache first (protected by lock)
-        Self.preloadLock.lock()
-        let existingCached = Self.sharedResultCache[modelName]
-        let isPreloaded = Self.hintsPreloaded
-        Self.preloadLock.unlock()
-        
-        if let sharedCached = existingCached {
-            // Already in shared cache - update actor-local cache for consistency
-            resultCache[modelName] = sharedCached
-            cache[modelName] = sharedCached.fieldHints
-            return
-        }
-        
-        // If already preloaded, don't write to shared cache (it's read-only)
-        // Just update actor-local cache if needed
-        if isPreloaded {
-            if resultCache[modelName] == nil {
-                let result = loader.loadHintsResult(for: modelName)
-                if !result.fieldHints.isEmpty || !result.sectionLayouts.isEmpty {
-                    resultCache[modelName] = result
-                    cache[modelName] = result.fieldHints
-                }
-            }
-            return
-        }
-        
-        // Before preload: can write to shared cache (with lock protection)
-        // Check actor-local cache first
-        if resultCache[modelName] != nil {
-            // Update shared cache so other threads can access it synchronously
-            Self.preloadLock.lock()
-            if !Self.hintsPreloaded {
-                Self.sharedResultCache[modelName] = resultCache[modelName]
-            }
-            Self.preloadLock.unlock()
-            return
-        }
-        
-        // Load and cache (updates both caches for cross-thread access)
-        let result = loader.loadHintsResult(for: modelName)
-        if !result.fieldHints.isEmpty || !result.sectionLayouts.isEmpty {
-            resultCache[modelName] = result
-            cache[modelName] = result.fieldHints
-            
-            // Update shared cache (with lock protection, only before preload)
-            Self.preloadLock.lock()
-            if !Self.hintsPreloaded {
-                Self.sharedResultCache[modelName] = result
-            }
-            Self.preloadLock.unlock()
-        }
+
+    /// Load a model's hints into this registry's cache ahead of use. No-op under `.none`.
+    public func preloadHints(for modelName: String) async {
+        guard cachePolicy == .inMemory else { return }
+        _ = loadHintsResultSynchronously(for: modelName)
     }
-    
-    /// Preload all hints files once at test suite startup
-    /// This should be called once before any tests run to load all hints files
-    /// After this, the shared cache is read-only and all reads are lock-free
-    /// Thread-safe: Uses a lock during preload, then cache becomes immutable
-    nonisolated public static func preloadAllHintsSync(modelNames: [String]) {
-        // If already preloaded, skip (idempotent)
-        if hintsPreloaded {
-            return
-        }
-        
-        // Use lock during preload phase (writes happening)
-        // After preload, cache is read-only so no locking needed for reads
-        preloadLock.lock()
-        defer { preloadLock.unlock() }
-        
-        // Double-check after acquiring lock
-        if hintsPreloaded {
-            return
-        }
-        
-        // Load all hints files once
-        // Optimize: Skip file system checks if already cached
-        let loader = FileBasedDataHintsLoader()
+
+    /// Preload several models. No-op under `.none`.
+    public func preloadHints(for modelNames: [String]) async {
         for modelName in modelNames {
-            // Fast path: Already cached - skip all file system operations
-            if sharedResultCache[modelName] != nil {
-                continue
-            }
-            
-            // Only check file existence if not cached (avoids slow bundle.url calls)
-            // Check if hints file exists before trying to load (faster than trying to load non-existent files)
-            if loader.hasHints(for: modelName) {
-                let result = loader.loadHintsResult(for: modelName)
-                if !result.fieldHints.isEmpty || !result.sectionLayouts.isEmpty {
-                    sharedResultCache[modelName] = result
-                }
-            }
-            // If hints don't exist, skip loading (avoids slow file system checks for non-existent files)
-        }
-        
-        // Mark as preloaded - shared cache is now read-only (no more writes allowed)
-        // All future reads are lock-free and safe
-        hintsPreloaded = true
-    }
-    
-    /// Preload hints for multiple models at once
-    /// Useful for batch loading during app startup or test setup
-    public func preloadHints(for modelNames: [String]) {
-        for modelName in modelNames {
-            preloadHints(for: modelName)
+            await preloadHints(for: modelName)
         }
     }
 }
@@ -1017,11 +877,6 @@ public enum FormSectionResolution {
     }
 }
 
-// MARK: - Convenience Global Registry
-
-/// Global registry instance for data hints
-public let globalDataHintsRegistry = DataHintsRegistry()
-
 // MARK: - Extensions
 
 public extension PresentationHints {
@@ -1033,7 +888,7 @@ public extension PresentationHints {
         context: PresentationContext = .dashboard,
         customPreferences: [String: String] = [:],
         modelName: String,
-        registry: DataHintsRegistry = globalDataHintsRegistry,
+        registry: DataHintsRegistry = .standard,
         colorMapping: [ObjectIdentifier: Color]? = nil,
         itemColorProvider: (@Sendable (any CardDisplayable) -> Color?)? = nil,
         defaultColor: Color? = nil
@@ -1323,7 +1178,7 @@ public extension EnhancedPresentationHints {
         customPreferences: [String: String] = [:],
         extensibleHints: [ExtensibleHint] = [],
         modelName: String,
-        registry: DataHintsRegistry = globalDataHintsRegistry
+        registry: DataHintsRegistry = .standard
     ) async {
         let fieldHints = await registry.loadHints(for: modelName)
         

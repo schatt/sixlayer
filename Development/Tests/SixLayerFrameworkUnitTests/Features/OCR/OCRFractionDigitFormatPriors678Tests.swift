@@ -29,7 +29,7 @@ struct OCRFractionDigitFormatPriors678Tests {
     }
 
     @Test func hintsFileResolvesDefaultFractionDigits() throws {
-        let (modelName, cleanup) = try writeHintsFile([
+        let (modelName, loader, cleanup) = try writeHintsFile([
             "gallons": [
                 "expectedRange": ["min": 0.0, "max": 100.0],
                 "fractionDigits": 3
@@ -37,13 +37,12 @@ struct OCRFractionDigitFormatPriors678Tests {
         ])
         defer { cleanup() }
 
-        let loader = FileBasedDataHintsLoader()
         let result = loader.loadHintsResult(for: modelName, locale: Locale(identifier: "en"))
         #expect(result.fieldHints["gallons"]?.fractionDigits == 3)
     }
 
     @Test func hintsFilePrefersRegionKeyedFractionDigits() throws {
-        let (modelName, cleanup) = try writeHintsFile([
+        let (modelName, loader, cleanup) = try writeHintsFile([
             "gallons": [
                 "expectedRange": ["min": 0.0, "max": 100.0],
                 "fractionDigits": 2,
@@ -53,7 +52,6 @@ struct OCRFractionDigitFormatPriors678Tests {
         ])
         defer { cleanup() }
 
-        let loader = FileBasedDataHintsLoader()
         let us = loader.loadHintsResult(for: modelName, locale: Locale(identifier: "en_US"))
         let de = loader.loadHintsResult(for: modelName, locale: Locale(identifier: "de_DE"))
         #expect(us.fieldHints["gallons"]?.fractionDigits == 3)
@@ -87,7 +85,7 @@ struct OCRFractionDigitFormatPriors678Tests {
     }
 
     @Test func contextOverrideBeatsHintsFileFractionDigits() throws {
-        let (modelName, cleanup) = try writeHintsFile([
+        let (modelName, loader, cleanup) = try writeHintsFile([
             "gallons": [
                 "expectedRange": ["min": 0.0, "max": 100.0],
                 "fractionDigits": 2,
@@ -96,7 +94,7 @@ struct OCRFractionDigitFormatPriors678Tests {
         ])
         defer { cleanup() }
 
-        let service = OCRService()
+        let service = OCRService(hintsLoader: loader)
         let base = OCRResult(extractedText: "Gallons 8022", confidence: 1.0)
         let context = OCRContext(
             textTypes: [.number],
@@ -138,19 +136,8 @@ struct OCRFractionDigitFormatPriors678Tests {
         return service.applyStructuredExtraction(from: base, context: context)
     }
 
-    private func writeHintsFile(_ fields: [String: [String: Any]]) throws -> (String, () -> Void) {
-        let fileManager = FileManager.default
-        let documents = try #require(
-            fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
-        )
-        let hintsFolder = documents.appendingPathComponent("Hints", isDirectory: true)
-        try fileManager.createDirectory(at: hintsFolder, withIntermediateDirectories: true)
-        let modelName = "FractionDigit678_\(UUID().uuidString.prefix(8))"
-        let url = hintsFolder.appendingPathComponent("\(modelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted])
-        try data.write(to: url, options: .atomic)
-        return (modelName, {
-            try? fileManager.removeItem(at: url)
-        })
+    private func writeHintsFile(_ fields: [String: [String: Any]]) throws -> (String, FileBasedDataHintsLoader, () -> Void) {
+        let (fileURL, modelName) = try HintsTestFixtures.writeHintsFile(modelName: "FractionDigit678", json: fields)
+        return (modelName, HintsTestFixtures.loader(for: fileURL), { HintsTestFixtures.cleanup(fileURL) })
     }
 }

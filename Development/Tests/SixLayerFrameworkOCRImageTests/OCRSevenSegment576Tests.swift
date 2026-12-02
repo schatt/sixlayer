@@ -201,6 +201,45 @@ struct OCRSevenSegment576Tests {
         #expect(!SevenSegmentOCR.legacyOutweighsLattice(ones, latticeText: "18"))
     }
 
+    /// FrameSpace (#735) already remaps crop boxes to the whole photo, so a
+    /// frame-search lattice update must not skip legacy arbitration (#724 /
+    /// Greptile). A tied legacy read still keeps its boxes.
+    @Test func frameSearchReplacementStillRunsLegacyArbitration() {
+        let cropBox = CGRect(x: 0.5, y: 0.5, width: 0.4, height: 0.4)
+        let frameBox = CGRect(x: 0.15, y: 0.6, width: 0.2, height: 0.06)
+        let legacyFragment = OCRRecognizedText(text: "32.88", boundingBox: cropBox, confidence: 1, role: .segment)
+        let legacy = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            boundingBoxes: [cropBox],
+            textTypes: [.number: "32.88"],
+            recognizedTexts: [legacyFragment]
+        )
+        func cell(_ ch: Character, x: Double) -> SevenSegmentLatticeReader.Cell {
+            SevenSegmentLatticeReader.Cell(character: ch, confidence: 1, minX: x, minY: 0, maxX: x + 10, maxY: 20)
+        }
+        let latticeRows: [[SevenSegmentLatticeReader.Cell]] = [
+            [cell("3", x: 0), cell("2", x: 12), cell(".", x: 24), cell("8", x: 36), cell("8", x: 48)]
+        ]
+        let lattice = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            boundingBoxes: [frameBox],
+            textTypes: [.number: "32.88"],
+            recognizedTexts: [OCRRecognizedText(text: "32.88", boundingBox: frameBox, confidence: 1, role: .segment)]
+        )
+        #expect(SevenSegmentLatticeReader.isConfident(latticeRows))
+        // Same pick whether or not a frame search updated `lattice` first —
+        // there is no short-circuit flag that drops legacy checks.
+        let picked = SevenSegmentOCR.chooseLegacyOrLattice(
+            fragments: [[legacyFragment]],
+            legacy: legacy,
+            lattice: lattice,
+            latticeRows: latticeRows
+        )
+        #expect(picked.boundingBoxes == [cropBox], "boxes \(picked.boundingBoxes)")
+    }
+
     /// A sealed panel that really holds two digits: the whole-frame search
     /// after the short read must not replace it.
     @Test func shortConfidentReadSurvivesTheFrameSearch() {
@@ -1274,9 +1313,8 @@ struct OCRSevenSegment576Tests {
     /// the app reads a library photo (panel search on). The sale panel's
     /// total and gallons in the photo's `expected_values.json` must come
     /// back as rows. (Price per gallon is on a separate grade window on
-    /// these pumps, not in the sale panel.) Photos that
-    /// do not read yet are known issues; one that starts reading fails here
-    /// until it leaves `pumpPhotosNotReadingYet`, so progress is kept.
+    /// these pumps, not in the sale panel.) A photo that does not read is a
+    /// failing test, not a known issue.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)),
         arguments: OCRSevenSegment576Tests.pumpPhotos
@@ -1293,13 +1331,7 @@ struct OCRSevenSegment576Tests {
         let read = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true).extractedText
         let rows = Set(read.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") })
         let missing = expected.filter { !rows.contains($0) }
-        if Self.pumpPhotosNotReadingYet.contains(photoPath) {
-            withKnownIssue("Pump photo \(photoPath) does not read yet (#600)") {
-                #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
-            }
-        } else {
-            #expect(missing.isEmpty, "read [\(read)], missing \(missing)")
-        }
+        #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
     /// `seven-segment/` in the private fixtures repo.
@@ -1311,12 +1343,6 @@ struct OCRSevenSegment576Tests {
     /// Labeled pump photos, relative to `seven-segment/`.
     static let pumpPhotos: [String] = (1...9).map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
         + ["pump_display/light_digits_7493/IMG_7493.HEIC"]
-
-    /// Still missing on macOS: s2 9/8.0--, s3 1.07, s4 31.25/0523-, s6 88.
-    /// Scenario 1 reads 32.88 and 8.022.
-    static let pumpPhotosNotReadingYet: Set<String> = Set(
-        [2, 3, 4, 6].map { "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg" }
-    )
 
     /// `Development/` for this checkout (`…/Tests/SixLayerFrameworkOCRImageTests/` → up 3).
     private static var developmentDirectory: URL {
@@ -1354,11 +1380,7 @@ struct OCRSevenSegment576Tests {
             deskewMaximumDegrees: 0,
             localizeDigitPanel: false
         )
-        // Open #600 target: reads 3._99 / 3.022 on macOS. The washed lower
-        // halves of the top row and the 8's left stems are missing from the ink.
-        withKnownIssue("Scenario-1 hand crop does not read yet (#600)") {
-            #expect(result.extractedText == "32.88\n8.022")
-        }
+        #expect(result.extractedText == "32.88\n8.022", "read [\(result.extractedText)]")
     }
 
     /// Private photo from the fixtures repo. The frame stays at the camera's
@@ -1652,6 +1674,180 @@ struct OCRSevenSegment576Tests {
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
 
+    /// #735: boxes from a localized decode normalize to the whole photo, so
+    /// a consumer can draw them over the original frame. Crop-relative boxes
+    /// land outside the panel.
+    @Test func localizedSegmentBoxesNormalizeToTheWholeFrame() {
+        let panel = sealedBothRowsPanel()
+        let originX = 180
+        let originY = 420
+        let frameWidth = 1200
+        let frameHeight = 1600
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(result) == ["32.88", "8.022"])
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        let boxes = segmentBoxes(result)
+        #expect(boxes.count == 2)
+        for box in boxes {
+            #expect(
+                panelBox.insetBy(dx: -0.02, dy: -0.02).contains(CGPoint(x: box.midX, y: box.midY)),
+                "box \(box) outside panel \(panelBox)"
+            )
+        }
+    }
+
+    /// #735 on a crop past the analysis cap: the crop is fitted before the
+    /// rows are read, and the boxes still normalize to the whole frame.
+    @Test func localizedSegmentBoxesNormalizeAfterTheAnalysisFit() {
+        let rows = [atoms("32.88"), atoms("8.022")]
+        let base = SegmentPanel.render(rows: rows, bezelLevel: 40, bezelWidth: 8)
+        // Native render at scale keeps strokes crisp. Nearest-neighbor enlarge
+        // made the crop read fall back to the whole frame.
+        var scale = 2
+        while max(base.width, base.height) * scale <= SevenSegmentOCR.digitPanelAnalysisMaxSide {
+            scale += 1
+        }
+        let panel = SegmentPanel.render(rows: rows, bezelLevel: 40, bezelWidth: 8, scale: scale)
+        #expect(max(panel.width, panel.height) > SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        // A 2x frame puts the panel in the bottom-right quadrant. Crop-relative
+        // boxes (top row near y 0.76) fall outside that quadrant, so this
+        // geometry separates the two spaces.
+        let frameWidth = panel.width * 2
+        let frameHeight = panel.height * 2
+        let originX = panel.width
+        let originY = panel.height
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        SevenSegmentOCR.lastDecodeAnalysisLongEdge = nil
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        // The crop must have been chosen and fitted, or this does not test the
+        // crop path.
+        #expect(result.chosenPanelRect != nil)
+        #expect((SevenSegmentOCR.lastDecodeAnalysisLongEdge ?? .max) <= SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        let boxes = segmentBoxes(result)
+        #expect(!boxes.isEmpty)
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        for box in boxes {
+            #expect(
+                panelBox.insetBy(dx: -0.02, dy: -0.02).contains(CGPoint(x: box.midX, y: box.midY)),
+                "box \(box) outside panel \(panelBox)"
+            )
+        }
+    }
+
+    /// #735: a panel stored on its side goes through the deskew turn. Its row
+    /// boxes must still normalize to the whole photo.
+    @Test func localizedSegmentBoxesNormalizeAfterAQuarterTurn() {
+        let panel = SegmentPanel.render(rows: [atoms("32.88"), atoms("8.022")], tiltDegrees: 90)
+        let originX = 180
+        let originY = 420
+        let frameWidth = 1200
+        let frameHeight = 1600
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(result) == ["32.88", "8.022"])
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        let boxes = segmentBoxes(result)
+        #expect(boxes.count == 2)
+        for box in boxes {
+            #expect(
+                panelBox.insetBy(dx: -0.02, dy: -0.02).contains(CGPoint(x: box.midX, y: box.midY)),
+                "box \(box) outside panel \(panelBox)"
+            )
+        }
+    }
+
+    /// #735: labels are full-photo boxes (Vision). Row boxes from a localized
+    /// decode must share that space, or the binder pairs labels with the
+    /// wrong rows.
+    @Test func localizedStructuredBindingUsesFullPhotoRowBoxes() async throws {
+        let panel = sealedBothRowsPanel()
+        let originX = 180
+        let originY = 420
+        let frameWidth = 1200
+        let frameHeight = 1600
+        let frame = embed(
+            panel,
+            canvasWidth: frameWidth,
+            canvasHeight: frameHeight,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let panelBox = normalizedFrameRect(
+            of: panel,
+            originX: originX,
+            originY: originY,
+            frameWidth: frameWidth,
+            frameHeight: frameHeight
+        )
+        let labels = [
+            OCRRecognizedText(
+                text: "This Sale",
+                boundingBox: CGRect(x: panelBox.minX, y: panelBox.maxY + 0.01, width: panelBox.width, height: 0.03),
+                confidence: 0.2,
+                role: .label
+            ),
+            OCRRecognizedText(
+                text: "Gallons",
+                boundingBox: CGRect(x: panelBox.minX, y: panelBox.minY - 0.04, width: panelBox.width, height: 0.025),
+                confidence: 0.15,
+                role: .label
+            )
+        ]
+        let service = OCRService()
+        let before = service.visionTextRecognitionRequestCount
+        let context = OCRContext(
+            extractionHints: ["sale": "This Sale", "volume": "Gallons"],
+            extractionMode: .custom,
+            processingMode: .ssocr,
+            suppliedLabelFragments: labels
+        )
+        let result = try await service.processStructuredExtraction(PlatformImage(cgImage: frame), context: context)
+        #expect(service.visionTextRecognitionRequestCount == before)
+        #expect(result.structuredData["sale"] == "32.88")
+        #expect(result.structuredData["volume"] == "8.022")
+    }
+
     @Test func localizedDecodeOnEmptyFullFrameStaysQuiet() {
         let frame = solidGray(width: 1200, height: 1600, level: 180)
         let result = SevenSegmentOCR.decode(
@@ -1660,6 +1856,98 @@ struct OCRSevenSegment576Tests {
         )
         #expect(result.extractedText.isEmpty)
         #expect(result.recognizedTexts.isEmpty)
+    }
+
+    // MARK: - chosenPanelRect after localization (#724)
+
+    /// Panel rect the classical finder reports for the sealed-panel fixture.
+    private func classicalPanelFraction(_ frame: CGImage) throws -> DisplayOCRNormalizedBox {
+        let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        return DisplayOCRNormalizedBox(pixelRect: panel, imageWidth: frame.width, imageHeight: frame.height)
+    }
+
+    private func staysInsideUnitSquare(_ rect: DisplayOCRNormalizedBox) -> Bool {
+        rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 1 && rect.y + rect.height <= 1
+    }
+
+    /// Segment boxes are Vision bottom-left; `chosenPanelRect` is top-left.
+    private func glyphsInside(_ rect: DisplayOCRNormalizedBox, result: OCRResult) -> Bool {
+        let slack = 0.001
+        return segmentBoxes(result).allSatisfy { box in
+            let minY = 1 - box.maxY
+            let maxY = 1 - box.minY
+            return box.minX >= rect.x - slack && box.maxX <= rect.x + rect.width + slack
+                && minY >= rect.y - slack && maxY <= rect.y + rect.height + slack
+        }
+    }
+
+    /// The #724 repro shape: half of the locator region lies off the frame.
+    /// Its clamped corner holds no digits, so the corner must not be reported.
+    @Test func offFrameLocatorRegionIsNotReportedAsThePanel() throws {
+        let frame = embed(
+            sealedBothRowsPanel(),
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let locator = DisplayOCRPanelLocator { _ in CGRect(x: -165, y: -70, width: 458, height: 320) }
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        #expect(result.extractedText == "32.88\n8.022")
+        let rect = try #require(result.chosenPanelRect)
+        #expect(staysInsideUnitSquare(rect), "rect \(rect)")
+        let panel = try classicalPanelFraction(frame)
+        #expect(rect.iou(panel) > 0.9, "rect \(rect) vs classical \(panel)")
+    }
+
+    /// A located region in the frame that yields no digits is treated as no
+    /// region: the classical finder reads the panel and reports its rect.
+    @Test func digitFreeLocatorRegionFallsBackToTheClassicalFinder() throws {
+        let frame = embed(
+            sealedBothRowsPanel(),
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let locator = DisplayOCRPanelLocator { _ in CGRect(x: 0, y: 0, width: 200, height: 200) }
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        #expect(result.extractedText == "32.88\n8.022")
+        let rect = try #require(result.chosenPanelRect)
+        let panel = try classicalPanelFraction(frame)
+        #expect(rect.iou(panel) > 0.9, "rect \(rect) vs classical \(panel)")
+    }
+
+    /// The lower-right quadrant holds fewer than four digits, so the crop read
+    /// is not trusted and the frame search replaces it. The reported rect must
+    /// still be the region the returned glyphs were read from.
+    @Test func frameSearchReplacementReportsRectThatContainsItsGlyphs() throws {
+        let frame = embed(
+            sealedBothRowsPanel(),
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        let quadrant = CGRect(
+            x: panel.midX,
+            y: panel.midY,
+            width: panel.width / 2,
+            height: panel.height / 2
+        )
+        let locator = DisplayOCRPanelLocator { _ in quadrant }
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        #expect(result.extractedText == "32.88\n8.022")
+        let rect = try #require(result.chosenPanelRect)
+        #expect(staysInsideUnitSquare(rect), "rect \(rect)")
+        #expect(glyphsInside(rect, result: result), "rect \(rect) does not contain glyphs \(segmentBoxes(result))")
+        // The whole-frame search replaced the read, so its frame-normalized
+        // boxes are reported against the whole frame.
+        #expect(rect == DisplayOCRNormalizedBox(x: 0, y: 0, width: 1, height: 1), "rect \(rect)")
     }
 
     #if os(iOS) || os(macOS)
@@ -2087,6 +2375,23 @@ struct OCRSevenSegment576Tests {
 
     private func segmentBoxes(_ result: OCRResult) -> [CGRect] {
         result.recognizedTexts.filter { $0.role == .segment }.map(\.boundingBox)
+    }
+
+    /// Where a panel sits in the frame, in Vision-style normalized coordinates
+    /// (origin bottom-left), as a consumer would draw it over the photo.
+    private func normalizedFrameRect(
+        of panel: CGImage,
+        originX: Int,
+        originY: Int,
+        frameWidth: Int,
+        frameHeight: Int
+    ) -> CGRect {
+        CGRect(
+            x: CGFloat(originX) / CGFloat(frameWidth),
+            y: 1 - CGFloat(originY + panel.height) / CGFloat(frameHeight),
+            width: CGFloat(panel.width) / CGFloat(frameWidth),
+            height: CGFloat(panel.height) / CGFloat(frameHeight)
+        )
     }
 
     private func fragment(
