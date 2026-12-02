@@ -2592,27 +2592,13 @@ private extension GrayBuffer {
             }.count
             return (rows, quality, digits, area)
         }
-        func beatsFull(
-            _ candidate: (rows: Int, quality: Int, digits: Int, area: CGFloat),
-            _ best: (rows: Int, quality: Int, digits: Int, area: CGFloat)
-        ) -> Bool {
-            if candidate.rows != best.rows { return candidate.rows > best.rows }
-            if candidate.quality != best.quality { return candidate.quality > best.quality }
-            if candidate.digits != best.digits { return candidate.digits > best.digits }
-            return candidate.area > best.area
-        }
         let analysisScore = fullScore(in: analysisPick)
         let fullScoreValue = fullScore(in: fullLargest)
-        // A much larger sealed pocket is the sale glass even when a compact
-        // fragment flat/lattice-reads more cleanly as `"88"` (s7, #721). Prefer
-        // it when it is at least 2× the fitted pick's area, otherwise keep the
-        // lattice ranking.
         let fullArea = fullLargest.width * fullLargest.height
         let analysisArea = analysisPick.width * analysisPick.height
         // Lab hand panels sit slightly below the sealed bezel top; leaving that
         // strip in invents a glued trailing `1` on the sale row (s7 `33.821`,
-        // #721). Inset only when replacing a *different* fitted pocket — insetting
-        // s1's already-correct sealed glass (IoU≈1 with full-res) read as `022`.
+        // #721). Inset only when replacing a *different* fitted pocket.
         func saleGlassInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
             let inter = rect.intersection(fitted)
             let uni = rect.union(fitted)
@@ -2629,26 +2615,19 @@ private extension GrayBuffer {
                 height: rect.height - top
             )
         }
-        // Prefer the larger full-res pocket when it has more digit rows (s7
-        // sale glass vs one-row `"88"` strip) or a better lattice score. Also
-        // when fitted and full-res are disjoint and full-res is much larger —
-        // lattice can score the `"88"` strip above the sale glass.
+        // Full-res largest sealed pocket is only a fallback when the fitted
+        // pick is a *disjoint* fragment (s7 `"88"` strip vs sale glass, IoU 0).
+        // Overlapping larger sealed glass stole s1's tighter fitted panel
+        // (`367,…` → correct `32.88`/`8.022`) and read `022` (#721).
         let inter = analysisPick.intersection(fullLargest)
         let uni = analysisPick.union(fullLargest)
         let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
         let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
         let pocketIoU = uniA > 0 ? interA / uniA : 0
-        let disjointLargerGlass = fullArea >= analysisArea * 2
-            && fullScoreValue.digits >= 2
-            && pocketIoU < 0.15
-            && (fullScoreValue.rows >= 2 || fullScoreValue.rows > analysisScore.rows)
-        if disjointLargerGlass
-            || (fullArea >= analysisArea * 2
-                && fullScoreValue.digits >= 2
-                && (fullScoreValue.rows > analysisScore.rows || beatsFull(fullScoreValue, analysisScore))) {
-            return saleGlassInset(fullLargest, replacing: analysisPick)
-        }
-        if beatsFull(fullScoreValue, analysisScore) {
+        if pocketIoU < 0.15,
+           fullArea >= analysisArea * 2,
+           fullScoreValue.digits >= 2,
+           fullScoreValue.rows >= max(1, analysisScore.rows) {
             return saleGlassInset(fullLargest, replacing: analysisPick)
         }
         return analysisPick
