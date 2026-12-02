@@ -168,9 +168,13 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
 
     /// Whether the compiled-model cache may key this source (#724 / Greptile).
     /// Directory packages (`.mlpackage`) can change interior files without
-    /// updating the directory's own mtime/size — stub returns true until green.
+    /// updating the directory's own mtime/size, so they are never cached.
     static func usesCompiledModelCache(forSourceAt url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            return false
+        }
+        return !isDirectory.boolValue
     }
 
     /// Vision's normalized box is bottom-left. Segment crop uses top-left pixels.
@@ -208,7 +212,8 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
     private static func loadableModel(at url: URL) -> MLModel? {
         let key = url.standardizedFileURL.path
         guard let fingerprint = sourceFingerprint(at: url) else { return nil }
-        if let cached = cachedCompiledURL(sourcePath: key, fingerprint: fingerprint),
+        if usesCompiledModelCache(forSourceAt: url),
+           let cached = cachedCompiledURL(sourcePath: key, fingerprint: fingerprint),
            FileManager.default.fileExists(atPath: cached.path),
            let model = try? MLModel(contentsOf: cached) {
             return model
@@ -221,7 +226,9 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
             compiledURL = compiled
         }
         guard let model = try? MLModel(contentsOf: compiledURL) else { return nil }
-        storeCompiledURL(compiledURL, sourcePath: key, fingerprint: fingerprint)
+        if usesCompiledModelCache(forSourceAt: url) {
+            storeCompiledURL(compiledURL, sourcePath: key, fingerprint: fingerprint)
+        }
         return model
     }
 
@@ -229,6 +236,9 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         sourcePath: String,
         fingerprint: DisplayOCRModelSourceFingerprint
     ) -> URL? {
+        guard usesCompiledModelCache(forSourceAt: URL(fileURLWithPath: sourcePath)) else {
+            return nil
+        }
         modelLock.lock()
         defer { modelLock.unlock() }
         guard let entry = compiledModelCache[sourcePath],
