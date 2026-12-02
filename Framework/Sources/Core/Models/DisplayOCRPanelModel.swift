@@ -166,6 +166,13 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         )
     }
 
+    /// Whether the compiled-model cache may key this source (#724 / Greptile).
+    /// Directory packages (`.mlpackage`) can change interior files without
+    /// updating the directory's own mtime/size — stub returns true until green.
+    static func usesCompiledModelCache(forSourceAt url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
     /// Vision's normalized box is bottom-left. Segment crop uses top-left pixels.
     public static func topLeftPixelRect(
         visionBox: CGRect,
