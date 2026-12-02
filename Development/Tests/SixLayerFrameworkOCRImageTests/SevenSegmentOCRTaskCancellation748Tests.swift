@@ -61,7 +61,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         }
         try #require(baseline.count >= 2, "fixture must yield multiple locate crops; got \(baseline.count)")
 
-        let midFlight = SevenSegmentLocateCropCounter()
+        let midFlight = SevenSegmentLocateCropCounter(pauseOnAttempt: 1)
         let task = Task {
             await SevenSegmentLatticeReader.$locateCropCounter.withValue(midFlight) {
                 _ = SevenSegmentLatticeReader.locateAndRead(
@@ -69,10 +69,11 @@ struct SevenSegmentOCRTaskCancellation748Tests {
                 )
             }
         }
-        // candidateBoxes can take tens of seconds before the first crop.
-        let started = await waitUntil(timeout: 120.0) { midFlight.count >= 1 }
+        // Hold the worker on the first crop, then cancel (avoids wait/cancel race).
+        let started = midFlight.waitUntilPaused(timeout: 120)
         #expect(started, "locateAndRead should begin a crop before cancel")
         task.cancel()
+        midFlight.release()
         _ = await task.value
         #expect(
             midFlight.count < baseline.count,
@@ -94,7 +95,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         }
         try #require(baseline.count >= 2, "deskew must try multiple angles; got \(baseline.count)")
 
-        let midFlight = SevenSegmentLocateCropCounter()
+        let midFlight = SevenSegmentLocateCropCounter(pauseOnAttempt: 1)
         let task = Task {
             await SevenSegmentOCR.$deskewAngleCounter.withValue(midFlight) {
                 _ = SevenSegmentOCR.decode(
@@ -104,9 +105,11 @@ struct SevenSegmentOCRTaskCancellation748Tests {
                 )
             }
         }
-        let started = await waitUntil(timeout: 30.0) { midFlight.count >= 1 }
+        // Hold the worker on the first angle, then cancel (avoids wait/cancel race).
+        let started = midFlight.waitUntilPaused(timeout: 30)
         #expect(started, "deskew should begin an angle trial before cancel")
         task.cancel()
+        midFlight.release()
         _ = await task.value
         #expect(
             midFlight.count < baseline.count,
