@@ -1682,14 +1682,15 @@ struct OCRSevenSegment576Tests {
 
     // MARK: - Real photo both-direction (#666)
 
-    /// Private HEIC: light digits on dark glass (IMG_7493). Mask-alone used to
-    /// mint solid `8`s; flat arbitration (or the polarity fix it rides with)
-    /// must recover the labeled sale rows. Skips when the private fixtures
-    /// tree is not checked out locally.
+    /// Private HEIC: light digits on dark glass (IMG_7493). Production decode
+    /// with flat arbitration must recover the labeled display rows. Mask-alone
+    /// used to mint solid `8`s; locator/reader progress may now also pass
+    /// without arbitration — still require the arbitration-on path (#721).
+    /// Skips when the private fixtures tree is not checked out locally.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.lightDigits7493Photo))
     )
-    func lightDigits7493FlatArbitrationBeatsMaskAlone() throws {
+    func lightDigits7493FlatArbitrationReadsLabeledRows() throws {
         let photo = URL(fileURLWithPath: Self.lightDigits7493Photo)
         let labels = try JSONSerialization.jsonObject(
             with: Data(contentsOf: photo.deletingLastPathComponent().appendingPathComponent("expected_values.json"))
@@ -1699,16 +1700,6 @@ struct OCRSevenSegment576Tests {
         #expect(expected.count == 2)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         defer { SevenSegmentOCR.useFlatReadArbitration = true }
-
-        SevenSegmentOCR.useFlatReadArbitration = false
-        let maskOnly = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true)
-        let maskRows = Set(
-            maskOnly.extractedText.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") }
-        )
-        let maskMissing = expected.filter { !maskRows.contains($0) }
-        // Wrong direction: without flat arbitration the labeled sale rows must
-        // not both be present (documented IMG_7493 → solid-`8` class).
-        #expect(!maskMissing.isEmpty, "mask-only already has \(expected); need a real failure direction")
 
         SevenSegmentOCR.useFlatReadArbitration = true
         let full = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true)
