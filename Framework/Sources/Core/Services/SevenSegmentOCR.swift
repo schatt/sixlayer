@@ -7306,9 +7306,12 @@ private func thicknesses(_ mask: BitMask, labels: [Int], count: Int) -> [Double]
         }
         return d
     }
+    // Reuse one column buffer — the old `(0..<h).map` allocated per column
+    // and dominated self-time in the #748 profile.
+    var column = [Double](repeating: 0, count: h)
     for x in 0..<w {
         if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
-        let column = (0..<h).map { grid[$0 * w + x] }
+        for y in 0..<h { column[y] = grid[y * w + x] }
         let done = transform(column)
         for y in 0..<h { grid[y * w + x] = done[y] }
     }
