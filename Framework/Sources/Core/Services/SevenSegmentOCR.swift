@@ -287,6 +287,7 @@ public enum SevenSegmentOCR {
         /// Panel used for decode, in original-frame pixels (#677).
         var chosenPanelPixels: CGRect?
         if localizeDigitPanel {
+            if Task.isCancelled { return cancelledOCRResult }
             let modelRegion = panelLocator?.panelRegion(in: cgImage)
             if let modelRegion, let cropped = gray.panelCrop(modelRegion) {
                 chosenPanelPixels = modelRegion
@@ -295,6 +296,7 @@ public enum SevenSegmentOCR {
                 chosenPanelPixels = region
                 gray = cropped
             }
+            if Task.isCancelled { return cancelledOCRResult }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
@@ -2563,10 +2565,14 @@ private extension GrayBuffer {
     /// library photos do not stall in `localRange` (#650). The returned rect
     /// is mapped back to this buffer's coordinates.
     func digitPanelBounds() -> CGRect? {
+        if Task.isCancelled { return nil }
         let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        if Task.isCancelled { return nil }
         SevenSegmentOCR.lastDigitPanelAnalysisLongEdge = max(analysis.width, analysis.height)
         let raw = analysis.masks()
+        if Task.isCancelled { return nil }
         let darkPanels = analysis.sealedPanels(in: raw.dark)
+        if Task.isCancelled { return nil }
         let lightPanels = analysis.sealedPanels(in: raw.light)
         guard var found = Self.largerPanel(darkPanels.first, lightPanels.first) else { return nil }
         // The largest sealed pocket can be the whole pump face or a banner.
@@ -2582,6 +2588,7 @@ private extension GrayBuffer {
             // one. A pocket replaces the default only by reading more digits.
             var best = (digits: digits(in: found), area: found.width * found.height)
             for rect in candidates where rect != found {
+                if Task.isCancelled { return nil }
                 let count = digits(in: rect)
                 let area = rect.width * rect.height
                 guard count >= 2 else { continue }
