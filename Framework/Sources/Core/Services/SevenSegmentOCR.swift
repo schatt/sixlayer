@@ -7737,7 +7737,9 @@ extension SevenSegmentOCR {
         localizeDigitPanel: Bool = true
     ) -> OCRResult {
         let images = (keyFrame.map { [$0] } ?? []) + frames
-        guard !images.isEmpty else { return OCRResult(extractedText: "", confidence: 0) }
+        guard !images.isEmpty else {
+            return OCRResult(extractedText: "", confidence: 0, outcome: .inputFailed)
+        }
         let reads = FrameReads(images: images)
         DispatchQueue.concurrentPerform(iterations: images.count) { index in
             let read = decode(
