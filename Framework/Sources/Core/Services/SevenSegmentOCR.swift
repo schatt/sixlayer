@@ -335,7 +335,7 @@ public enum SevenSegmentOCR {
         // row is not treated as a fragment. A sealed `88` is the whole
         // panel and the search must not replace it.
         let cropDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
-        var frameSearchReplaced = false
+        var frameSearchLattice: OCRResult?
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
@@ -343,19 +343,22 @@ public enum SevenSegmentOCR {
             if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
                 rows = located
                 lattice = result(located.map { [latticeFragment($0, in: frame)] })
-                // The searched glyphs are normalized to the whole frame, so the
-                // reported panel must be the whole frame too (#724).
-                chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
-                frameSearchReplaced = true
+                frameSearchLattice = lattice
             }
         }
+        // FrameSpace already remaps crop boxes to the photo (#735), so keep
+        // legacy arbitration after a search. Only pin the panel to the whole
+        // frame when the searched lattice is the read that wins (#724).
         let picked = chooseLegacyOrLattice(
             fragments: fragments,
             legacy: legacy,
             lattice: lattice,
-            latticeRows: rows,
-            frameSearchReplaced: frameSearchReplaced
+            latticeRows: rows
         )
+        if let frameSearchLattice,
+           picked.boundingBoxes == frameSearchLattice.boundingBoxes {
+            chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+        }
         let chosenPanelRect = chosenPanelPixels.map {
             DisplayOCRNormalizedBox(
                 pixelRect: $0,
@@ -398,16 +401,14 @@ public enum SevenSegmentOCR {
     }
 
     /// Legacy vs lattice pick after both reads. Testable seam for #667.
+    /// FrameSpace remaps crop boxes to the whole photo (#735), so a whole-frame
+    /// search must not skip this arbitration (#724 / Greptile).
     static func chooseLegacyOrLattice(
         fragments: [[OCRRecognizedText]],
         legacy: OCRResult,
         lattice: OCRResult,
-        latticeRows: [[SevenSegmentLatticeReader.Cell]],
-        frameSearchReplaced: Bool = false
+        latticeRows: [[SevenSegmentLatticeReader.Cell]]
     ) -> OCRResult {
-        // The whole-frame search read is frame-normalized. A legacy read from
-        // the crop would pair crop-relative boxes with the frame (#724).
-        if frameSearchReplaced { return lattice }
         // Legacy carries group spacing, commas, colons and unknown-cell
         // placeholders, so it stays when it is believable. Its photo output
         // is mostly "1", "_" and stray marks, sometimes at confidence 1.0, so
