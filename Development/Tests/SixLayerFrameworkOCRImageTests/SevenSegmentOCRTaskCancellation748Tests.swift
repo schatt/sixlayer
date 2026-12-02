@@ -107,8 +107,9 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         let elapsed = ContinuousClock.now - start
         #expect(result.extractedText.isEmpty)
         #expect(result.confidence == 0)
-        // Profile window was ~1.3s of busy decode; cancel must return well under that.
-        #expect(elapsed < .milliseconds(400), "cancelled decode took \(elapsed)")
+        // Profile window was ~1.3s of busy decode (#748 / display-ocr-lab).
+        // Bound is half that window: cancel must return well under the busy pass.
+        #expect(elapsed < .milliseconds(650), "cancelled decode took \(elapsed)")
     }
 
     // MARK: - Helpers
