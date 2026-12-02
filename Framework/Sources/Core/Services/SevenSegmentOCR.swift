@@ -2552,24 +2552,6 @@ private extension GrayBuffer {
         ), isLocalFrame(fullLargest) else {
             return analysisPick
         }
-        func fullScore(in rect: CGRect) -> (rows: Int, quality: Int, digits: Int, area: CGFloat) {
-            let area = rect.width * rect.height
-            guard let crop = panelCrop(rect) else { return (0, 0, 0, area) }
-            let lattice = SevenSegmentLatticeReader.readRefined(
-                pixels: crop.pixels,
-                width: crop.width,
-                height: crop.height
-            )
-            let cells = lattice.flatMap { $0 }
-            let digits = cells.filter { $0.character.isNumber }.count
-            let quality = SevenSegmentLatticeReader.quality(lattice)
-            let rows = lattice.filter { row in
-                row.filter { $0.character.isNumber }.count >= 2
-            }.count
-            return (rows, quality, digits, area)
-        }
-        let analysisScore = fullScore(in: analysisPick)
-        let fullScoreValue = fullScore(in: fullLargest)
         let fullArea = fullLargest.width * fullLargest.height
         let analysisArea = analysisPick.width * analysisPick.height
         // Lab hand panels sit slightly below the sealed bezel top; leaving that
@@ -2595,15 +2577,14 @@ private extension GrayBuffer {
         // pick is a *disjoint* fragment (s7 `"88"` strip vs sale glass, IoU 0).
         // Overlapping larger sealed glass stole s1's tighter fitted panel
         // (`367,…` → correct `32.88`/`8.022`) and read `022` (#721).
+        // Geometry wins for disjoint pockets: lattice can under-score the
+        // glare sale glass at full res while `frameCandidates` still lists it.
         let inter = analysisPick.intersection(fullLargest)
         let uni = analysisPick.union(fullLargest)
         let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
         let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
         let pocketIoU = uniA > 0 ? interA / uniA : 0
-        if pocketIoU < 0.15,
-           fullArea >= analysisArea * 2,
-           fullScoreValue.digits >= 2,
-           fullScoreValue.rows >= max(1, analysisScore.rows) {
+        if pocketIoU < 0.15, fullArea >= analysisArea * 2 {
             return saleGlassInset(fullLargest, replacing: analysisPick)
         }
         return analysisPick
