@@ -136,6 +136,9 @@ public struct SegmentSearchHit: Equatable, Sendable {
 }
 
 public enum SevenSegmentOCR {
+    /// Optional per-task deskew angle-trial counter for cooperative-cancel tests (#748).
+    @TaskLocal static var deskewAngleCounter: SevenSegmentLocateCropCounter?
+
     /// Size of the image the frame finder searches. Callers map the rect back
     /// with `fullWidth / smallWidth` and `fullHeight / smallHeight`.
     ///
@@ -593,6 +596,8 @@ private struct GrayBuffer {
         var bestAngle = 0
         var bestScore = uprightScore
         for angle in -limit...limit where angle != 0 {
+            if Task.isCancelled { return turned }
+            SevenSegmentOCR.deskewAngleCounter?.increment()
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
             // A tilt that lights an extra segment is a worse read, even when
@@ -1599,6 +1604,7 @@ private struct GrayBuffer {
         var horizontalLow = [Int](repeating: 255, count: pixels.count)
         var horizontalHigh = [Int](repeating: 0, count: pixels.count)
         for y in 0..<height {
+            if Task.isCancelled { return (horizontalLow, horizontalHigh) }
             let row = y * width
             for x in 0..<width {
                 let x0 = max(0, x - radius)
@@ -1619,6 +1625,7 @@ private struct GrayBuffer {
         var low = [Int](repeating: 255, count: pixels.count)
         var high = [Int](repeating: 0, count: pixels.count)
         for x in 0..<width {
+            if Task.isCancelled { return (low, high) }
             for y in 0..<height {
                 let y0 = max(0, y - radius)
                 let y1 = min(height - 1, y + radius)
