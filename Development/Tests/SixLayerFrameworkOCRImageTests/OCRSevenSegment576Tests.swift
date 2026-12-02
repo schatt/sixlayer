@@ -201,6 +201,45 @@ struct OCRSevenSegment576Tests {
         #expect(!SevenSegmentOCR.legacyOutweighsLattice(ones, latticeText: "18"))
     }
 
+    /// FrameSpace (#735) already remaps crop boxes to the whole photo, so a
+    /// frame-search lattice update must not skip legacy arbitration (#724 /
+    /// Greptile). A tied legacy read still keeps its boxes.
+    @Test func frameSearchReplacementStillRunsLegacyArbitration() {
+        let cropBox = CGRect(x: 0.5, y: 0.5, width: 0.4, height: 0.4)
+        let frameBox = CGRect(x: 0.15, y: 0.6, width: 0.2, height: 0.06)
+        let legacyFragment = OCRRecognizedText(text: "32.88", boundingBox: cropBox, confidence: 1, role: .segment)
+        let legacy = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            boundingBoxes: [cropBox],
+            textTypes: [.number: "32.88"],
+            recognizedTexts: [legacyFragment]
+        )
+        func cell(_ ch: Character, x: Double) -> SevenSegmentLatticeReader.Cell {
+            SevenSegmentLatticeReader.Cell(character: ch, confidence: 1, minX: x, minY: 0, maxX: x + 10, maxY: 20)
+        }
+        let latticeRows: [[SevenSegmentLatticeReader.Cell]] = [
+            [cell("3", x: 0), cell("2", x: 12), cell(".", x: 24), cell("8", x: 36), cell("8", x: 48)]
+        ]
+        let lattice = OCRResult(
+            extractedText: "32.88",
+            confidence: 1,
+            boundingBoxes: [frameBox],
+            textTypes: [.number: "32.88"],
+            recognizedTexts: [OCRRecognizedText(text: "32.88", boundingBox: frameBox, confidence: 1, role: .segment)]
+        )
+        #expect(SevenSegmentLatticeReader.isConfident(latticeRows))
+        // Same pick whether or not a frame search updated `lattice` first —
+        // there is no short-circuit flag that drops legacy checks.
+        let picked = SevenSegmentOCR.chooseLegacyOrLattice(
+            fragments: [[legacyFragment]],
+            legacy: legacy,
+            lattice: lattice,
+            latticeRows: latticeRows
+        )
+        #expect(picked.boundingBoxes == [cropBox], "boxes \(picked.boundingBoxes)")
+    }
+
     /// A sealed panel that really holds two digits: the whole-frame search
     /// after the short read must not replace it.
     @Test func shortConfidentReadSurvivesTheFrameSearch() {
@@ -1674,6 +1713,98 @@ struct OCRSevenSegment576Tests {
         )
         #expect(result.extractedText.isEmpty)
         #expect(result.recognizedTexts.isEmpty)
+    }
+
+    // MARK: - chosenPanelRect after localization (#724)
+
+    /// Panel rect the classical finder reports for the sealed-panel fixture.
+    private func classicalPanelFraction(_ frame: CGImage) throws -> DisplayOCRNormalizedBox {
+        let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        return DisplayOCRNormalizedBox(pixelRect: panel, imageWidth: frame.width, imageHeight: frame.height)
+    }
+
+    private func staysInsideUnitSquare(_ rect: DisplayOCRNormalizedBox) -> Bool {
+        rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 1 && rect.y + rect.height <= 1
+    }
+
+    /// Segment boxes are Vision bottom-left; `chosenPanelRect` is top-left.
+    private func glyphsInside(_ rect: DisplayOCRNormalizedBox, result: OCRResult) -> Bool {
+        let slack = 0.001
+        return segmentBoxes(result).allSatisfy { box in
+            let minY = 1 - box.maxY
+            let maxY = 1 - box.minY
+            return box.minX >= rect.x - slack && box.maxX <= rect.x + rect.width + slack
+                && minY >= rect.y - slack && maxY <= rect.y + rect.height + slack
+        }
+    }
+
+    /// The #724 repro shape: half of the locator region lies off the frame.
+    /// Its clamped corner holds no digits, so the corner must not be reported.
+    @Test func offFrameLocatorRegionIsNotReportedAsThePanel() throws {
+        let frame = embed(
+            sealedBothRowsPanel(),
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let locator = DisplayOCRPanelLocator { _ in CGRect(x: -165, y: -70, width: 458, height: 320) }
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        #expect(result.extractedText == "32.88\n8.022")
+        let rect = try #require(result.chosenPanelRect)
+        #expect(staysInsideUnitSquare(rect), "rect \(rect)")
+        let panel = try classicalPanelFraction(frame)
+        #expect(rect.iou(panel) > 0.9, "rect \(rect) vs classical \(panel)")
+    }
+
+    /// A located region in the frame that yields no digits is treated as no
+    /// region: the classical finder reads the panel and reports its rect.
+    @Test func digitFreeLocatorRegionFallsBackToTheClassicalFinder() throws {
+        let frame = embed(
+            sealedBothRowsPanel(),
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let locator = DisplayOCRPanelLocator { _ in CGRect(x: 0, y: 0, width: 200, height: 200) }
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        #expect(result.extractedText == "32.88\n8.022")
+        let rect = try #require(result.chosenPanelRect)
+        let panel = try classicalPanelFraction(frame)
+        #expect(rect.iou(panel) > 0.9, "rect \(rect) vs classical \(panel)")
+    }
+
+    /// The lower-right quadrant holds fewer than four digits, so the crop read
+    /// is not trusted and the frame search replaces it. The reported rect must
+    /// still be the region the returned glyphs were read from.
+    @Test func frameSearchReplacementReportsRectThatContainsItsGlyphs() throws {
+        let frame = embed(
+            sealedBothRowsPanel(),
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        let quadrant = CGRect(
+            x: panel.midX,
+            y: panel.midY,
+            width: panel.width / 2,
+            height: panel.height / 2
+        )
+        let locator = DisplayOCRPanelLocator { _ in quadrant }
+        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        #expect(result.extractedText == "32.88\n8.022")
+        let rect = try #require(result.chosenPanelRect)
+        #expect(staysInsideUnitSquare(rect), "rect \(rect)")
+        #expect(glyphsInside(rect, result: result), "rect \(rect) does not contain glyphs \(segmentBoxes(result))")
+        // The whole-frame search replaced the read, so its frame-normalized
+        // boxes are reported against the whole frame.
+        #expect(rect == DisplayOCRNormalizedBox(x: 0, y: 0, width: 1, height: 1), "rect \(rect)")
     }
 
     #if os(iOS) || os(macOS)
