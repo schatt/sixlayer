@@ -495,11 +495,10 @@ public struct OCRDecodeBreakdown: Sendable, Equatable {
 /// Composes field / derived confidences (#756).
 public enum OCRConfidenceComposition: Sendable {
     /// Product of input confidences (e.g. created Y from X·Z → conf(X) * conf(Z)).
-    ///
-    /// #756 red stub: returns `1` until green wires the product.
+    /// Empty input list returns `0` (no evidence to multiply).
     public static func product(of confidences: [Float]) -> Float {
-        _ = confidences
-        return 1
+        guard !confidences.isEmpty else { return 0 }
+        return confidences.reduce(1, *)
     }
 }
 
@@ -519,8 +518,7 @@ public struct OCRFieldSegment: Sendable, Equatable {
     public init(text: String, boundingBox: CGRect, confidence: Float = 1) {
         self.text = text
         self.boundingBox = boundingBox
-        // #756 red stub: ignore caller confidence until green stores it.
-        self.confidence = 1
+        self.confidence = confidence
     }
 }
 
@@ -602,11 +600,12 @@ public struct OCRResult: Sendable {
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
         self.fieldSegments = fieldSegments
-        // #756 red stub: ignore outcome/breakdown until green wires the contract.
-        self.outcome = .success
-        self.breakdown = []
-        _ = outcome
-        _ = breakdown
+        if let outcome {
+            self.outcome = outcome
+        } else {
+            self.outcome = extractedText.isEmpty ? .noText : .success
+        }
+        self.breakdown = breakdown
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
