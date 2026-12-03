@@ -507,20 +507,24 @@ public enum OCRConfidenceComposition: Sendable {
     }
 }
 
-/// The recognized segment a hints field was bound to (#720).
+/// The recognized segment a hints field was bound to (#720), or a created
+/// calculated field entry (#756).
 ///
-/// `text` and `boundingBox` are the raw segment as recognized, before decimal
-/// correction, range validation, or calculation groups.
+/// For label-bound fields, `text` and `boundingBox` are the raw segment as
+/// recognized, before decimal correction, range validation, or calculation
+/// groups. Created fields use the calculated text and a zero `boundingBox`.
 public struct OCRFieldSegment: Sendable, Equatable {
     public let text: String
     /// Same normalized, bottom-left-origin space as ``OCRRecognizedText/boundingBox`` for this decode.
     /// On the localized digit-panel path that space is the panel crop, not the full frame.
     /// Mapping to frame coordinates is tracked in #735.
+    /// Zero for calculation-created fields (no physical segment).
     public let boundingBox: CGRect
-    /// Host decision score for this field's raw segment read (#756).
+    /// Host decision score for this field (#756). Must be passed explicitly —
+    /// there is no default `1.0` (soft certainty is not earned certainty).
     public let confidence: Float
 
-    public init(text: String, boundingBox: CGRect, confidence: Float = 1) {
+    public init(text: String, boundingBox: CGRect, confidence: Float) {
         self.text = text
         self.boundingBox = boundingBox
         self.confidence = confidence
@@ -529,12 +533,18 @@ public struct OCRFieldSegment: Sendable, Equatable {
 
 /// Result of OCR text recognition.
 ///
-/// Confidence layers (#756; thresholds are host-owned):
+/// Confidence layers and bands (#756; **thresholds are host-owned**):
 /// - ``confidence`` — raw recognition quality for this extract
 /// - ``fieldSegments`` / ``OCRFieldSegment/confidence`` — per-field read quality
+///   (created fields use product of dependency confidences)
 /// - ``extractionConfidence`` — meta: right field set + trustworthy values
 /// - ``breakdown`` — within-call strategy rows (id, text, conf, optional duration, outcome)
 /// - ``outcome`` — success / noText / inputFailed / cancelled (not encoded in the float)
+///
+/// Band *meaning* (hosts choose cutoffs):
+/// - `1.0` — earned strong agreement (not minted by soft priors alone)
+/// - `0.6…0.99` — usable but uncertain; verify as needed
+/// - `≤0.6` — low; double-check
 public struct OCRResult: Sendable {
     public let extractedText: String
     public let confidence: Float
