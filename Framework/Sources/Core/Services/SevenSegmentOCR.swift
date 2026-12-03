@@ -700,7 +700,7 @@ private struct GrayBuffer {
             // Increment (and optional test pause) before the cancel check so
             // tests can cancel while held on the first angle (#762 Greptile).
             SevenSegmentOCR.deskewAngleCounter?.increment()
-            if Task.isCancelled { return turned }
+            if Task.isCancelled { return (turned, 0) }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
             // A tilt that lights an extra segment is a worse read, even when
