@@ -362,7 +362,7 @@ public enum SevenSegmentOCR {
         gray = gray.trimmingUniformMargin()
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
-        let upright = GrayBuffer.deskew(gray, maximumDegrees: deskewMaximumDegrees)
+        let (upright, tiltDegrees) = GrayBuffer.deskewTilt(gray, maximumDegrees: deskewMaximumDegrees)
         if Task.isCancelled { return cancelledOCRResult }
         var fragments = GrayBuffer.fragments(in: upright)
         // The mask reader can lose or merge digits on glare, shading and
@@ -455,7 +455,8 @@ public enum SevenSegmentOCR {
             recognizedTexts: picked.recognizedTexts,
             isValid: picked.isValid,
             validationReason: picked.validationReason,
-            chosenPanelRect: chosenPanelRect
+            chosenPanelRect: chosenPanelRect,
+            deskewDegrees: tiltDegrees
         )
     }
 
@@ -669,6 +670,11 @@ private struct GrayBuffer {
     }
 
     static func deskew(_ buffer: GrayBuffer, maximumDegrees: Double) -> GrayBuffer {
+        deskewTilt(buffer, maximumDegrees: maximumDegrees).buffer
+    }
+
+    /// The deskewed buffer and the whole-degree tilt applied to it (0 when none).
+    static func deskewTilt(_ buffer: GrayBuffer, maximumDegrees: Double) -> (buffer: GrayBuffer, degrees: Int) {
         // Padded single-line crops pull bezel and extra glass (#651). Trim
         // solid edge chrome, peel side glass tight (side pad invents stems),
         // and snap to the densest ink band with 4px vertical glass — enough
@@ -684,7 +690,7 @@ private struct GrayBuffer {
         let prepared = lineCrop && !staysLine ? trimmed : tightened
         let turned = lineCrop ? prepared : standingUp(prepared)
         let limit = Int(max(0, maximumDegrees).rounded(.down))
-        guard limit > 0 else { return turned }
+        guard limit > 0 else { return (turned, 0) }
         let small = turned.fitted(maxSide: 280)
         let uprightScore = score(small)
         let upright = readQuality(small)
@@ -694,7 +700,7 @@ private struct GrayBuffer {
             // Increment (and optional test pause) before the cancel check so
             // tests can cancel while held on the first angle (#762 Greptile).
             SevenSegmentOCR.deskewAngleCounter?.increment()
-            if Task.isCancelled { return turned }
+            if Task.isCancelled { return (turned, 0) }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
             // A tilt that lights an extra segment is a worse read, even when
@@ -713,15 +719,15 @@ private struct GrayBuffer {
             }
         }
         if bestAngle == 0 || uprightScore * 100 >= bestScore * 98 {
-            return turned
+            return (turned, 0)
         }
         let tilted = turned.rotated(degrees: Double(bestAngle))
         // The loose mask can prefer a tilt that smears the digit rows back
         // together. Keep the upright crop when that tilt closes the core.
         if coreStaysOpen(turned), !coreStaysOpen(tilted) {
-            return turned
+            return (turned, 0)
         }
-        return tilted
+        return (tilted, bestAngle)
     }
 
     /// Lowest cell confidence, how many digits, and the polarity read as ink

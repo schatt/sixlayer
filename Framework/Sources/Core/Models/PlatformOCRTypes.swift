@@ -499,6 +499,10 @@ public struct OCRResult: Sendable {
     /// Panel actually used for decode, in original-image normalized top-left coords (#677).
     public let chosenPanelRect: DisplayOCRNormalizedBox?
 
+    /// Tilt in whole degrees that deskew chose for the fragment reader (#600). Nil when no
+    /// seven-segment deskew ran. The lattice reader works on the un-deskewed crop.
+    public let deskewDegrees: Int?
+
     /// Hints field name to the recognized segment that produced it (#720).
     /// Only fields bound to a printed label appear. Empty when the path has no segment rows.
     /// May contain a field that range validation later removed from ``structuredData``;
@@ -521,6 +525,7 @@ public struct OCRResult: Sendable {
         isValid: Bool? = nil,
         validationReason: String? = nil,
         chosenPanelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil,
         fieldSegments: [String: OCRFieldSegment] = [:]
     ) {
         self.extractedText = extractedText
@@ -536,6 +541,7 @@ public struct OCRResult: Sendable {
         self.uncategorizedExtractions = uncategorizedExtractions
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
+        self.deskewDegrees = deskewDegrees
         self.fieldSegments = fieldSegments
         
         // Set validation properties - use provided value or compute from confidence
