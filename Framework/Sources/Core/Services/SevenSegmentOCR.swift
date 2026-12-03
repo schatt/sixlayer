@@ -139,6 +139,11 @@ public enum SevenSegmentOCR {
     /// Optional per-task deskew angle-trial counter for cooperative-cancel tests (#748).
     @TaskLocal static var deskewAngleCounter: SevenSegmentLocateCropCounter?
 
+    /// Optional per-task frame-start counter for multi-frame cancel tests (#761).
+    /// Published into the `concurrentPerform` closure by capture (GCD workers
+    /// do not inherit task-locals).
+    @TaskLocal static var frameDecodeCounter: SevenSegmentLocateCropCounter?
+
     /// Size of the image the frame finder searches. Callers map the rect back
     /// with `fullWidth / smallWidth` and `fullHeight / smallHeight`.
     ///
@@ -7857,7 +7862,10 @@ extension SevenSegmentOCR {
         let images = (keyFrame.map { [$0] } ?? []) + frames
         guard !images.isEmpty else { return OCRResult(extractedText: "", confidence: 0) }
         let reads = FrameReads(images: images)
+        // Capture on the calling task — GCD workers do not inherit task-locals (#761).
+        let frameProbe = frameDecodeCounter
         DispatchQueue.concurrentPerform(iterations: images.count) { index in
+            frameProbe?.increment()
             let read = decode(
                 cgImage: reads.images[index],
                 deskewMaximumDegrees: deskewMaximumDegrees,
