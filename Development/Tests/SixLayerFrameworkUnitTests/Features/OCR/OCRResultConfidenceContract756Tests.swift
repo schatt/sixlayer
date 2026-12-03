@@ -150,9 +150,16 @@ struct OCRResultConfidenceContract756Tests {
         defer { HintsTestFixtures.cleanup(fileURL) }
 
         let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
+        // Simple label patterns for segment binding (ocrHints regexes require a trailing number).
+        // totalCost stays in extractionHints so calculation groups may create it.
         let context = OCRContext(
             textTypes: [.price, .number],
             language: .english,
+            extractionHints: [
+                "pricePerGallon": "Price per gallon",
+                "gallons": "Gallons",
+                "totalCost": "Total"
+            ],
             extractionMode: .automatic,
             entityName: entity
         )
