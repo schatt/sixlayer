@@ -356,33 +356,53 @@ public enum SevenSegmentOCR {
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
         let upright = GrayBuffer.deskew(gray, maximumDegrees: deskewMaximumDegrees)
+        var breakdown: [OCRDecodeBreakdown] = []
+        let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
+        let maskResult = result(fragments)
+        breakdown.append(breakdownEntry(id: "mask", from: maskResult, elapsed: ContinuousClock.now - maskStarted))
         // The mask reader can lose or merge digits on glare, shading and
         // scratches and still report full confidence (IMG_7493 → `8818`), and
         // when it is unsure its short fragments can each look confident. The
         // flat read keeps only rows whose every glyph decodes exactly. A mask
         // read with an unreadable cell cannot veto it; any other read must be
         // beaten on the digits both are sure of (#661 / #666).
-        if useFlatReadArbitration, let sure = FlatSevenSegment.read(gray) {
-            func sureDigits(_ rows: [[OCRRecognizedText]]) -> Int {
-                rows.flatMap { $0 }.filter { $0.confidence >= oneSegmentOff }
-                    .reduce(0) { $0 + $1.text.filter(\.isNumber).count }
-            }
-            let flatFragments = sure.map { recognizedGroups($0, in: gray) }
-            let flatSure = sureDigits(flatFragments)
-            let maskSure = sureDigits(fragments)
-            // Flat wins on more sure digits. An unknown-cell `_` in the mask
-            // is not a veto of a richer flat read (#666), but it is also not
-            // a free replace when flat only kept the surrounding digits and
-            // dropped the placeholder (#661 `8_2` → `8`).
-            if flatSure > maskSure || (fragments.isEmpty && flatSure > 0) {
-                fragments = flatFragments
+        if useFlatReadArbitration {
+            let flatStarted = ContinuousClock.now
+            if let sure = FlatSevenSegment.read(gray) {
+                func sureDigits(_ rows: [[OCRRecognizedText]]) -> Int {
+                    rows.flatMap { $0 }.filter { $0.confidence >= oneSegmentOff }
+                        .reduce(0) { $0 + $1.text.filter(\.isNumber).count }
+                }
+                let flatFragments = sure.map { recognizedGroups($0, in: gray) }
+                let flatResult = result(flatFragments)
+                breakdown.append(breakdownEntry(id: "flat", from: flatResult, elapsed: ContinuousClock.now - flatStarted))
+                let flatSure = sureDigits(flatFragments)
+                let maskSure = sureDigits(fragments)
+                // Flat wins on more sure digits. An unknown-cell `_` in the mask
+                // is not a veto of a richer flat read (#666), but it is also not
+                // a free replace when flat only kept the surrounding digits and
+                // dropped the placeholder (#661 `8_2` → `8`).
+                if flatSure > maskSure || (fragments.isEmpty && flatSure > 0) {
+                    fragments = flatFragments
+                }
+            } else {
+                breakdown.append(
+                    OCRDecodeBreakdown(
+                        id: "flat",
+                        text: nil,
+                        confidence: 0,
+                        duration: durationTimeInterval(ContinuousClock.now - flatStarted),
+                        outcome: .skipped(reason: "noSureRows")
+                    )
+                )
             }
         }
         let legacy = result(fragments)
         // Photographed panels: italic digits, segment gaps, reflections and
         // uneven light defeat the fixed-pixel path above. The lattice reader
         // measures everything from the panel itself (#576 real photos).
+        let latticeStarted = ContinuousClock.now
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
         var lattice = result(rows.map { [latticeFragment($0, in: gray)] })
         let cropLattice = lattice.extractedText
@@ -407,6 +427,7 @@ public enum SevenSegmentOCR {
                 frameSearchLattice = lattice
             }
         }
+        breakdown.append(breakdownEntry(id: "lattice", from: lattice, elapsed: ContinuousClock.now - latticeStarted))
         // FrameSpace already remaps crop boxes to the photo (#735), so keep
         // legacy arbitration after a search. Only pin the panel to the whole
         // frame when the searched lattice is the read that wins (#724).
@@ -442,8 +463,30 @@ public enum SevenSegmentOCR {
             recognizedTexts: picked.recognizedTexts,
             isValid: picked.isValid,
             validationReason: picked.validationReason,
-            chosenPanelRect: chosenPanelRect
+            chosenPanelRect: chosenPanelRect,
+            breakdown: breakdown
         )
+    }
+
+    /// One within-call strategy row for ``OCRResult/breakdown`` (#756).
+    private static func breakdownEntry(
+        id: String,
+        from result: OCRResult,
+        elapsed: Duration
+    ) -> OCRDecodeBreakdown {
+        let text = result.extractedText
+        return OCRDecodeBreakdown(
+            id: id,
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: durationTimeInterval(elapsed),
+            outcome: text.isEmpty ? .noText : .success
+        )
+    }
+
+    private static func durationTimeInterval(_ elapsed: Duration) -> TimeInterval {
+        let parts = elapsed.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
     }
 
     /// A located panel, clamped to the image and cropped, only when the crop
