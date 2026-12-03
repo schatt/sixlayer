@@ -87,7 +87,7 @@ struct OCRSegmentFieldBinding720Tests {
             extractedText: "7.740",
             confidence: 0.1,
             fieldSegments: [
-                "volume": OCRFieldSegment(text: "7.740", boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.2, height: 0.1))
+                "volume": OCRFieldSegment(text: "7.740", boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.2, height: 0.1), confidence: 0.9)
             ]
         )
 
