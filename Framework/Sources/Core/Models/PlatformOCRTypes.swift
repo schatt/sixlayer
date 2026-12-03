@@ -499,11 +499,21 @@ public struct OCRDecodeBreakdown: Sendable, Equatable {
 
 /// Composes field / derived confidences (#756).
 public enum OCRConfidenceComposition: Sendable {
+    /// Multiplier when a bound field's value was adjusted (e.g. decimal correction).
+    /// Soft certainty must not climb toward `1.0` via adjustment alone.
+    public static let adjustedFieldMultiplier: Float = 0.85
+
     /// Product of input confidences (e.g. created Y from X·Z → conf(X) * conf(Z)).
     /// Empty input list returns `0` (no evidence to multiply).
     public static func product(of confidences: [Float]) -> Float {
         guard !confidences.isEmpty else { return 0 }
         return confidences.reduce(1, *)
+    }
+
+    /// Apply ``adjustedFieldMultiplier`` after a value-changing adjustment.
+    public static func afterAdjustment(_ confidence: Float) -> Float {
+        // Stub: identity so #756 discount tests fail at runtime until green.
+        confidence
     }
 }
 
