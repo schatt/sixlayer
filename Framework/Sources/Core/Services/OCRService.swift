@@ -1044,19 +1044,35 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                     result[targetField] = text
                     let formula = group.formula
                     adjustments[targetField] = "Calculated from formula: \(formula) = \(String(format: "%.2f", calculatedValue))"
-                    let inputConfidences = group.dependentFields.map { dep in
-                        fieldSegments[dep]?.confidence ?? fallbackConfidence
-                    }
-                    fieldSegments[targetField] = OCRFieldSegment(
+                    fieldSegments[targetField] = calculatedFieldSegment(
                         text: text,
-                        boundingBox: .zero,
-                        confidence: OCRConfidenceComposition.product(of: inputConfidences)
+                        dependentFields: group.dependentFields,
+                        fieldSegments: fieldSegments,
+                        fallbackConfidence: fallbackConfidence
                     )
                 }
             }
         }
         
         return (result, adjustments)
+    }
+
+    /// Created-field confidence = product of dependency field confidences (#756).
+    /// Uses `fallbackConfidence` when a dependency has no bound ``OCRFieldSegment``.
+    private func calculatedFieldSegment(
+        text: String,
+        dependentFields: [String],
+        fieldSegments: [String: OCRFieldSegment],
+        fallbackConfidence: Float
+    ) -> OCRFieldSegment {
+        let inputConfidences = dependentFields.map { dep in
+            fieldSegments[dep]?.confidence ?? fallbackConfidence
+        }
+        return OCRFieldSegment(
+            text: text,
+            boundingBox: .zero,
+            confidence: OCRConfidenceComposition.product(of: inputConfidences)
+        )
     }
     
     /// Evaluate a calculation group formula.
