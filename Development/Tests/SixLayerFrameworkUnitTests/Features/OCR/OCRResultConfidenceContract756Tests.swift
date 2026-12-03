@@ -64,6 +64,12 @@ struct OCRResultConfidenceContract756Tests {
         #expect(abs(product - 0.36) < 0.0001)
     }
 
+    @Test func adjustedFieldConfidence_appliesDocumentedMultiplier() {
+        #expect(OCRConfidenceComposition.adjustedFieldMultiplier < 1)
+        let adjusted = OCRConfidenceComposition.afterAdjustment(0.8)
+        #expect(abs(adjusted - 0.8 * OCRConfidenceComposition.adjustedFieldMultiplier) < 0.0001)
+    }
+
     // MARK: - Breakdown (within-call detail)
 
     @Test func breakdown_exposesPerStrategyRows() {
@@ -206,5 +212,46 @@ struct OCRResultConfidenceContract756Tests {
         let expected = OCRConfidenceComposition.product(of: [0.8, 0.7])
         #expect(abs((outcome.fieldSegments["totalCost"]?.confidence ?? -1) - expected) < 0.0001)
         #expect(outcome.adjustedFields["totalCost"]?.contains("Calculated") == true)
+    }
+
+    @Test func decimalCorrectedField_discountsBoundFieldConfidence() {
+        let service = OCRService()
+        let lines: [OCRRecognizedText] = [
+            OCRRecognizedText(
+                text: "Gallons",
+                boundingBox: CGRect(x: 0.1, y: 0.5, width: 0.2, height: 0.05),
+                confidence: 1,
+                role: .label
+            ),
+            OCRRecognizedText(
+                text: "8022",
+                boundingBox: CGRect(x: 0.1, y: 0.4, width: 0.2, height: 0.08),
+                confidence: 0.8,
+                role: .segment
+            )
+        ]
+        let base = OCRResult(
+            extractedText: "Gallons 8022",
+            confidence: 0.9,
+            recognizedTexts: lines
+        )
+        let context = OCRContext(
+            textTypes: [.number],
+            language: .english,
+            extractionHints: ["gallons": "Gallons"],
+            extractionMode: .custom,
+            fieldRanges: ["gallons": ValueRange(min: 0, max: 100)],
+            fieldFractionDigits: ["gallons": 3]
+        )
+        let outcome = service.structuredExtractionOutcome(
+            from: base,
+            context: context,
+            recognitionLines: lines
+        )
+
+        #expect(outcome.structuredData["gallons"] == "8.022")
+        #expect(outcome.adjustedFields["gallons"]?.contains("Decimal") == true)
+        let expected = OCRConfidenceComposition.afterAdjustment(0.8)
+        #expect(abs((outcome.fieldSegments["gallons"]?.confidence ?? -1) - expected) < 0.0001)
     }
 }
