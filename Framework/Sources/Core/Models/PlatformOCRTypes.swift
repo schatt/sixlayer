@@ -447,14 +447,27 @@ public enum OCRConcurrencyLimit: Sendable, Equatable {
     case efficiencyCores
 
     /// Resolved worker count for bounded TaskGroup fan-out.
-    /// Stubbed intentionally wrong for #771 red: no clamp / no perflevel yet.
     public var resolvedWorkerCount: Int {
         switch self {
         case .cores(let n):
-            return n
-        case .allCores, .performanceCores, .efficiencyCores:
-            return 0
+            return max(1, n)
+        case .allCores:
+            return max(1, ProcessInfo.processInfo.activeProcessorCount)
+        case .performanceCores:
+            return max(1, Self.processorCount(perfLevel: 0) ?? ProcessInfo.processInfo.activeProcessorCount)
+        case .efficiencyCores:
+            return max(1, Self.processorCount(perfLevel: 1) ?? ProcessInfo.processInfo.activeProcessorCount)
         }
+    }
+
+    /// Apple `hw.perflevelN.logicalcpu` count, or nil when unavailable (fallback → allCores).
+    private static func processorCount(perfLevel: Int) -> Int? {
+        var count: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let name = "hw.perflevel\(perfLevel).logicalcpu"
+        let result = name.withCString { sysctlbyname($0, &count, &size, nil, 0) }
+        guard result == 0, count > 0 else { return nil }
+        return Int(count)
     }
 }
 
