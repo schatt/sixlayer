@@ -197,10 +197,16 @@ struct OCRSevenSegment576Tests {
         let result = await SevenSegmentOCR.decode(
             frames: [good, glared, good],
             keyFrame: good,
+            deskewMaximumDegrees: 0,
             localizeDigitPanel: false
         )
         #expect(result.extractedText == "31.25\n7.623")
         #expect(result.confidence >= 0.79 && result.confidence <= 0.81)
+        // key + 3 frames → frame:0…3 parents with strategy children (#771).
+        let frameParents = result.attempts.filter { $0.id.hasPrefix("frame:") && !$0.id.contains("/") }
+        #expect(frameParents.map(\.id).sorted() == ["frame:0", "frame:1", "frame:2", "frame:3"])
+        #expect(frameParents.filter(\.chosen).count == 1)
+        #expect(result.attempts.contains { $0.id.hasPrefix("frame:0/") })
     }
 
     /// A tied row goes to the key photo, not to the smaller string.
