@@ -385,6 +385,14 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         let (correctedData, decimalAdjustments) = correctDecimalPlacement(in: structuredData, context: context)
         structuredData = correctedData
         adjustedFields.merge(decimalAdjustments) { _, new in new }
+        for fieldId in decimalAdjustments.keys {
+            guard let segment = fieldSegments[fieldId] else { continue }
+            fieldSegments[fieldId] = OCRFieldSegment(
+                text: segment.text,
+                boundingBox: segment.boundingBox,
+                confidence: OCRConfidenceComposition.afterAdjustment(segment.confidence)
+            )
+        }
         
         let (validatedData, rangeWarnings) = validateFieldRanges(in: structuredData, context: context)
         structuredData = validatedData
