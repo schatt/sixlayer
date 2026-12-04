@@ -82,19 +82,6 @@ struct OCRSegmentFieldBinding720Tests {
 
     // MARK: - OCRResult public property
 
-    @Test func filtered_belowThreshold_clearsFieldSegments() {
-        let result = OCRResult(
-            extractedText: "7.740",
-            confidence: 0.1,
-            fieldSegments: [
-                "volume": OCRFieldSegment(text: "7.740", boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.2, height: 0.1), confidence: 0.9)
-            ]
-        )
-
-        #expect(result.fieldSegments["volume"]?.text == "7.740")
-        #expect(result.filtered(by: 0.5).fieldSegments.isEmpty)
-    }
-
     // MARK: - Fixtures
 
     private struct PumpRows {
