@@ -140,8 +140,7 @@ public enum SevenSegmentOCR {
     @TaskLocal static var deskewAngleCounter: SevenSegmentLocateCropCounter?
 
     /// Optional per-task frame-start counter for multi-frame cancel tests (#761).
-    /// Published into the `concurrentPerform` closure by capture (GCD workers
-    /// do not inherit task-locals).
+    /// Inherited by ``OCRAttemptRunner`` TaskGroup children (#771).
     @TaskLocal static var frameDecodeCounter: SevenSegmentLocateCropCounter?
 
     /// Size of the image the frame finder searches. Callers map the rect back
