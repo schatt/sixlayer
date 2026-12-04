@@ -724,7 +724,6 @@ public enum SevenSegmentOCR {
         if Task.isCancelled { return cancelledOCRResult }
         let cropLatticeResult = result(rows.map { [latticeFragment($0, in: gray)] })
         var lattice = cropLatticeResult
-        let cropLattice = lattice.extractedText
         // The panel finder above can pick the wrong region of a real photo
         // (a payment screen, an ad). When the crop does not read cleanly,
         // search the whole frame for the region that reads best. Those
