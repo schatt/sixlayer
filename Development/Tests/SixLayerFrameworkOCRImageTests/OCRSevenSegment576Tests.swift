@@ -101,6 +101,12 @@ struct OCRSevenSegment576Tests {
         #expect(ids.contains("dualPass:0/mask") || ids.contains("dualPass:0/lattice"))
         #expect(ids.contains("dualPass:3/mask") || ids.contains("dualPass:3/lattice"))
         #expect(!ids.contains(where: { $0.hasPrefix("dualPass:0/deskew:") }))
+        let tiltedDeskew = ids.filter { $0.hasPrefix("dualPass:3/deskew:") }
+        #expect(tiltedDeskew.count == 7)
+        for angle in -3...3 {
+            #expect(tiltedDeskew.contains("dualPass:3/deskew:\(angle)"))
+        }
+        #expect(result.attempts.filter { $0.id.hasPrefix("dualPass:3/deskew:") }.filter(\.chosen).count == 1)
     }
 
     @Test func twoThreeAndFourRowsComeBackInOrder() async {
