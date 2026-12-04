@@ -67,8 +67,8 @@ struct OCRSevenSegment576Tests {
 
     // MARK: - Rows and groups
 
-    @Test func oneRowDecodesDigitsAndABaselineDot() {
-        let result = decode(panel(["31.25"]))
+    @Test func oneRowDecodesDigitsAndABaselineDot() async {
+        let result = await decode(panel(["31.25"]))
         #expect(result.extractedText == "31.25")
         #expect(segmentTexts(result) == ["31.25"])
         #expect(result.confidence == 1)
@@ -76,8 +76,8 @@ struct OCRSevenSegment576Tests {
     }
 
     /// Within-call strategies are exposed on ``OCRResult/attempts`` (#771).
-    @Test func decodeExposesMaskFlatAndLatticeAttemptRows() {
-        let result = decode(panel(["31.25"]))
+    @Test func decodeExposesMaskFlatAndLatticeAttemptRows() async {
+        let result = await decode(panel(["31.25"]), maximum: 0)
         #expect(result.extractedText == "31.25")
         let ids = result.attempts.map(\.id)
         #expect(ids.contains("mask"))
@@ -87,23 +87,37 @@ struct OCRSevenSegment576Tests {
         let lattice = result.attempts.first { $0.id == "lattice" }
         #expect(lattice?.text == "31.25" || lattice?.outcome == .success)
         #expect(result.attempts.allSatisfy { $0.duration != nil })
+        #expect(ids.allSatisfy { !$0.hasPrefix("dualPass:") })
     }
 
-    @Test func twoThreeAndFourRowsComeBackInOrder() {
-        #expect(decode(panel(["32.88", "8.022"])).extractedText == "32.88\n8.022")
-        #expect(decode(panel(["11", "22", "33"])).extractedText == "11\n22\n33")
-        #expect(decode(panel(["11", "22", "33", "44"])).extractedText == "11\n22\n33\n44")
+    /// Dual full-read (#721) emits both passes on the attempt ledger (#771).
+    @Test func decodeExposesDualPassAttemptRowsWhenDeskewLimitPositive() async {
+        let result = await decode(panel(["31.25"]), maximum: 3)
+        #expect(result.extractedText == "31.25")
+        let ids = result.attempts.map(\.id)
+        #expect(ids.contains("dualPass:0"))
+        #expect(ids.contains("dualPass:3"))
+        #expect(result.attempts.filter { $0.id == "dualPass:0" || $0.id == "dualPass:3" }.filter(\.chosen).count == 1)
+        #expect(ids.contains("dualPass:0/mask") || ids.contains("dualPass:0/lattice"))
+        #expect(ids.contains("dualPass:3/mask") || ids.contains("dualPass:3/lattice"))
+        #expect(!ids.contains(where: { $0.hasPrefix("dualPass:0/deskew:") }))
     }
 
-    @Test func midGrayVeilUsesTheStricterCore() {
+    @Test func twoThreeAndFourRowsComeBackInOrder() async {
+        #expect(await decode(panel(["32.88", "8.022"])).extractedText == "32.88\n8.022")
+        #expect(await decode(panel(["11", "22", "33"])).extractedText == "11\n22\n33")
+        #expect(await decode(panel(["11", "22", "33", "44"])).extractedText == "11\n22\n33\n44")
+    }
+
+    @Test func midGrayVeilUsesTheStricterCore() async {
         // 100 sits under the halfway cut when the window still sees ink (22)
         // and glass (214), and over a quarter of that range. The loose mask
         // fills the frame. A stricter core still has the two rows (#604).
         // "12" / "34" is the wrong host: the second row is short enough for
         // the copied pitch to plant a decimal, so it already reads "3.4".
         let plain = panel(["32.88", "8.022"])
-        #expect(decode(plain, maximum: 0).extractedText == "32.88\n8.022")
-        let veiled = decode(midGrayVeil(plain), maximum: 0)
+        #expect(await decode(plain, maximum: 0).extractedText == "32.88\n8.022")
+        let veiled = await decode(midGrayVeil(plain), maximum: 0)
         #expect(veiled.extractedText == "32.88\n8.022")
     }
 
@@ -112,17 +126,17 @@ struct OCRSevenSegment576Tests {
     /// the a/d bar peel (bb4789618), which this fixture's bars do not reach.
     /// Not yet covered: a first row with only 7/3/1 under-measures the pitch
     /// and clips row-two left stems (7.73/1.840 reads 7.73/1.947).
-    @Test func secondRowKeepsDigitsTheFirstRowDoesNotShare() {
-        #expect(decode(panel(["32.88", "5.022"])).extractedText == "32.88\n5.022")
-        #expect(decode(panel(["56.92", "15.556"])).extractedText == "56.92\n15.556")
-        #expect(decode(panel(["12.34", "56.78"])).extractedText == "12.34\n56.78")
+    @Test func secondRowKeepsDigitsTheFirstRowDoesNotShare() async {
+        #expect(await decode(panel(["32.88", "5.022"])).extractedText == "32.88\n5.022")
+        #expect(await decode(panel(["56.92", "15.556"])).extractedText == "56.92\n15.556")
+        #expect(await decode(panel(["12.34", "56.78"])).extractedText == "12.34\n56.78")
     }
 
     /// Live Photo frames: each row is voted across the reads (#600).
-    @Test func liveFramesVoteEachRow() {
+    @Test func liveFramesVoteEachRow() async {
         let good = panel(["31.25", "7.623"])
         let glared = panel(["37.25", "7.623"])
-        let result = SevenSegmentOCR.decode(
+        let result = await SevenSegmentOCR.decode(
             frames: [good, glared, good],
             keyFrame: good,
             localizeDigitPanel: false
@@ -132,8 +146,8 @@ struct OCRSevenSegment576Tests {
     }
 
     /// A tied row goes to the key photo, not to the smaller string.
-    @Test func liveFramesTieGoesToTheKeyPhoto() {
-        let result = SevenSegmentOCR.decode(
+    @Test func liveFramesTieGoesToTheKeyPhoto() async {
+        let result = await SevenSegmentOCR.decode(
             frames: [panel(["31.25"]), panel(["31.25"])],
             keyFrame: panel(["37.25"]),
             localizeDigitPanel: false
@@ -143,8 +157,8 @@ struct OCRSevenSegment576Tests {
     }
 
     /// No read matches every winning row; boxes still come back, one per row.
-    @Test func liveFramesKeepBoxesWhenNoReadMatchesTheVote() {
-        let result = SevenSegmentOCR.decode(
+    @Test func liveFramesKeepBoxesWhenNoReadMatchesTheVote() async {
+        let result = await SevenSegmentOCR.decode(
             frames: [
                 panel(["31.25", "7.623"]),
                 panel(["31.25", "7.625"]),
@@ -160,26 +174,26 @@ struct OCRSevenSegment576Tests {
     }
 
     /// A row no read got well-formed is still voted, with its group spacing.
-    @Test func liveFramesVoteARowWithAnUnknownCell() {
+    @Test func liveFramesVoteARowWithAnUnknownCell() async {
         let held = panel(["8_2 17.740"])
-        let result = SevenSegmentOCR.decode(frames: [held, held], keyFrame: held, localizeDigitPanel: false)
+        let result = await SevenSegmentOCR.decode(frames: [held, held], keyFrame: held, localizeDigitPanel: false)
         #expect(result.extractedText == "8_2  17.740")
     }
 
     /// A well-formed row keeps its group spacing through the vote; rows are
     /// compared without spaces but not returned without them.
-    @Test func liveFramesKeepGroupSpacingOfAWellFormedRow() {
+    @Test func liveFramesKeepGroupSpacingOfAWellFormedRow() async {
         let spaced = panel(["1 234.56"])
-        let single = decode(spaced).extractedText
+        let single = await decode(spaced).extractedText
         #expect(single.contains(" "))
-        let result = SevenSegmentOCR.decode(frames: [spaced, spaced], keyFrame: spaced, localizeDigitPanel: false)
+        let result = await SevenSegmentOCR.decode(frames: [spaced, spaced], keyFrame: spaced, localizeDigitPanel: false)
         #expect(result.extractedText == single)
     }
 
     /// A row no read got well-formed does not hand the whole result to the
     /// key photo: the other row still takes the frames' majority.
-    @Test func liveFramesUnknownCellRowDoesNotOverrideTheOtherRow() {
-        let result = SevenSegmentOCR.decode(
+    @Test func liveFramesUnknownCellRowDoesNotOverrideTheOtherRow() async {
+        let result = await SevenSegmentOCR.decode(
             frames: Array(repeating: panel(["8_2 17.740", "7.628"]), count: 3),
             keyFrame: panel(["8_2 17.740", "7.623"]),
             localizeDigitPanel: false
@@ -256,14 +270,14 @@ struct OCRSevenSegment576Tests {
 
     /// A sealed panel that really holds two digits: the whole-frame search
     /// after the short read must not replace it.
-    @Test func shortConfidentReadSurvivesTheFrameSearch() {
+    @Test func shortConfidentReadSurvivesTheFrameSearch() async {
         let sealed = SegmentPanel.render(rows: [atoms("88")], bezelLevel: 40, bezelWidth: 8)
         let frame = embed(sealed, canvasWidth: 1200, canvasHeight: 1600, originX: 180, originY: 420, fill: 180)
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         #expect(result.extractedText == "88")
     }
 
-    @Test func tallCropReadsEachRowAtItsOwnWindow() {
+    @Test func tallCropReadsEachRowAtItsOwnWindow() async {
         // Empty margin makes the threshold window wide enough to see a bright
         // line just above each row. The glass under that line is then darker
         // than the halfway point, so the digits join. A crop of the row's ink
@@ -275,10 +289,10 @@ struct OCRSevenSegment576Tests {
             outerMargin: 200,
             gapGlare: true
         )
-        #expect(decode(image, maximum: 0).extractedText == "32.88\n8.022")
+        #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
     }
 
-    @Test func glareAboveDigitInkDoesNotLightUpperStems() {
+    @Test func glareAboveDigitInkDoesNotLightUpperStems() async {
         // Dense ink just above the top bar stretches the digit box upward.
         // The upper stem scans then sit in that glare and light a/f (or b/c),
         // so a 3 and a 2 become Hamming ties. Trimming the box to the digit
@@ -290,10 +304,10 @@ struct OCRSevenSegment576Tests {
             backgroundLevel: 200,
             aboveDigitGlare: true
         )
-        #expect(decode(image, maximum: 0).extractedText == "32.88\n8.022")
+        #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
     }
 
-    @Test func edgeStripAcrossTheRowGapIsNotADigit() {
+    @Test func edgeStripAcrossTheRowGapIsNotADigit() async {
         // A bezel strip sits in the gap between the rows, with a small mark
         // past it so the digit span would otherwise jump the strip. The strip
         // is not a stroke.
@@ -302,10 +316,10 @@ struct OCRSevenSegment576Tests {
             padding: 160,
             edgeStrip: true
         )
-        #expect(decode(image, maximum: 0).extractedText == "32.88\n8.022")
+        #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
     }
 
-    @Test func digitPitchCutsASolidWashBridge() {
+    @Test func digitPitchCutsASolidWashBridge() async {
         // Approach D (#591): price row stays clean; volume gaps get a full-height
         // wash so column sums stay high and valley hunting has no dip. The
         // decoder copies measured digit widths from the price rowcrop and
@@ -318,24 +332,24 @@ struct OCRSevenSegment576Tests {
         // The row drawn is 8.022, so 8.022 is the correct read. Do not weaken
         // this to 8022 to match decoder output (#721).
         withKnownIssue("Solid gap wash still drops the volume decimal (#591 / #721)") {
-            #expect(decode(image, maximum: 0).extractedText == "32.88\n8.022")
+            #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
         }
     }
 
-    @Test func onePixelOnADarkSegmentDoesNotChangeTheDigit() {
+    @Test func onePixelOnADarkSegmentDoesNotChangeTheDigit() async {
         // "3125" already decodes. One pixel on the 3's empty lower-left
         // stem lights `e` when any foreground pixel counts, and that 3
         // stops being a 3 (#599). A lone 4 is the wrong fixture: with no
         // top or bottom bar its ink box is short and already reads as 9.
-        #expect(decode(panel(["3125"])).extractedText == "3125")
+        #expect(await decode(panel(["3125"])).extractedText == "3125")
         let speck = SegmentPanel.render(
             rows: [atoms("3125")],
             falseLowerLeftStemSpeck: true
         )
-        #expect(decode(speck).extractedText == "3125")
+        #expect(await decode(speck).extractedText == "3125")
     }
 
-    @Test func washedRowDigitCountFollowsStrideNotTheCleanRow() {
+    @Test func washedRowDigitCountFollowsStrideNotTheCleanRow() async {
         // Price is four digits at stride 58. Five wide glyphs span about
         // 282 pixels, so width/stride rounds to five. A leading 1 is only
         // a right-edge stem and does not add that stride (#599).
@@ -343,7 +357,7 @@ struct OCRSevenSegment576Tests {
             rows: [atoms("32.88"), atoms("28022")],
             solidGapWashVolumeOnly: true
         )
-        let lines = decode(image, maximum: 0).extractedText.split(separator: "\n").map(String.init)
+        let lines = await decode(image, maximum: 0).extractedText.split(separator: "\n").map(String.init)
         #expect(lines.count == 2)
         #expect(lines.first?.filter(\.isNumber) == "3288")
         #expect(lines.last?.filter(\.isNumber) == "28022")
@@ -351,7 +365,7 @@ struct OCRSevenSegment576Tests {
         #expect(lines.last == "28022")
     }
 
-    @Test func rescannedRowCropMatchesPriceBandGeometry() {
+    @Test func rescannedRowCropMatchesPriceBandGeometry() async {
         // Approach B (#591): a left scratch sits in the digit bands but not
         // through the row gap, and a tall haze above each row stretches the
         // band past the digit ink. The known-good price crop starts on digit
@@ -369,7 +383,7 @@ struct OCRSevenSegment576Tests {
             leftScratch: true,
             tallHaze: true
         )
-        let result = decode(image, maximum: 0)
+        let result = await decode(image, maximum: 0)
         withKnownIssue("Rescanned rowcrop still misreads tall-haze/left-scratch panel (#591 / #721)") {
             #expect(result.extractedText == "32.88\n8.022")
         }
@@ -390,7 +404,7 @@ struct OCRSevenSegment576Tests {
         #expect(span?.1 == 110)
     }
 
-    @Test func valleyStreakDoesNotHideTheOtherGlyphs() {
+    @Test func valleyStreakDoesNotHideTheOtherGlyphs() async {
         // End-to-end regression: tall-haze / left-scratch rowcrops plus a
         // valley streak must still read both sides of the field (#612).
         let image = SegmentPanel.render(
@@ -405,89 +419,89 @@ struct OCRSevenSegment576Tests {
             valleyStreak: true
         )
         withKnownIssue("Valley streak plus tall-haze/left-scratch still hides glyphs (#612 / #721)") {
-            #expect(decode(image, maximum: 0).extractedText == "32.88\n8.022")
+            #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
         }
     }
 
-    @Test func wideGapSplitsGroupsAndAnEqualGapDoesNot() {
+    @Test func wideGapSplitsGroupsAndAnEqualGapDoesNot() async {
         // Isolate fine deskew: untilted short rows must still read (#602).
-        #expect(decode(panel(["1234"]), maximum: 0).extractedText == "1234")
-        #expect(decode(panel(["12 34"]), maximum: 0).extractedText == "12  34")
+        #expect(await decode(panel(["1234"]), maximum: 0).extractedText == "1234")
+        #expect(await decode(panel(["12 34"]), maximum: 0).extractedText == "12  34")
         // Untilted five-group: forceOpen must not skip the inter-row gap bar
         // or digitColumnSpan keeps one group ("2.22") (#602 / #598).
         #expect(
-            decode(panel(["1.11 2.22 3.33 4.44 5.55"]), maximum: 0).extractedText
+            await decode(panel(["1.11 2.22 3.33 4.44 5.55"]), maximum: 0).extractedText
                 == "1.11  2.22  3.33  4.44  5.55"
         )
 
-        let split = decode(panel(["12 34"]))
+        let split = await decode(panel(["12 34"]))
         #expect(split.extractedText == "12  34")
         #expect(segmentTexts(split) == ["12", "34"])
 
-        let five = decode(panel(["1.11 2.22 3.33 4.44 5.55"]))
+        let five = await decode(panel(["1.11 2.22 3.33 4.44 5.55"]))
         #expect(five.extractedText == "1.11  2.22  3.33  4.44  5.55")
         #expect(segmentTexts(five) == ["1.11", "2.22", "3.33", "4.44", "5.55"])
 
-        let glued = decode(panel(["1234"]))
+        let glued = await decode(panel(["1234"]))
         #expect(glued.extractedText == "1234")
         #expect(segmentTexts(glued) == ["1234"])
     }
 
-    @Test func paddedCanvasKeepsTheSameGroupsAndRows() {
+    @Test func paddedCanvasKeepsTheSameGroupsAndRows() async {
         let rows = [atoms("1.11 2.22"), atoms("3.0")]
         let content = SegmentPanel.contentSize(rows: rows)
         let tight = SegmentPanel.render(rows: rows, padding: 2)
         let padded = SegmentPanel.render(rows: rows, padding: 4 * max(content.width, content.height))
-        let tightResult = decode(tight)
-        let paddedResult = decode(padded)
+        let tightResult = await decode(tight)
+        let paddedResult = await decode(padded)
         #expect(paddedResult.extractedText == tightResult.extractedText)
         #expect(segmentTexts(paddedResult) == segmentTexts(tightResult))
         #expect(tightResult.extractedText == "1.11  2.22\n3.0")
     }
 
-    @Test func commaTailStaysOnItsRow() {
+    @Test func commaTailStaysOnItsRow() async {
         let rows = [atoms("1,25"), atoms("30")]
-        let result = decode(SegmentPanel.render(rows: rows, padding: 8))
+        let result = await decode(SegmentPanel.render(rows: rows, padding: 8))
         #expect(result.extractedText == "1,25\n30")
         let content = SegmentPanel.contentSize(rows: rows)
-        let padded = decode(SegmentPanel.render(rows: rows, padding: 4 * max(content.width, content.height)))
+        let padded = await decode(SegmentPanel.render(rows: rows, padding: 4 * max(content.width, content.height)))
         #expect(padded.extractedText == "1,25\n30")
     }
 
     // MARK: - Marks
 
-    @Test func marksStayInsideTheFragment() {
-        #expect(decode(panel(["3125"])).extractedText == "3125")
-        #expect(!decode(panel(["3125"])).extractedText.contains("."))
+    @Test func marksStayInsideTheFragment() async {
+        #expect(await decode(panel(["3125"])).extractedText == "3125")
+        #expect(!await decode(panel(["3125"])).extractedText.contains("."))
         // #661: comma must not become period; alone top-bar unknown must hold.
-        let comma = decode(panel(["1,234.56"]))
+        let comma = await decode(panel(["1,234.56"]))
         #expect(comma.extractedText == "1,234.56")
         #expect(segmentTexts(comma) == ["1,234.56"])
-        #expect(decode(panel(["1,25"])).extractedText == "1,25")
-        #expect(decode(panel(["-12.5"])).extractedText == "-12.5")
-        #expect(decode(panel(["12:30"])).extractedText == "12:30")
-        let held = decode(panel(["8_2"]))
+        #expect(await decode(panel(["1,25"])).extractedText == "1,25")
+        #expect(await decode(panel(["-12.5"])).extractedText == "-12.5")
+        #expect(await decode(panel(["12:30"])).extractedText == "12:30")
+        let held = await decode(panel(["8_2"]))
         #expect(held.extractedText == "8_2")
         #expect(segmentTexts(held) == ["8_2"])
     }
 
-    @Test func paintedOppositePolarityMarksStayInTheFragment() {
+    @Test func paintedOppositePolarityMarksStayInTheFragment() async {
         let period = SegmentPanel.render(rows: [[.digit(digit(3)), .digit(digit(1)), .oppositePeriod, .digit(digit(2)), .digit(digit(5))]])
-        #expect(decode(period).extractedText == "31.25")
+        #expect(await decode(period).extractedText == "31.25")
         let comma = SegmentPanel.render(rows: [[.digit(digit(1)), .oppositeComma, .digit(digit(2)), .digit(digit(5))]])
-        #expect(decode(comma).extractedText == "1,25")
+        #expect(await decode(comma).extractedText == "1,25")
     }
 
-    @Test func leadingEmptyCellDoesNotBecomeZero() {
-        let result = decode(panel([" 12"]))
+    @Test func leadingEmptyCellDoesNotBecomeZero() async {
+        let result = await decode(panel([" 12"]))
         #expect(result.extractedText == "12")
         #expect(!result.extractedText.contains("0"))
     }
 
-    @Test func drawnMissOfOneSegmentKeepsTheGlyphBelowAnExactRead() {
+    @Test func drawnMissOfOneSegmentKeepsTheGlyphBelowAnExactRead() async {
         var two = digit(2)
         two.remove(.a)
-        let result = decode(SegmentPanel.render(rows: [[.digit(two)]]))
+        let result = await decode(SegmentPanel.render(rows: [[.digit(two)]]))
         #expect(result.extractedText == "2")
         #expect(result.confidence > 0)
         #expect(result.confidence < 1)
@@ -496,8 +510,8 @@ struct OCRSevenSegment576Tests {
 
     // MARK: - Confidence and non-segment ink
 
-    @Test func unknownCellZerosOnlyItsFragment() {
-        let result = decode(panel(["8_2 17.740"]))
+    @Test func unknownCellZerosOnlyItsFragment() async {
+        let result = await decode(panel(["8_2 17.740"]))
         #expect(result.extractedText == "8_2  17.740")
         #expect(result.confidence == 0)
         let broken = result.recognizedTexts.first { $0.text.contains("_") }
@@ -559,27 +573,27 @@ struct OCRSevenSegment576Tests {
         #expect(chosen.extractedText == "8_2  17.740")
     }
 
-    @Test func cleanPriceVolumeRowKeepsThePeriod() {
+    @Test func cleanPriceVolumeRowKeepsThePeriod() async {
         // Fill-free twin of the filledInk row: period must not become a comma (#658).
         var row = atoms("51.07")
         row.append(.gap(SegmentPanel.groupGap))
         row.append(contentsOf: atoms("17.740"))
-        let result = decode(SegmentPanel.render(rows: [row]))
+        let result = await decode(SegmentPanel.render(rows: [row]))
         #expect(result.extractedText == "51.07  17.740")
         #expect(segmentTexts(result) == ["51.07", "17.740"])
     }
 
-    @Test func filledInkBesideCleanRowsDoesNotCreateASegment() {
+    @Test func filledInkBesideCleanRowsDoesNotCreateASegment() async {
         var clean = atoms("51.07")
         clean.append(.gap(SegmentPanel.groupGap))
         clean.append(contentsOf: atoms("17.740"))
         // Price glue without fills (#646). Full clean period is `cleanPriceVolumeRowKeepsThePeriod` (#658).
-        #expect(segmentTexts(decode(SegmentPanel.render(rows: [clean]))).first == "51.07")
+        #expect(segmentTexts(await decode(SegmentPanel.render(rows: [clean]))).first == "51.07")
 
         var row = clean
         row.append(.gap(SegmentPanel.groupGap))
         row.append(.fill(width: 70, height: 70))
-        let result = decode(SegmentPanel.render(rows: [row, [.fill(width: 160, height: 28)]]))
+        let result = await decode(SegmentPanel.render(rows: [row, [.fill(width: 160, height: 28)]]))
         #expect(result.extractedText == "51.07  17.740")
         #expect(segmentTexts(result) == ["51.07", "17.740"])
         #expect(result.confidence == 1)
@@ -587,16 +601,16 @@ struct OCRSevenSegment576Tests {
         #expect(result.recognizedTexts.allSatisfy { $0.role == .segment })
     }
 
-    @Test func lighterInkKeepsTheBaselineDot() {
+    @Test func lighterInkKeepsTheBaselineDot() async {
         let image = SegmentPanel.render(
             rows: [atoms("31.25")],
             inkLevel: 100,
             backgroundLevel: 240
         )
-        #expect(decode(image).extractedText == "31.25")
+        #expect(await decode(image).extractedText == "31.25")
     }
 
-    @Test func insetBezelStaysOutsideTheGlass() {
+    @Test func insetBezelStaysOutsideTheGlass() async {
         // The frame is inside the crop. It does not touch the image edge,
         // so a border clear leaves it wrapped around the digits.
         let image = SegmentPanel.render(
@@ -607,12 +621,12 @@ struct OCRSevenSegment576Tests {
             bezelWidth: 8,
             outerMargin: 24
         )
-        let result = decode(image)
+        let result = await decode(image)
         #expect(result.extractedText == "32.88\n8.022")
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
 
-    @Test func strokeSizedWindowSeparatesAdjacentDigits() {
+    @Test func strokeSizedWindowSeparatesAdjacentDigits() async {
         // A window of one eighth of this crop is wider than the gap between digits.
         // Lit strokes stay low-contrast vs glass, but must clear the masks
         // quarter-of-high floor ((high-low)*4 > high): ink 100 / glass 130
@@ -623,12 +637,12 @@ struct OCRSevenSegment576Tests {
             backgroundLevel: 130,
             scale: 4
         )
-        let result = decode(image)
+        let result = await decode(image)
         #expect(result.extractedText == "32.88\n8.022")
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
 
-    @Test func bezelDarkerThanTheGlassKeepsWashedDigits() {
+    @Test func bezelDarkerThanTheGlassKeepsWashedDigits() async {
         // Scenario 1 hand crop, 2026-10-22: corners 123, glass ~200, digit cores ~140.
         // The corner ceiling is 114, so this ink is dropped even though it is darker than the glass.
         let image = SegmentPanel.render(
@@ -638,24 +652,24 @@ struct OCRSevenSegment576Tests {
             bezelLevel: 123,
             bezelWidth: 8
         )
-        let result = decode(image)
+        let result = await decode(image)
         #expect(result.extractedText == "32.88\n8.022")
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
 
-    @Test func inkCloserThanTheMarginIsNotADigit() {
+    @Test func inkCloserThanTheMarginIsNotADigit() async {
         // Six levels under the glass is below the margin. Guessing a digit here is worse than silence.
         let image = SegmentPanel.render(
             rows: [atoms("32.88"), atoms("8.022")],
             inkLevel: 194,
             backgroundLevel: 200
         )
-        let result = decode(image)
+        let result = await decode(image)
         #expect(result.extractedText == "")
         #expect(result.recognizedTexts.isEmpty)
     }
 
-    @Test func thickStrokesDecodeWhenTheWindowWouldHaveCapped() {
+    @Test func thickStrokesDecodeWhenTheWindowWouldHaveCapped() async {
         // A 12-pixel stroke scaled by 4 is 48 pixels, wider than the 41-pixel window.
         let image = SegmentPanel.render(
             rows: [atoms("32.88"), atoms("8.022")],
@@ -665,10 +679,10 @@ struct OCRSevenSegment576Tests {
             bezelWidth: 8,
             scale: 4
         )
-        #expect(decode(image).extractedText == "32.88\n8.022")
+        #expect(await decode(image).extractedText == "32.88\n8.022")
     }
 
-    @Test func paleCommaDoesNotAskTheCorner() {
+    @Test func paleCommaDoesNotAskTheCorner() async {
         // Ink 140 on glass 200 is not half of a bezel corner at 123.
         let image = SegmentPanel.render(
             rows: [atoms("1,234.56")],
@@ -677,28 +691,28 @@ struct OCRSevenSegment576Tests {
             bezelLevel: 123,
             bezelWidth: 8
         )
-        #expect(decode(image).extractedText == "1,234.56")
+        #expect(await decode(image).extractedText == "1,234.56")
     }
 
     /// #684: a real stem flush with the crop edge and top must not be dropped
     /// as bezel chrome (#670 `isEdgeChromeStrip`).
-    @Test func edgeFlushOneIsStillAOne() {
+    @Test func edgeFlushOneIsStillAOne() async {
         // padding 0 + crop to the stem's maxX: the trailing 1 is tall/narrow,
         // on the right edge, and on the top border — the geometry #670 uses
         // for bezel remnants. No deskew so that crop stays exact.
         let raw = SegmentPanel.render(rows: [atoms("21")], padding: 0)
         // Stem ink ends at x=100 on the padding-0 layout (see #684 diagnosis).
         let image = crop(raw, x: 0, y: 0, width: 100, height: raw.height)
-        let result = decode(image, maximum: 0)
+        let result = await decode(image, maximum: 0)
         #expect(result.extractedText == "21", "got=\(result.extractedText)")
     }
 
-    @Test func glareAndBothPolaritiesDecodeTheSameDigits() {
+    @Test func glareAndBothPolaritiesDecodeTheSameDigits() async {
         let rows = [atoms("31.25")]
-        let glared = decode(SegmentPanel.render(rows: rows, glare: true))
+        let glared = await decode(SegmentPanel.render(rows: rows, glare: true))
         #expect(glared.extractedText == "31.25")
-        let dark = decode(SegmentPanel.render(rows: rows, invert: false)).extractedText
-        let light = decode(SegmentPanel.render(rows: rows, invert: true)).extractedText
+        let dark = await decode(SegmentPanel.render(rows: rows, invert: false)).extractedText
+        let light = await decode(SegmentPanel.render(rows: rows, invert: true)).extractedText
         #expect(light == dark)
         #expect(light == "31.25")
     }
@@ -706,10 +720,10 @@ struct OCRSevenSegment576Tests {
     /// #645: real colon dots are stroke-tall; the glare-edge speck pair must
     /// not steal this path, and a painted colon must still read — clean and
     /// under the same mid-row glare wash that used to invent ':' on `31.25`.
-    @Test func aColonBetweenDigitsStaysAColon() {
+    @Test func aColonBetweenDigitsStaysAColon() async {
         let rows = [atoms("12:30")]
-        #expect(decode(SegmentPanel.render(rows: rows)).extractedText == "12:30")
-        #expect(decode(SegmentPanel.render(rows: rows, glare: true)).extractedText == "12:30")
+        #expect(await decode(SegmentPanel.render(rows: rows)).extractedText == "12:30")
+        #expect(await decode(SegmentPanel.render(rows: rows, glare: true)).extractedText == "12:30")
     }
 
     /// #664: wash the lower half of the digit band to 140 (≥80, but still
@@ -717,44 +731,44 @@ struct OCRSevenSegment576Tests {
     /// only the upper stub — tall enough that the #660 band-height guard
     /// still peels — and drops lower segments. Adaptive darkness must count
     /// the washed strokes so the densest band stays digit-tall.
-    @Test func washedLowerHalfStillPeelsFullDigits() {
+    @Test func washedLowerHalfStillPeelsFullDigits() async {
         let rows = [atoms("31.25")]
         let base = SegmentPanel.render(rows: rows, padding: 20)
         let washed = washLowerDigitHalf(base, inkWash: 140)
-        #expect(decode(washed, maximum: 0).extractedText == "31.25")
+        #expect(await decode(washed, maximum: 0).extractedText == "31.25")
     }
 
-    @Test func deskewSearchesTheCallerMaximum() {
+    @Test func deskewSearchesTheCallerMaximum() async {
         let rows = [atoms("31.25")]
         let tilted = SegmentPanel.render(rows: rows, tiltDegrees: 3)
-        #expect(decode(tilted).extractedText == "31.25")
+        #expect(await decode(tilted).extractedText == "31.25")
         let steep = SegmentPanel.render(rows: rows, tiltDegrees: 6)
-        #expect(decode(steep, maximum: 6).extractedText == "31.25")
-        #expect(decode(tilted, maximum: 6).extractedText == "31.25")
+        #expect(await decode(steep, maximum: 6).extractedText == "31.25")
+        #expect(await decode(tilted, maximum: 6).extractedText == "31.25")
     }
 
     /// #600: the chosen tilt is reported on the result. Deskew off means no tilt.
-    @Test func decodeReportsNoTiltWhenDeskewIsOff() {
+    @Test func decodeReportsNoTiltWhenDeskewIsOff() async {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
-        #expect(decode(image, maximum: 0).deskewDegrees == 0)
+        #expect(await decode(image, maximum: 0).deskewDegrees == 0)
     }
 
     /// #600: a tilted panel reports a whole-degree tilt inside the caller maximum.
-    @Test func decodeReportsTheTiltItChoseWithinTheMaximum() {
+    @Test func decodeReportsTheTiltItChoseWithinTheMaximum() async {
         let tilted = SegmentPanel.render(rows: [atoms("31.25")], tiltDegrees: 3)
-        let degrees = decode(tilted, maximum: 3).deskewDegrees
+        let degrees = await decode(tilted, maximum: 3).deskewDegrees
         #expect(degrees != nil)
         #expect((-3...3).contains(degrees ?? 99))
     }
 
-    @Test func quarterTurnStillReadsTheDigits() {
+    @Test func quarterTurnStillReadsTheDigits() async {
         // The scenario 1 crop stores the LCD on its side. A few degrees of
         // deskew cannot stand that up.
         let image = SegmentPanel.render(
             rows: [atoms("32.88"), atoms("8.022")],
             tiltDegrees: 90
         )
-        let result = decode(image)
+        let result = await decode(image)
         #expect(result.extractedText == "32.88\n8.022")
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
@@ -762,9 +776,9 @@ struct OCRSevenSegment576Tests {
     /// #625: a tight upright line must not lose to a half-turn. Symmetric
     /// digits (`0`, `2`, `8`) still look like numbers upside down, and a
     /// border-clipped upright sample can score fewer wide digits.
-    @Test func aTightSingleLineCropStaysUpright() {
+    @Test func aTightSingleLineCropStaysUpright() async {
         let image = sealedBothRowsPanel()
-        let full = decode(image, maximum: 0)
+        let full = await decode(image, maximum: 0)
         #expect(full.extractedText == "32.88\n8.022")
         let segments = full.recognizedTexts.filter { $0.role == .segment }
         #expect(segments.map(\.text) == ["32.88", "8.022"])
@@ -776,10 +790,10 @@ struct OCRSevenSegment576Tests {
         let spoilers = ["88.26", "220.8"]
         for segment in segments {
             let tight = lineCrop(image, visionBox: segment.boundingBox, pad: 0)
-            #expect(spoilers.contains(decode(tight, maximum: 0).extractedText) == false)
+            #expect(spoilers.contains(await decode(tight, maximum: 0).extractedText) == false)
         }
         let taller = lineCrop(image, visionBox: segments[1].boundingBox, pad: 20)
-        #expect(decode(taller, maximum: 0).extractedText == "8.022")
+        #expect(await decode(taller, maximum: 0).extractedText == "8.022")
     }
 
     /// #641: a zero-margin Vision glyph crop must read that line, not only
@@ -787,14 +801,14 @@ struct OCRSevenSegment576Tests {
     /// ink previously left `"8"` / `""` instead of `32.88` / `8.022`.
     /// #691: must finish promptly — short crops must not upscale into a
     /// multi-minute rotation search.
-    @Test func aZeroMarginGlyphCropReadsThatLine() {
+    @Test func aZeroMarginGlyphCropReadsThatLine() async {
         let image = sealedBothRowsPanel()
-        let full = decode(image, maximum: 0)
+        let full = await decode(image, maximum: 0)
         let segments = full.recognizedTexts.filter { $0.role == .segment }
         #expect(segments.map(\.text) == ["32.88", "8.022"])
         for segment in segments {
             let tight = lineCrop(image, visionBox: segment.boundingBox, pad: 0)
-            #expect(decode(tight, maximum: 0).extractedText == segment.text)
+            #expect(await decode(tight, maximum: 0).extractedText == segment.text)
         }
     }
 
@@ -817,9 +831,9 @@ struct OCRSevenSegment576Tests {
     /// `32.88`. Grow only downward into the row gap — isotropic pad (and
     /// any horizontal growth) garbles the top line (#651); lower taller is
     /// #625.
-    @Test func aTallerTopLineCropReadsThatLine() {
+    @Test func aTallerTopLineCropReadsThatLine() async {
         let image = sealedBothRowsPanel()
-        let full = decode(image, maximum: 0)
+        let full = await decode(image, maximum: 0)
         let segments = full.recognizedTexts.filter { $0.role == .segment }
         #expect(segments.map(\.text) == ["32.88", "8.022"])
         let taller = lineCrop(
@@ -829,20 +843,20 @@ struct OCRSevenSegment576Tests {
             padTop: 0,
             padBottom: 20
         )
-        #expect(decode(taller, maximum: 0).extractedText == "32.88")
+        #expect(await decode(taller, maximum: 0).extractedText == "32.88")
     }
 
     /// #651: isotropic or symmetric vertical pad around the top sealed line
     /// must still read `32.88`. Pad=2 isotropic previously returned `"_\n7"`;
     /// pad=20 emptied; padTop+padBottom=20 (no X) returned `"_"`.
-    @Test func aPaddedTopLineCropStillReadsThatLine() {
+    @Test func aPaddedTopLineCropStillReadsThatLine() async {
         let image = sealedBothRowsPanel()
-        let full = decode(image, maximum: 0)
+        let full = await decode(image, maximum: 0)
         let segments = full.recognizedTexts.filter { $0.role == .segment }
         #expect(segments.map(\.text) == ["32.88", "8.022"])
         let box = segments[0].boundingBox
         let isotropic = lineCrop(image, visionBox: box, pad: 20)
-        #expect(decode(isotropic, maximum: 0).extractedText == "32.88")
+        #expect(await decode(isotropic, maximum: 0).extractedText == "32.88")
         let bothVertical = lineCrop(
             image,
             visionBox: box,
@@ -850,7 +864,7 @@ struct OCRSevenSegment576Tests {
             padTop: 20,
             padBottom: 20
         )
-        #expect(decode(bothVertical, maximum: 0).extractedText == "32.88")
+        #expect(await decode(bothVertical, maximum: 0).extractedText == "32.88")
     }
 
     @Test func decoderSourceDoesNotNameFields() throws {
@@ -861,7 +875,7 @@ struct OCRSevenSegment576Tests {
         #expect(!source.localizedCaseInsensitiveContains("imlib"))
     }
 
-    @Test func mismatchedRoiDoesNotTrapRangeInvariant() throws {
+    @Test func mismatchedRoiDoesNotTrapRangeInvariant() async throws {
         // #597: a bad / mismatched ROI must not fatalError with
         // "Range requires lowerBound <= upperBound". Fixture is a synthetic
         // 400x220 luminance field (not a production photo) that previously
@@ -871,7 +885,7 @@ struct OCRSevenSegment576Tests {
             .appendingPathComponent("BadROIRangeCrash597.png")
         let data = try Data(contentsOf: url)
         let image = try #require(PlatformImage.cgImage(opening: data))
-        let result = decode(image, maximum: 0)
+        let result = await decode(image, maximum: 0)
         // Controlled empty or garbage is fine — only the trap is forbidden.
         #expect(result.confidence >= 0)
         #expect(result.extractedText.count >= 0)
@@ -1004,7 +1018,7 @@ struct OCRSevenSegment576Tests {
         // Structured ssocr always localizes the digit panel; unbezeled
         // two-row synthetics are not a sealed pocket (#648).
         let image = sealedBothRowsPanel()
-        let preview = decode(image)
+        let preview = await decode(image)
         let segments = preview.recognizedTexts.filter { $0.role == .segment }
         #expect(segments.count == 2)
         let sale = segments[0]
@@ -1080,7 +1094,7 @@ struct OCRSevenSegment576Tests {
             bezelLevel: 40,
             bezelWidth: 8
         )
-        let preview = decode(image)
+        let preview = await decode(image)
         let clean = try #require(preview.recognizedTexts.first { $0.text == "17.740" })
         let label = OCRRecognizedText(
             text: "Total",
@@ -1314,9 +1328,9 @@ struct OCRSevenSegment576Tests {
     /// Two rows are the common pump panel. Production decode must return both
     /// rows, in order, with no invented or dropped line (#721: asserts the
     /// production read, not a diagnostic search-matrix cell).
-    @Test func rowFindersKeepATwoRowPanelAsTwoLines() {
+    @Test func rowFindersKeepATwoRowPanelAsTwoLines() async {
         let image = SegmentPanel.render(rows: [atoms("32.88"), atoms("8.022")])
-        let read = decode(image, maximum: 0).extractedText
+        let read = await decode(image, maximum: 0).extractedText
         #expect(read.split(separator: "\n").count == 2)
         #expect(read == "32.88\n8.022")
     }
@@ -1326,7 +1340,7 @@ struct OCRSevenSegment576Tests {
     /// A digit's stem survives when the scanline row through it is empty. The
     /// production read of that image must be the digit drawn, "8" (#721:
     /// asserts production decode, not a searchPaths matrix cell).
-    @Test func bandSampleReadsStemWhenTheScanlineRowIsEmpty() {
+    @Test func bandSampleReadsStemWhenTheScanlineRowIsEmpty() async {
         let glyphY = 16
         let quarter = glyphY + SegmentPanel.cellH / 4
         let punched = zeroRows(
@@ -1334,7 +1348,7 @@ struct OCRSevenSegment576Tests {
             rows: (quarter - 2)..<(quarter + 3)
         )
         withKnownIssue("Empty scanline stem still reads as 6 instead of 8 (#721)") {
-            #expect(decode(punched, maximum: 0).extractedText == "8")
+            #expect(await decode(punched, maximum: 0).extractedText == "8")
         }
     }
 
@@ -1357,7 +1371,7 @@ struct OCRSevenSegment576Tests {
         let display = try #require(labels?["pump_display"] as? [String: String])
         let expected = ["totalCost", "gallons"].compactMap { display[$0] }.filter { !$0.isEmpty }
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
-        let read = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true).extractedText
+        let read = await SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true).extractedText
         let rows = Set(read.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") })
         let missing = expected.filter { !rows.contains($0) }
         #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
@@ -1404,7 +1418,7 @@ struct OCRSevenSegment576Tests {
         let hand = try #require(
             upright.cropping(to: CGRect(x: 620, y: 1440, width: 1480, height: 820))
         )
-        let result = SevenSegmentOCR.decode(
+        let result = await SevenSegmentOCR.decode(
             cgImage: hand,
             deskewMaximumDegrees: 0,
             localizeDigitPanel: false
@@ -1424,7 +1438,7 @@ struct OCRSevenSegment576Tests {
         let upright = try #require(PlatformImage.cgImage(opening: data))
         let clock = ContinuousClock()
         let started = clock.now
-        let result = SevenSegmentOCR.decode(
+        let result = await SevenSegmentOCR.decode(
             cgImage: upright,
             deskewMaximumDegrees: 0,
             localizeDigitPanel: true
@@ -1459,12 +1473,12 @@ struct OCRSevenSegment576Tests {
             height: nh * CGFloat(image.height)
         )
         let hand = try #require(image.cropping(to: rect))
-        let off = SevenSegmentOCR.decode(
+        let off = await SevenSegmentOCR.decode(
             cgImage: hand,
             deskewMaximumDegrees: 0,
             localizeDigitPanel: false
         ).extractedText
-        let on = SevenSegmentOCR.decode(
+        let on = await SevenSegmentOCR.decode(
             cgImage: hand,
             deskewMaximumDegrees: 0,
             localizeDigitPanel: true
@@ -1506,7 +1520,7 @@ struct OCRSevenSegment576Tests {
         let interArea = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
         let unionArea = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
         let iou = unionArea > 0 ? interArea / unionArea : 0
-        let read = SevenSegmentOCR.decode(
+        let read = await SevenSegmentOCR.decode(
             cgImage: image,
             deskewMaximumDegrees: 3,
             localizeDigitPanel: true
@@ -1549,12 +1563,12 @@ struct OCRSevenSegment576Tests {
         let image = try #require(PlatformImage.cgImage(opening: data))
         let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
         let crop = try #require(image.cropping(to: panel.integral))
-        let off = SevenSegmentOCR.decode(
+        let off = await SevenSegmentOCR.decode(
             cgImage: crop,
             deskewMaximumDegrees: 3,
             localizeDigitPanel: false
         ).extractedText
-        let on = SevenSegmentOCR.decode(
+        let on = await SevenSegmentOCR.decode(
             cgImage: crop,
             deskewMaximumDegrees: 3,
             localizeDigitPanel: true
@@ -1615,7 +1629,7 @@ struct OCRSevenSegment576Tests {
     /// Training Decode hangs when `masks` runs on a multi-megapixel panel crop (#654).
     /// Scale just past the analysis cap so the red run stays finite without the fit.
     /// Exact glyph text on NN-enlarged synthetics is not the Done bar — the cap is.
-    @Test func decodeCapsAnalysisOnLargePanelCrop() {
+    @Test func decodeCapsAnalysisOnLargePanelCrop() async {
         let base = sealedBothRowsPanel()
         var factor = 2
         while max(base.width, base.height) * factor <= SevenSegmentOCR.digitPanelAnalysisMaxSide {
@@ -1624,7 +1638,7 @@ struct OCRSevenSegment576Tests {
         let panelImage = scaleGrayImage(base, factor: factor)
         #expect(max(panelImage.width, panelImage.height) > SevenSegmentOCR.digitPanelAnalysisMaxSide)
         SevenSegmentOCR.lastDecodeAnalysisLongEdge = nil
-        _ = SevenSegmentOCR.decode(
+        _ = await SevenSegmentOCR.decode(
             cgImage: panelImage,
             deskewMaximumDegrees: 0,
             localizeDigitPanel: false
@@ -1638,7 +1652,7 @@ struct OCRSevenSegment576Tests {
 
     /// Was a control asserting the raw frame misses (#596). Polarity and
     /// band fixes now read the sealed panel without localization (#661).
-    @Test func fullFrameWithoutLocalizationReadsSealedBothRows() {
+    @Test func fullFrameWithoutLocalizationReadsSealedBothRows() async {
         let frame = embed(
             sealedBothRowsPanel(),
             canvasWidth: 1200,
@@ -1647,16 +1661,16 @@ struct OCRSevenSegment576Tests {
             originY: 420,
             fill: 180
         )
-        let raw = SevenSegmentOCR.decode(
+        let raw = await SevenSegmentOCR.decode(
             cgImage: frame,
             localizeDigitPanel: false
         )
         #expect(raw.extractedText == "32.88\n8.022")
     }
 
-    @Test func exactEmbedCropWithoutLocalizationStillReadsBothRows() {
+    @Test func exactEmbedCropWithoutLocalizationStillReadsBothRows() async {
         let panelImage = sealedBothRowsPanel()
-        #expect(decode(panelImage).extractedText == "32.88\n8.022")
+        #expect(await decode(panelImage).extractedText == "32.88\n8.022")
         let originX = 180
         let originY = 420
         let frame = embed(
@@ -1674,10 +1688,10 @@ struct OCRSevenSegment576Tests {
             width: panelImage.width,
             height: panelImage.height
         )
-        #expect(decode(exact).extractedText == "32.88\n8.022")
+        #expect(await decode(exact).extractedText == "32.88\n8.022")
     }
 
-    @Test func localizedDecodeReadsSealedPanelInFullFrame() throws {
+    @Test func localizedDecodeReadsSealedPanelInFullFrame() async throws {
         let frame = embed(
             sealedBothRowsPanel(),
             canvasWidth: 1200,
@@ -1694,8 +1708,8 @@ struct OCRSevenSegment576Tests {
             width: Int(region.width.rounded(.up)),
             height: Int(region.height.rounded(.up))
         )
-        #expect(decode(foundCrop).extractedText == "32.88\n8.022")
-        let result = SevenSegmentOCR.decode(
+        #expect(await decode(foundCrop).extractedText == "32.88\n8.022")
+        let result = await SevenSegmentOCR.decode(
             cgImage: frame,
             localizeDigitPanel: true
         )
@@ -1706,7 +1720,7 @@ struct OCRSevenSegment576Tests {
     /// #735: boxes from a localized decode normalize to the whole photo, so
     /// a consumer can draw them over the original frame. Crop-relative boxes
     /// land outside the panel.
-    @Test func localizedSegmentBoxesNormalizeToTheWholeFrame() {
+    @Test func localizedSegmentBoxesNormalizeToTheWholeFrame() async {
         let panel = sealedBothRowsPanel()
         let originX = 180
         let originY = 420
@@ -1720,7 +1734,7 @@ struct OCRSevenSegment576Tests {
             originY: originY,
             fill: 180
         )
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         #expect(segmentTexts(result) == ["32.88", "8.022"])
         let panelBox = normalizedFrameRect(
             of: panel,
@@ -1741,7 +1755,7 @@ struct OCRSevenSegment576Tests {
 
     /// #735 on a crop past the analysis cap: the crop is fitted before the
     /// rows are read, and the boxes still normalize to the whole frame.
-    @Test func localizedSegmentBoxesNormalizeAfterTheAnalysisFit() {
+    @Test func localizedSegmentBoxesNormalizeAfterTheAnalysisFit() async {
         let rows = [atoms("32.88"), atoms("8.022")]
         let base = SegmentPanel.render(rows: rows, bezelLevel: 40, bezelWidth: 8)
         // Native render at scale keeps strokes crisp. Nearest-neighbor enlarge
@@ -1768,7 +1782,7 @@ struct OCRSevenSegment576Tests {
             fill: 180
         )
         SevenSegmentOCR.lastDecodeAnalysisLongEdge = nil
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         // The crop must have been chosen and fitted, or this does not test the
         // crop path.
         #expect(result.chosenPanelRect != nil)
@@ -1792,7 +1806,7 @@ struct OCRSevenSegment576Tests {
 
     /// #735: a panel stored on its side goes through the deskew turn. Its row
     /// boxes must still normalize to the whole photo.
-    @Test func localizedSegmentBoxesNormalizeAfterAQuarterTurn() {
+    @Test func localizedSegmentBoxesNormalizeAfterAQuarterTurn() async {
         let panel = SegmentPanel.render(rows: [atoms("32.88"), atoms("8.022")], tiltDegrees: 90)
         let originX = 180
         let originY = 420
@@ -1806,7 +1820,7 @@ struct OCRSevenSegment576Tests {
             originY: originY,
             fill: 180
         )
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         #expect(segmentTexts(result) == ["32.88", "8.022"])
         let panelBox = normalizedFrameRect(
             of: panel,
@@ -1877,9 +1891,9 @@ struct OCRSevenSegment576Tests {
         #expect(result.structuredData["volume"] == "8.022")
     }
 
-    @Test func localizedDecodeOnEmptyFullFrameStaysQuiet() {
+    @Test func localizedDecodeOnEmptyFullFrameStaysQuiet() async {
         let frame = solidGray(width: 1200, height: 1600, level: 180)
-        let result = SevenSegmentOCR.decode(
+        let result = await SevenSegmentOCR.decode(
             cgImage: frame,
             localizeDigitPanel: true
         )
@@ -1912,7 +1926,7 @@ struct OCRSevenSegment576Tests {
 
     /// The #724 repro shape: half of the locator region lies off the frame.
     /// Its clamped corner holds no digits, so the corner must not be reported.
-    @Test func offFrameLocatorRegionIsNotReportedAsThePanel() throws {
+    @Test func offFrameLocatorRegionIsNotReportedAsThePanel() async throws {
         let frame = embed(
             sealedBothRowsPanel(),
             canvasWidth: 1200,
@@ -1922,7 +1936,7 @@ struct OCRSevenSegment576Tests {
             fill: 180
         )
         let locator = DisplayOCRPanelLocator { _ in CGRect(x: -165, y: -70, width: 458, height: 320) }
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
         #expect(result.extractedText == "32.88\n8.022")
         let rect = try #require(result.chosenPanelRect)
         #expect(staysInsideUnitSquare(rect), "rect \(rect)")
@@ -1932,7 +1946,7 @@ struct OCRSevenSegment576Tests {
 
     /// A located region in the frame that yields no digits is treated as no
     /// region: the classical finder reads the panel and reports its rect.
-    @Test func digitFreeLocatorRegionFallsBackToTheClassicalFinder() throws {
+    @Test func digitFreeLocatorRegionFallsBackToTheClassicalFinder() async throws {
         let frame = embed(
             sealedBothRowsPanel(),
             canvasWidth: 1200,
@@ -1942,7 +1956,7 @@ struct OCRSevenSegment576Tests {
             fill: 180
         )
         let locator = DisplayOCRPanelLocator { _ in CGRect(x: 0, y: 0, width: 200, height: 200) }
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
         #expect(result.extractedText == "32.88\n8.022")
         let rect = try #require(result.chosenPanelRect)
         let panel = try classicalPanelFraction(frame)
@@ -1952,7 +1966,7 @@ struct OCRSevenSegment576Tests {
     /// The lower-right quadrant holds fewer than four digits, so the crop read
     /// is not trusted and the frame search replaces it. The reported rect must
     /// still be the region the returned glyphs were read from.
-    @Test func frameSearchReplacementReportsRectThatContainsItsGlyphs() throws {
+    @Test func frameSearchReplacementReportsRectThatContainsItsGlyphs() async throws {
         let frame = embed(
             sealedBothRowsPanel(),
             canvasWidth: 1200,
@@ -1969,7 +1983,7 @@ struct OCRSevenSegment576Tests {
             height: panel.height / 2
         )
         let locator = DisplayOCRPanelLocator { _ in quadrant }
-        let result = SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true, panelLocator: locator)
         #expect(result.extractedText == "32.88\n8.022")
         let rect = try #require(result.chosenPanelRect)
         #expect(staysInsideUnitSquare(rect), "rect \(rect)")
@@ -2027,7 +2041,7 @@ struct OCRSevenSegment576Tests {
         defer { SevenSegmentOCR.useFlatReadArbitration = true }
 
         SevenSegmentOCR.useFlatReadArbitration = true
-        let full = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true)
+        let full = await SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true)
         let rows = Set(
             full.extractedText.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") }
         )
@@ -2063,7 +2077,7 @@ struct OCRSevenSegment576Tests {
         let photo = URL(fileURLWithPath: Self.fuelPurchaseScenario5Photo)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let fitted = try #require(fitIntoBox(image, width: 1200, height: 1600))
-        let result = SevenSegmentOCR.decode(
+        let result = await SevenSegmentOCR.decode(
             cgImage: fitted,
             deskewMaximumDegrees: 3,
             localizeDigitPanel: true
@@ -2108,8 +2122,8 @@ struct OCRSevenSegment576Tests {
 
     private func service() -> OCRService { OCRService() }
 
-    private func decode(_ image: CGImage, maximum: Double = 3) -> OCRResult {
-        SevenSegmentOCR.decode(cgImage: image, deskewMaximumDegrees: maximum)
+    private func decode(_ image: CGImage, maximum: Double = 3) async -> OCRResult {
+        await SevenSegmentOCR.decode(cgImage: image, deskewMaximumDegrees: maximum)
     }
 
     /// Lift strokes in the lower half of the content band above the hard <80
