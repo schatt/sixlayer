@@ -614,9 +614,12 @@ public enum SevenSegmentOCR {
         gray = gray.trimmingUniformMargin()
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
-        let (upright, tiltDegrees) = GrayBuffer.deskewTilt(gray, maximumDegrees: deskewMaximumDegrees)
+        let (upright, tiltDegrees, deskewAttempts) = GrayBuffer.deskewTilt(
+            gray,
+            maximumDegrees: deskewMaximumDegrees
+        )
         if Task.isCancelled { return cancelledOCRResult }
-        var attempts: [OCRAttemptRecord] = []
+        var attempts: [OCRAttemptRecord] = deskewAttempts
         let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
         let maskResult = result(fragments)
@@ -968,8 +971,12 @@ private struct GrayBuffer {
         deskewTilt(buffer, maximumDegrees: maximumDegrees).buffer
     }
 
-    /// The deskewed buffer and the whole-degree tilt applied to it (0 when none).
-    static func deskewTilt(_ buffer: GrayBuffer, maximumDegrees: Double) -> (buffer: GrayBuffer, degrees: Int) {
+    /// The deskewed buffer, whole-degree tilt applied (0 when none), and
+    /// score-only ``deskew:*`` attempt rows when the probe actually ran (#771).
+    static func deskewTilt(
+        _ buffer: GrayBuffer,
+        maximumDegrees: Double
+    ) -> (buffer: GrayBuffer, degrees: Int, attempts: [OCRAttemptRecord]) {
         // Padded single-line crops pull bezel and extra glass (#651). Trim
         // solid edge chrome, peel side glass tight (side pad invents stems),
         // and snap to the densest ink band with 4px vertical glass — enough
@@ -985,19 +992,25 @@ private struct GrayBuffer {
         let prepared = lineCrop && !staysLine ? trimmed : tightened
         let turned = lineCrop ? prepared : standingUp(prepared)
         let limit = Int(max(0, maximumDegrees).rounded(.down))
-        guard limit > 0 else { return (turned, 0) }
+        guard limit > 0 else { return (turned, 0, []) }
         let small = turned.fitted(maxSide: 280)
         let uprightScore = score(small)
         let upright = readQuality(small)
         var bestAngle = 0
         var bestScore = uprightScore
+        var probeScores: [Int: Double] = [0: uprightScore]
+        var cancelledFrom: Int?
         for angle in -limit...limit where angle != 0 {
             // Increment (and optional test pause) before the cancel check so
             // tests can cancel while held on the first angle (#762 Greptile).
             SevenSegmentOCR.deskewAngleCounter?.increment()
-            if Task.isCancelled { return (turned, 0) }
+            if Task.isCancelled {
+                cancelledFrom = angle
+                break
+            }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
+            probeScores[angle] = value
             // A tilt that lights an extra segment is a worse read, even when
             // the row sums vary more. Turning never changes which polarity is
             // ink, so a tilt that reads the other one is reading the glass
@@ -1013,16 +1026,77 @@ private struct GrayBuffer {
                 bestAngle = angle
             }
         }
+        if cancelledFrom != nil {
+            return (
+                turned,
+                0,
+                deskewProbeAttempts(
+                    limit: limit,
+                    scores: probeScores,
+                    chosenDegrees: 0,
+                    cancelledFrom: cancelledFrom
+                )
+            )
+        }
+        var chosenDegrees = bestAngle
+        var resultBuffer = turned
         if bestAngle == 0 || uprightScore * 100 >= bestScore * 98 {
-            return (turned, 0)
+            chosenDegrees = 0
+            resultBuffer = turned
+        } else {
+            let tilted = turned.rotated(degrees: Double(bestAngle))
+            // The loose mask can prefer a tilt that smears the digit rows back
+            // together. Keep the upright crop when that tilt closes the core.
+            if coreStaysOpen(turned), !coreStaysOpen(tilted) {
+                chosenDegrees = 0
+                resultBuffer = turned
+            } else {
+                chosenDegrees = bestAngle
+                resultBuffer = tilted
+            }
         }
-        let tilted = turned.rotated(degrees: Double(bestAngle))
-        // The loose mask can prefer a tilt that smears the digit rows back
-        // together. Keep the upright crop when that tilt closes the core.
-        if coreStaysOpen(turned), !coreStaysOpen(tilted) {
-            return (turned, 0)
+        return (
+            resultBuffer,
+            chosenDegrees,
+            deskewProbeAttempts(
+                limit: limit,
+                scores: probeScores,
+                chosenDegrees: chosenDegrees,
+                cancelledFrom: nil
+            )
+        )
+    }
+
+    /// One score-only row per whole-degree probe (−limit…limit). No pass = no row
+    /// is handled by the caller (limit 0 returns an empty list above).
+    private static func deskewProbeAttempts(
+        limit: Int,
+        scores: [Int: Double],
+        chosenDegrees: Int,
+        cancelledFrom: Int?
+    ) -> [OCRAttemptRecord] {
+        (-limit...limit).map { angle in
+            if cancelledFrom != nil, angle != 0, scores[angle] == nil {
+                return OCRAttemptRecord(
+                    id: "deskew:\(angle)",
+                    text: nil,
+                    confidence: 0,
+                    outcome: .cancelled,
+                    chosen: false,
+                    deskewDegrees: angle
+                )
+            }
+            let value = scores[angle] ?? 0
+            return OCRAttemptRecord(
+                id: "deskew:\(angle)",
+                text: nil,
+                confidence: 0,
+                outcome: .success,
+                chosen: angle == chosenDegrees,
+                metrics: ["score": value],
+                deskewDegrees: angle
+            )
         }
-        return (tilted, bestAngle)
     }
 
     /// Lowest cell confidence, how many digits, and the polarity read as ink
