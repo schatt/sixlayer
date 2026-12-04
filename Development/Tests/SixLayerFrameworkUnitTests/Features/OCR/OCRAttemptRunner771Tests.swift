@@ -31,9 +31,7 @@ struct OCRAttemptRunner771Tests {
     }
 
     @Test func mapAttempts_respectsCoreBudget() async {
-        let lock = NSLock()
-        var inFlight = 0
-        var peak = 0
+        let peak = PeakCounter()
         let inputs = Array(0..<8)
 
         _ = await OCRAttemptRunner.mapAttempts(
@@ -43,25 +41,20 @@ struct OCRAttemptRunner771Tests {
                 OCRAttemptRecord(id: "\(i)", text: nil, confidence: 0, outcome: .cancelled)
             },
             operation: { i in
-                lock.lock()
-                inFlight += 1
-                peak = max(peak, inFlight)
-                lock.unlock()
+                await peak.enter()
                 try? await Task.sleep(nanoseconds: 30_000_000)
-                lock.lock()
-                inFlight -= 1
-                lock.unlock()
+                await peak.leave()
                 return OCRAttemptRecord(id: "\(i)", text: nil, confidence: 1, outcome: .success)
             }
         )
 
-        #expect(peak <= 2)
-        #expect(peak >= 1)
+        let maxInFlight = await peak.maximum
+        #expect(maxInFlight <= 2)
+        #expect(maxInFlight >= 1)
     }
 
     @Test func mapAttempts_onCancel_keepsFinishedAndMarksRemainderCancelled() async {
-        let started = NSLock()
-        var startedCount = 0
+        let started = PeakCounter()
         let gate = AsyncGate()
 
         let task = Task {
@@ -72,12 +65,10 @@ struct OCRAttemptRunner771Tests {
                     OCRAttemptRecord(id: "item:\(i)", text: nil, confidence: 0, outcome: .cancelled)
                 },
                 operation: { i in
-                    started.lock()
-                    startedCount += 1
-                    let n = startedCount
-                    started.unlock()
+                    let n = await started.enter()
                     if n <= 2 {
                         await gate.wait()
+                        await started.leave()
                         return OCRAttemptRecord(
                             id: "item:\(i)",
                             text: "ok",
@@ -85,6 +76,7 @@ struct OCRAttemptRunner771Tests {
                             outcome: .success
                         )
                     }
+                    await started.leave()
                     return OCRAttemptRecord(
                         id: "item:\(i)",
                         text: nil,
@@ -97,10 +89,7 @@ struct OCRAttemptRunner771Tests {
 
         // Wait until two workers are blocked on the gate, then cancel.
         for _ in 0..<50 {
-            started.lock()
-            let n = startedCount
-            started.unlock()
-            if n >= 2 { break }
+            if await started.maximum >= 2 { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         task.cancel()
@@ -114,6 +103,23 @@ struct OCRAttemptRunner771Tests {
         #expect(cancelled.count >= 1)
         #expect(successes.count + cancelled.count == 4)
         #expect(!rows.isEmpty)
+    }
+}
+
+/// Tracks concurrent enter/leave for budget assertions.
+private actor PeakCounter {
+    private var inFlight = 0
+    private(set) var maximum = 0
+
+    @discardableResult
+    func enter() -> Int {
+        inFlight += 1
+        maximum = max(maximum, inFlight)
+        return inFlight
+    }
+
+    func leave() {
+        inFlight -= 1
     }
 }
 
