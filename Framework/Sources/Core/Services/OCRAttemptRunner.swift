@@ -14,20 +14,20 @@ import Foundation
 /// ``cancelledRecord`` (partial ledger, not empty `attempts`).
 public enum OCRAttemptRunner: Sendable {
 
-    /// Map each input to an ``OCRAttemptRecord`` with at most
+    /// Run `operation` for each input with at most
     /// ``OCRConcurrencyLimit/resolvedWorkerCount`` concurrent tasks.
-    /// Results are in input order.
-    public static func mapAttempts<Input: Sendable>(
+    /// Results are in input order; `nil` means the input never completed
+    /// (cancel before finish).
+    public static func mapBounded<Input: Sendable, Output: Sendable>(
         _ inputs: [Input],
         limit: OCRConcurrencyLimit = .allCores,
-        cancelledRecord: @escaping @Sendable (Input) -> OCRAttemptRecord,
-        operation: @escaping @Sendable (Input) async -> OCRAttemptRecord
-    ) async -> [OCRAttemptRecord] {
+        operation: @escaping @Sendable (Input) async -> Output
+    ) async -> [Output?] {
         guard !inputs.isEmpty else { return [] }
         let workerLimit = limit.resolvedWorkerCount
-        var results = [OCRAttemptRecord?](repeating: nil, count: inputs.count)
+        var results = [Output?](repeating: nil, count: inputs.count)
 
-        await withTaskGroup(of: (Int, OCRAttemptRecord).self) { group in
+        await withTaskGroup(of: (Int, Output).self) { group in
             var nextIndex = 0
             var inFlight = 0
 
@@ -39,16 +39,16 @@ public enum OCRAttemptRunner: Sendable {
                     inFlight += 1
                     let input = inputs[index]
                     group.addTask {
-                        let record = await operation(input)
-                        return (index, record)
+                        let value = await operation(input)
+                        return (index, value)
                     }
                 }
             }
 
             enqueueAvailable()
-            for await (index, record) in group {
+            for await (index, value) in group {
                 inFlight -= 1
-                results[index] = record
+                results[index] = value
                 if Task.isCancelled {
                     group.cancelAll()
                 } else {
@@ -57,8 +57,21 @@ public enum OCRAttemptRunner: Sendable {
             }
         }
 
+        return results
+    }
+
+    /// Map each input to an ``OCRAttemptRecord`` with at most
+    /// ``OCRConcurrencyLimit/resolvedWorkerCount`` concurrent tasks.
+    /// Results are in input order. Incomplete inputs use ``cancelledRecord``.
+    public static func mapAttempts<Input: Sendable>(
+        _ inputs: [Input],
+        limit: OCRConcurrencyLimit = .allCores,
+        cancelledRecord: @escaping @Sendable (Input) -> OCRAttemptRecord,
+        operation: @escaping @Sendable (Input) async -> OCRAttemptRecord
+    ) async -> [OCRAttemptRecord] {
+        let outputs = await mapBounded(inputs, limit: limit, operation: operation)
         return inputs.enumerated().map { index, input in
-            results[index] ?? cancelledRecord(input)
+            outputs[index] ?? cancelledRecord(input)
         }
     }
 }
