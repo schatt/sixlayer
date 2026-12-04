@@ -75,6 +75,20 @@ struct OCRSevenSegment576Tests {
         #expect(result.boundingBoxes == segmentBoxes(result))
     }
 
+    /// Within-call strategies are exposed on ``OCRResult/breakdown`` (#756).
+    @Test func decodeExposesMaskFlatAndLatticeBreakdownRows() {
+        let result = decode(panel(["31.25"]))
+        #expect(result.extractedText == "31.25")
+        let ids = result.breakdown.map(\.id)
+        #expect(ids.contains("mask"))
+        #expect(ids.contains("flat"))
+        #expect(ids.contains("lattice"))
+        #expect(result.breakdown.count >= 3)
+        let lattice = result.breakdown.first { $0.id == "lattice" }
+        #expect(lattice?.text == "31.25" || lattice?.outcome == .success)
+        #expect(result.breakdown.allSatisfy { $0.duration != nil })
+    }
+
     @Test func twoThreeAndFourRowsComeBackInOrder() {
         #expect(decode(panel(["32.88", "8.022"])).extractedText == "32.88\n8.022")
         #expect(decode(panel(["11", "22", "33"])).extractedText == "11\n22\n33")

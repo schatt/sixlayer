@@ -381,11 +381,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             recognitionLines: recognitionLines
         )
         var structuredData = extracted.data
+        var fieldSegments = extracted.segments
         var adjustedFields: [String: String] = [:]
         
         let (correctedData, decimalAdjustments) = correctDecimalPlacement(in: structuredData, context: context)
         structuredData = correctedData
         adjustedFields.merge(decimalAdjustments) { _, new in new }
+        applyAdjustmentDiscount(to: &fieldSegments, adjustedFieldIds: decimalAdjustments.keys)
         
         let (validatedData, rangeWarnings) = validateFieldRanges(in: structuredData, context: context)
         structuredData = validatedData
@@ -394,7 +396,12 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         }
         
         if context.extractionMode == .automatic || context.extractionMode == .hybrid {
-            let (calculatedData, calculatedAdjustments) = applyCalculationGroups(to: structuredData, context: context)
+            let (calculatedData, calculatedAdjustments) = applyCalculationGroups(
+                to: structuredData,
+                context: context,
+                fieldSegments: &fieldSegments,
+                fallbackConfidence: baseResult.confidence
+            )
             structuredData = calculatedData
             adjustedFields.merge(calculatedAdjustments) { _, new in new }
         }
@@ -409,7 +416,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             adjustedFields: adjustedFields,
             extractionConfidence: extractionConfidence,
             missingRequiredFields: missingFields,
-            fieldSegments: extracted.segments
+            fieldSegments: fieldSegments
         )
     }
     
@@ -970,9 +977,16 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         return (validatedData, rangeWarnings)
     }
     
-    /// Apply calculation groups to derive missing field values
+    /// Apply calculation groups to derive missing field values.
+    /// Created fields get ``OCRFieldSegment/confidence`` = product of dependency
+    /// confidences (#756); missing segment confidences fall back to `fallbackConfidence`.
     /// Returns: (calculated data, adjustments map: fieldId -> description)
-    private func applyCalculationGroups(to structuredData: [String: String], context: OCRContext) -> ([String: String], [String: String]) {
+    private func applyCalculationGroups(
+        to structuredData: [String: String],
+        context: OCRContext,
+        fieldSegments: inout [String: OCRFieldSegment],
+        fallbackConfidence: Float
+    ) -> ([String: String], [String: String]) {
         var result = structuredData
         var adjustments: [String: String] = [:]
         
@@ -1029,14 +1043,54 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                     fieldValues: result,
                     locale: locale
                 ) {
-                    result[targetField] = String(calculatedValue)
+                    let text = String(calculatedValue)
+                    result[targetField] = text
                     let formula = group.formula
                     adjustments[targetField] = "Calculated from formula: \(formula) = \(String(format: "%.2f", calculatedValue))"
+                    fieldSegments[targetField] = calculatedFieldSegment(
+                        text: text,
+                        dependentFields: group.dependentFields,
+                        fieldSegments: fieldSegments,
+                        fallbackConfidence: fallbackConfidence
+                    )
                 }
             }
         }
         
         return (result, adjustments)
+    }
+
+    /// Created-field confidence = product of dependency field confidences (#756).
+    /// Uses `fallbackConfidence` when a dependency has no bound ``OCRFieldSegment``.
+    private func calculatedFieldSegment(
+        text: String,
+        dependentFields: [String],
+        fieldSegments: [String: OCRFieldSegment],
+        fallbackConfidence: Float
+    ) -> OCRFieldSegment {
+        let inputConfidences = dependentFields.map { dep in
+            fieldSegments[dep]?.confidence ?? fallbackConfidence
+        }
+        return OCRFieldSegment(
+            text: text,
+            boundingBox: .zero,
+            confidence: OCRConfidenceComposition.product(of: inputConfidences)
+        )
+    }
+
+    /// Discount bound field confidence after a value-changing adjustment (#756).
+    private func applyAdjustmentDiscount(
+        to fieldSegments: inout [String: OCRFieldSegment],
+        adjustedFieldIds: Dictionary<String, String>.Keys
+    ) {
+        for fieldId in adjustedFieldIds {
+            guard let segment = fieldSegments[fieldId] else { continue }
+            fieldSegments[fieldId] = OCRFieldSegment(
+                text: segment.text,
+                boundingBox: segment.boundingBox,
+                confidence: OCRConfidenceComposition.afterAdjustment(segment.confidence)
+            )
+        }
     }
     
     /// Evaluate a calculation group formula.

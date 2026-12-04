@@ -448,26 +448,112 @@ public enum OCRLanguage: String, CaseIterable, Sendable {
     }
 }
 
-// MARK: - OCR Result
+// MARK: - OCR Result (#756 confidence / outcome / breakdown)
 
-/// The recognized segment a hints field was bound to (#720).
+/// Top-level result outcome. Orthogonal to confidence floats (#756).
+/// Cancel identity for cooperative cancel remains on `Task`; `.cancelled` is only for
+/// hosts that materialize an empty result shape (same empty/`0` text contract as #748).
+public enum OCRResultOutcome: String, Sendable, Equatable {
+    case success
+    case noText
+    case inputFailed
+    case cancelled
+
+    /// Default when callers omit ``OCRResult/outcome``: empty text → `.noText`, else `.success`.
+    public static func inferred(fromExtractedText text: String) -> OCRResultOutcome {
+        text.isEmpty ? .noText : .success
+    }
+}
+
+/// Within-call strategy row outcome (#756). Prefer an explicit skip/fail over empty text + `0`.
+public enum OCRDecodeBreakdownOutcome: Sendable, Equatable {
+    case success
+    case noText
+    case inputFailed
+    case skipped(reason: String)
+    case failed(reason: String)
+}
+
+/// One within-call decode strategy row on ``OCRResult/breakdown`` (#756).
+public struct OCRDecodeBreakdown: Sendable, Equatable {
+    public let id: String
+    public let text: String?
+    public let confidence: Float
+    public let duration: TimeInterval?
+    public let outcome: OCRDecodeBreakdownOutcome
+
+    public init(
+        id: String,
+        text: String?,
+        confidence: Float,
+        duration: TimeInterval? = nil,
+        outcome: OCRDecodeBreakdownOutcome
+    ) {
+        self.id = id
+        self.text = text
+        self.confidence = confidence
+        self.duration = duration
+        self.outcome = outcome
+    }
+}
+
+/// Composes field / derived confidences (#756).
+public enum OCRConfidenceComposition: Sendable {
+    /// Multiplier when a bound field's value was adjusted (e.g. decimal correction).
+    /// Soft certainty must not climb toward `1.0` via adjustment alone.
+    public static let adjustedFieldMultiplier: Float = 0.85
+
+    /// Product of input confidences (e.g. created Y from X·Z → conf(X) * conf(Z)).
+    /// Empty input list returns `0` (no evidence to multiply).
+    public static func product(of confidences: [Float]) -> Float {
+        guard !confidences.isEmpty else { return 0 }
+        return confidences.reduce(1, *)
+    }
+
+    /// Apply ``adjustedFieldMultiplier`` after a value-changing adjustment.
+    public static func afterAdjustment(_ confidence: Float) -> Float {
+        confidence * adjustedFieldMultiplier
+    }
+}
+
+/// The recognized segment a hints field was bound to (#720), or a created
+/// calculated field entry (#756).
 ///
-/// `text` and `boundingBox` are the raw segment as recognized, before decimal
-/// correction, range validation, or calculation groups.
+/// For label-bound fields, `text` and `boundingBox` are the raw segment as
+/// recognized, before decimal correction, range validation, or calculation
+/// groups. Created fields use the calculated text and a zero `boundingBox`.
 public struct OCRFieldSegment: Sendable, Equatable {
     public let text: String
     /// Same normalized, bottom-left-origin space as ``OCRRecognizedText/boundingBox`` for this decode.
     /// On the localized digit-panel path that space is the panel crop, not the full frame.
     /// Mapping to frame coordinates is tracked in #735.
+    /// Zero for calculation-created fields (no physical segment).
     public let boundingBox: CGRect
+    /// Host decision score for this field (#756). Must be passed explicitly —
+    /// there is no default `1.0` (soft certainty is not earned certainty).
+    public let confidence: Float
 
-    public init(text: String, boundingBox: CGRect) {
+    public init(text: String, boundingBox: CGRect, confidence: Float) {
         self.text = text
         self.boundingBox = boundingBox
+        self.confidence = confidence
     }
 }
 
-/// Result of OCR text recognition
+/// Result of OCR text recognition.
+///
+/// Confidence layers and bands (#756; **thresholds are host-owned**):
+/// - ``confidence`` — raw recognition quality for this extract
+/// - ``fieldSegments`` / ``OCRFieldSegment/confidence`` — per-field read quality
+///   (created fields use product of dependency confidences)
+/// - ``extractionConfidence`` — meta: right field set + trustworthy values
+/// - ``breakdown`` — within-call strategy rows (id, text, conf, optional duration, outcome)
+/// - ``outcome`` — success / noText / inputFailed / cancelled (not encoded in the float)
+///
+/// Band *meaning* (hosts choose cutoffs):
+/// - `1.0` — earned strong agreement (not minted by soft priors alone)
+/// - `0.6…0.99` — usable but uncertain; verify as needed
+/// - `≤0.6` — low; double-check
 public struct OCRResult: Sendable {
     public let extractedText: String
     public let confidence: Float
@@ -508,6 +594,12 @@ public struct OCRResult: Sendable {
     /// May contain a field that range validation later removed from ``structuredData``;
     /// each entry's text is the raw recognition, before decimal correction.
     public let fieldSegments: [String: OCRFieldSegment]
+
+    /// Distinct empty/success/cancel shape (#756). Orthogonal to ``confidence``.
+    public let outcome: OCRResultOutcome
+
+    /// Within-call strategy breakdown for lab/host observability (#756).
+    public let breakdown: [OCRDecodeBreakdown]
     
     public init(
         extractedText: String,
@@ -526,7 +618,9 @@ public struct OCRResult: Sendable {
         validationReason: String? = nil,
         chosenPanelRect: DisplayOCRNormalizedBox? = nil,
         deskewDegrees: Int? = nil,
-        fieldSegments: [String: OCRFieldSegment] = [:]
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        outcome: OCRResultOutcome? = nil,
+        breakdown: [OCRDecodeBreakdown] = []
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -543,6 +637,8 @@ public struct OCRResult: Sendable {
         self.chosenPanelRect = chosenPanelRect
         self.deskewDegrees = deskewDegrees
         self.fieldSegments = fieldSegments
+        self.outcome = outcome ?? .inferred(fromExtractedText: extractedText)
+        self.breakdown = breakdown
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
@@ -568,7 +664,9 @@ public struct OCRResult: Sendable {
                 uncategorizedExtractions: [],
                 isValid: false,
                 validationReason: "Confidence below threshold (\(threshold))",
-                fieldSegments: [:]
+                fieldSegments: [:],
+                outcome: .noText,
+                breakdown: []
             )
         }
     }
