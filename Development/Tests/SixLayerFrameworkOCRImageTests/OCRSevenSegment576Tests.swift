@@ -472,7 +472,7 @@ struct OCRSevenSegment576Tests {
 
     @Test func marksStayInsideTheFragment() async {
         #expect(await decode(panel(["3125"])).extractedText == "3125")
-        #expect(!await decode(panel(["3125"])).extractedText.contains("."))
+        #expect(!(await decode(panel(["3125"]))).extractedText.contains("."))
         // #661: comma must not become period; alone top-bar unknown must hold.
         let comma = await decode(panel(["1,234.56"]))
         #expect(comma.extractedText == "1,234.56")
