@@ -169,7 +169,7 @@ struct ExternalModuleIntegrationTests {
         let result = OCRResult(
             extractedText: "7.740",
             confidence: 1,
-            fieldSegments: ["volume": OCRFieldSegment(text: "7.740", boundingBox: box)]
+            fieldSegments: ["volume": OCRFieldSegment(text: "7.740", boundingBox: box, confidence: 0.9)]
         )
 
         #expect(result.fieldSegments["volume"]?.text == "7.740")

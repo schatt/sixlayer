@@ -41,6 +41,17 @@ struct OCRSegmentFieldBinding720Tests {
         #expect(segments["volume"] == nil)
     }
 
+    @Test func assignSegments_copiesSegmentConfidenceOntoFieldSegment() {
+        let fragments = pumpRows(sale: "32.88", volume: "7.740", saleConfidence: 0.7, volumeConfidence: 0.85)
+        let segments = OCRSegmentLabelBinding.assignSegments(
+            fragments: fragments.all,
+            patterns: ["sale": "This Sale", "volume": "Gallons"]
+        )
+
+        #expect(segments["sale"]?.confidence == 0.7)
+        #expect(segments["volume"]?.confidence == 0.85)
+    }
+
     // MARK: - Pipeline exposes the same binding on the result path
 
     @Test func applyStructuredExtraction_exposesFieldSegmentsForAssignedHints() {
@@ -76,7 +87,7 @@ struct OCRSegmentFieldBinding720Tests {
             extractedText: "7.740",
             confidence: 0.1,
             fieldSegments: [
-                "volume": OCRFieldSegment(text: "7.740", boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.2, height: 0.1))
+                "volume": OCRFieldSegment(text: "7.740", boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.2, height: 0.1), confidence: 0.9)
             ]
         )
 
@@ -93,9 +104,15 @@ struct OCRSegmentFieldBinding720Tests {
     }
 
     /// Two stacked rows: a printed label sits directly above each digit row.
-    private func pumpRows(sale: String, volume: String, volumeLabel: String? = "Gallons") -> PumpRows {
-        let saleSegment = fragment(sale, x: 0.2, y: 0.70, w: 0.2, h: 0.10, role: .segment)
-        let volumeSegment = fragment(volume, x: 0.2, y: 0.40, w: 0.2, h: 0.10, role: .segment)
+    private func pumpRows(
+        sale: String,
+        volume: String,
+        volumeLabel: String? = "Gallons",
+        saleConfidence: Float = 1,
+        volumeConfidence: Float = 1
+    ) -> PumpRows {
+        let saleSegment = fragment(sale, x: 0.2, y: 0.70, w: 0.2, h: 0.10, role: .segment, confidence: saleConfidence)
+        let volumeSegment = fragment(volume, x: 0.2, y: 0.40, w: 0.2, h: 0.10, role: .segment, confidence: volumeConfidence)
         var all = [
             fragment("This Sale", x: 0.2, y: 0.82, w: 0.2, h: 0.04, role: .label),
             saleSegment,
@@ -113,8 +130,9 @@ struct OCRSegmentFieldBinding720Tests {
         y: CGFloat,
         w: CGFloat,
         h: CGFloat,
-        role: OCRRecognizedText.Role
+        role: OCRRecognizedText.Role,
+        confidence: Float = 1
     ) -> OCRRecognizedText {
-        OCRRecognizedText(text: text, boundingBox: CGRect(x: x, y: y, width: w, height: h), confidence: 1, role: role)
+        OCRRecognizedText(text: text, boundingBox: CGRect(x: x, y: y, width: w, height: h), confidence: confidence, role: role)
     }
 }

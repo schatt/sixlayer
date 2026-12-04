@@ -75,6 +75,20 @@ struct OCRSevenSegment576Tests {
         #expect(result.boundingBoxes == segmentBoxes(result))
     }
 
+    /// Within-call strategies are exposed on ``OCRResult/breakdown`` (#756).
+    @Test func decodeExposesMaskFlatAndLatticeBreakdownRows() {
+        let result = decode(panel(["31.25"]))
+        #expect(result.extractedText == "31.25")
+        let ids = result.breakdown.map(\.id)
+        #expect(ids.contains("mask"))
+        #expect(ids.contains("flat"))
+        #expect(ids.contains("lattice"))
+        #expect(result.breakdown.count >= 3)
+        let lattice = result.breakdown.first { $0.id == "lattice" }
+        #expect(lattice?.text == "31.25" || lattice?.outcome == .success)
+        #expect(result.breakdown.allSatisfy { $0.duration != nil })
+    }
+
     @Test func twoThreeAndFourRowsComeBackInOrder() {
         #expect(decode(panel(["32.88", "8.022"])).extractedText == "32.88\n8.022")
         #expect(decode(panel(["11", "22", "33"])).extractedText == "11\n22\n33")
@@ -719,6 +733,20 @@ struct OCRSevenSegment576Tests {
         #expect(decode(tilted, maximum: 6).extractedText == "31.25")
     }
 
+    /// #600: the chosen tilt is reported on the result. Deskew off means no tilt.
+    @Test func decodeReportsNoTiltWhenDeskewIsOff() {
+        let image = SegmentPanel.render(rows: [atoms("31.25")])
+        #expect(decode(image, maximum: 0).deskewDegrees == 0)
+    }
+
+    /// #600: a tilted panel reports a whole-degree tilt inside the caller maximum.
+    @Test func decodeReportsTheTiltItChoseWithinTheMaximum() {
+        let tilted = SegmentPanel.render(rows: [atoms("31.25")], tiltDegrees: 3)
+        let degrees = decode(tilted, maximum: 3).deskewDegrees
+        #expect(degrees != nil)
+        #expect((-3...3).contains(degrees ?? 99))
+    }
+
     @Test func quarterTurnStillReadsTheDigits() {
         // The scenario 1 crop stores the LCD on its side. A few degrees of
         // deskew cannot stand that up.
@@ -1038,6 +1066,7 @@ struct OCRSevenSegment576Tests {
             PlatformImage(cgImage: panel(["31.25"])),
             context: context
         )
+        #expect(result.deskewDegrees != nil)
         #expect(service.visionTextRecognitionRequestCount > before)
         #expect(result.extractedText == "31.25")
         #expect(result.confidence == 1)
