@@ -109,6 +109,58 @@ struct OCRSevenSegment576Tests {
         #expect(result.attempts.filter { $0.id.hasPrefix("dualPass:3/deskew:") }.filter(\.chosen).count == 1)
     }
 
+    /// Localization off → no locate attempt rows (#771; no pass = no row).
+    @Test func decodeWithoutLocalization_emitsNoLocateAttemptRows() async {
+        let result = await decode(panel(["31.25"]), maximum: 0)
+        #expect(result.attempts.allSatisfy { !$0.id.hasPrefix("locate:") && !$0.id.contains("/locate:") })
+    }
+
+    /// Classical panel find on a sealed panel in a full frame emits locate:classical (#771).
+    @Test func decodeWithLocalization_emitsClassicalLocateAttempt() async {
+        let panelImage = sealedBothRowsPanel()
+        let frame = embed(
+            panelImage,
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
+        let result = await SevenSegmentOCR.decode(
+            cgImage: frame,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: true
+        )
+        let locate = result.attempts.filter { $0.id == "locate:classical" }
+        #expect(locate.count == 1)
+        #expect(locate.first?.chosen == true)
+        #expect(locate.first?.outcome == .success)
+        #expect(result.attempts.contains { $0.id == "locate:trained" } == false)
+    }
+
+    /// mask / flat / lattice: at most one chosen at the strategy level (#771).
+    @Test func decodeMarksOneChosenStrategyAmongMaskFlatLattice() async {
+        let result = await decode(panel(["31.25"]), maximum: 0)
+        let strategy = result.attempts.filter { ["mask", "flat", "lattice"].contains($0.id) }
+        #expect(strategy.count >= 2)
+        #expect(strategy.filter(\.chosen).count == 1)
+    }
+
+    /// Frame search that runs but loses still leaves a frameSearch attempt row (#771).
+    @Test func shortConfidentRead_emitsFrameSearchAttemptWhenSearchRuns() async {
+        let sealed = SegmentPanel.render(rows: [atoms("88")], bezelLevel: 40, bezelWidth: 8)
+        let frame = embed(sealed, canvasWidth: 1200, canvasHeight: 1600, originX: 180, originY: 420, fill: 180)
+        let result = await SevenSegmentOCR.decode(
+            cgImage: frame,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: true
+        )
+        #expect(result.extractedText == "88")
+        #expect(result.attempts.contains { $0.id == "lattice:frameSearch" || $0.id.hasSuffix("/lattice:frameSearch") })
+        let search = result.attempts.first { $0.id == "lattice:frameSearch" || $0.id.hasSuffix("/lattice:frameSearch") }
+        #expect(search?.chosen == false)
+    }
+
     @Test func twoThreeAndFourRowsComeBackInOrder() async {
         #expect(await decode(panel(["32.88", "8.022"])).extractedText == "32.88\n8.022")
         #expect(await decode(panel(["11", "22", "33"])).extractedText == "11\n22\n33")
