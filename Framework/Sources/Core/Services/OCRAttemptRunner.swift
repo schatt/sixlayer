@@ -20,8 +20,8 @@ public enum OCRAttemptRunner: Sendable {
     public static func mapAttempts<Input: Sendable>(
         _ inputs: [Input],
         limit: OCRConcurrencyLimit = .allCores,
-        cancelledRecord: @Sendable (Input) -> OCRAttemptRecord,
-        operation: @Sendable (Input) async -> OCRAttemptRecord
+        cancelledRecord: @escaping @Sendable (Input) -> OCRAttemptRecord,
+        operation: @escaping @Sendable (Input) async -> OCRAttemptRecord
     ) async -> [OCRAttemptRecord] {
         guard !inputs.isEmpty else { return [] }
         let workerLimit = limit.resolvedWorkerCount
