@@ -293,26 +293,256 @@ public enum SevenSegmentOCR {
         // (s4 reads its price row only when tilted) and breaks others (s1 reads
         // only untilted). The read with the higher quality wins; ties keep the
         // untilted read. Prune a tilt here once it never wins on the photo set.
-        // Async entry (#771): no sync TaskGroup bridge — fan-out stays async.
-        _ = (concurrencyLimit, attemptDetail) // wired in dual-pass ledger step
+        // Async entry (#771): fan-out via OCRAttemptRunner — no sync bridge.
         let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
-        var best: OCRResult?
-        for tilt in tilts {
-            if Task.isCancelled { return cancelledOCRResult }
-            let read = decodeOnePass(
+        if tilts.count == 1 {
+            // Deskew limit 0 → unprefixed mask/flat/lattice only (no dualPass).
+            return decodeOnePass(
+                cgImage: cgImage,
+                deskewMaximumDegrees: tilts[0],
+                localizeDigitPanel: localizeDigitPanel,
+                panelLocator: panelLocator,
+                attemptDetail: attemptDetail
+            )
+        }
+
+        let passResults = await OCRAttemptRunner.mapBounded(
+            tilts,
+            limit: concurrencyLimit
+        ) { tilt in
+            decodeOnePass(
                 cgImage: cgImage,
                 deskewMaximumDegrees: tilt,
                 localizeDigitPanel: localizeDigitPanel,
-                panelLocator: panelLocator
+                panelLocator: panelLocator,
+                attemptDetail: attemptDetail
             )
-            if Task.isCancelled { return cancelledOCRResult }
+        }
+        if Task.isCancelled {
+            return cancelledOCRResultMergingDualPassAttempts(
+                tilts: tilts,
+                passResults: passResults,
+                attemptDetail: attemptDetail
+            )
+        }
+
+        var bestIndex: Int?
+        var best: OCRResult?
+        for (index, read) in passResults.enumerated() {
+            guard let read else { continue }
             if let current = best {
-                if prefersDeskewCandidate(read, over: current) { best = read }
+                if prefersDeskewCandidate(read, over: current) {
+                    best = read
+                    bestIndex = index
+                }
             } else {
                 best = read
+                bestIndex = index
             }
         }
-        return best ?? cancelledOCRResult
+        guard let best, let bestIndex else {
+            return cancelledOCRResultMergingDualPassAttempts(
+                tilts: tilts,
+                passResults: passResults,
+                attemptDetail: attemptDetail
+            )
+        }
+        let attempts = dualPassAttemptLedger(
+            tilts: tilts,
+            passResults: passResults,
+            chosenIndex: bestIndex,
+            attemptDetail: attemptDetail
+        )
+        return OCRResult(
+            extractedText: best.extractedText,
+            confidence: best.confidence,
+            boundingBoxes: best.boundingBoxes,
+            textTypes: best.textTypes,
+            processingTime: best.processingTime,
+            language: best.language,
+            structuredData: best.structuredData,
+            extractionConfidence: best.extractionConfidence,
+            missingRequiredFields: best.missingRequiredFields,
+            adjustedFields: best.adjustedFields,
+            uncategorizedExtractions: best.uncategorizedExtractions,
+            recognizedTexts: best.recognizedTexts,
+            isValid: best.isValid,
+            validationReason: best.validationReason,
+            chosenPanelRect: best.chosenPanelRect,
+            deskewDegrees: best.deskewDegrees,
+            fieldSegments: best.fieldSegments,
+            outcome: best.outcome,
+            attempts: attempts
+        )
+    }
+
+    /// Build dualPass:* attempt rows; unfinished passes become `.cancelled`.
+    private static func dualPassAttemptLedger(
+        tilts: [Double],
+        passResults: [OCRResult?],
+        chosenIndex: Int?,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        var rows: [OCRAttemptRecord] = []
+        for (index, tilt) in tilts.enumerated() {
+            let prefix = dualPassAttemptId(tilt: tilt)
+            let chosen = chosenIndex == index
+            if let read = passResults[index] {
+                rows.append(
+                    dualPassParentRecord(
+                        id: prefix,
+                        from: read,
+                        chosen: chosen,
+                        attemptDetail: attemptDetail
+                    )
+                )
+                rows.append(contentsOf: prefixAttemptRows(read.attempts, prefix: prefix, attemptDetail: attemptDetail))
+            } else {
+                rows.append(
+                    OCRAttemptRecord(
+                        id: prefix,
+                        text: nil,
+                        confidence: 0,
+                        outcome: .cancelled,
+                        chosen: false
+                    )
+                )
+            }
+        }
+        return rows
+    }
+
+    private static func cancelledOCRResultMergingDualPassAttempts(
+        tilts: [Double],
+        passResults: [OCRResult?],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRResult {
+        let attempts = dualPassAttemptLedger(
+            tilts: tilts,
+            passResults: passResults,
+            chosenIndex: nil,
+            attemptDetail: attemptDetail
+        )
+        var empty = cancelledOCRResult
+        empty = OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
+        )
+        return empty
+    }
+
+    private static func dualPassAttemptId(tilt: Double) -> String {
+        let degrees = Int(tilt.rounded(.down))
+        return "dualPass:\(degrees)"
+    }
+
+    private static func dualPassParentRecord(
+        id: String,
+        from result: OCRResult,
+        chosen: Bool,
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRAttemptRecord {
+        let text = result.extractedText
+        let outcome: OCRAttemptOutcome
+        switch result.outcome {
+        case .success: outcome = text.isEmpty ? .noText : .success
+        case .noText: outcome = .noText
+        case .inputFailed: outcome = .inputFailed
+        case .cancelled: outcome = .cancelled
+        }
+        return attemptRecord(
+            id: id,
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: result.processingTime,
+            outcome: outcome,
+            chosen: chosen,
+            decisionNote: chosen ? "dualPass winner" : "dualPass loser",
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts,
+            attemptDetail: attemptDetail
+        )
+    }
+
+    private static func prefixAttemptRows(
+        _ rows: [OCRAttemptRecord],
+        prefix: String,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        rows.map { row in
+            attemptRecord(
+                id: "\(prefix)/\(row.id)",
+                text: row.text,
+                confidence: row.confidence,
+                duration: row.duration,
+                outcome: row.outcome,
+                chosen: row.chosen,
+                decisionNote: row.decisionNote,
+                metrics: row.metrics,
+                panelRect: row.panelRect,
+                deskewDegrees: row.deskewDegrees,
+                boundingBoxes: row.boundingBoxes,
+                structuredData: row.structuredData,
+                fieldSegments: row.fieldSegments,
+                recognizedTexts: row.recognizedTexts,
+                attemptDetail: attemptDetail
+            )
+        }
+    }
+
+    private static func attemptRecord(
+        id: String,
+        text: String?,
+        confidence: Float,
+        duration: TimeInterval?,
+        outcome: OCRAttemptOutcome,
+        chosen: Bool,
+        decisionNote: String? = nil,
+        metrics: [String: Double] = [:],
+        panelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil,
+        boundingBoxes: [CGRect] = [],
+        structuredData: [String: String] = [:],
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        recognizedTexts: [OCRRecognizedText] = [],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRAttemptRecord {
+        switch attemptDetail {
+        case .summary:
+            return OCRAttemptRecord(
+                id: id,
+                text: text,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                decisionNote: decisionNote,
+                metrics: metrics
+            )
+        case .detailed:
+            return OCRAttemptRecord(
+                id: id,
+                text: text,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                decisionNote: decisionNote,
+                metrics: metrics,
+                boundingBoxes: boundingBoxes,
+                structuredData: structuredData,
+                panelRect: panelRect,
+                deskewDegrees: deskewDegrees,
+                fieldSegments: fieldSegments,
+                recognizedTexts: recognizedTexts
+            )
+        }
     }
 
     /// Pick among untilted/tilted full reads (#721). Same digit sequence → fewer
@@ -344,8 +574,10 @@ public enum SevenSegmentOCR {
         cgImage: CGImage,
         deskewMaximumDegrees: Double,
         localizeDigitPanel: Bool,
-        panelLocator: DisplayOCRPanelLocator?
+        panelLocator: DisplayOCRPanelLocator?,
+        attemptDetail: OCRAttemptDetail = .summary
     ) -> OCRResult {
+        _ = attemptDetail
         if Task.isCancelled { return cancelledOCRResult }
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(
