@@ -7870,6 +7870,11 @@ extension SevenSegmentOCR {
     /// Confidence is the smallest share of the vote that any row won. Boxes
     /// come from the one read that agrees with the most winning rows, so
     /// they share that image's coordinates.
+    ///
+    /// Cancellation (#761): when the enclosing `Task` is cancelled, remaining
+    /// frames are not started and the result is empty text with confidence
+    /// `0` (same contract as single-frame cancel, #748). In-flight frame
+    /// decodes may finish; their partial votes are discarded.
     public static func decode(
         frames: [CGImage],
         keyFrame: CGImage? = nil,
