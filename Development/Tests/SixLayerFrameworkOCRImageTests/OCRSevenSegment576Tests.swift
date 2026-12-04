@@ -331,8 +331,9 @@ struct OCRSevenSegment576Tests {
         // The wash paints the volume gaps at ink level, decimal gap included.
         // The row drawn is 8.022, so 8.022 is the correct read. Do not weaken
         // this to 8022 to match decoder output (#721).
+        let knownIssueRead = await decode(image, maximum: 0).extractedText
         withKnownIssue("Solid gap wash still drops the volume decimal (#591 / #721)") {
-            #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
+            #expect(knownIssueRead == "32.88\n8.022")
         }
     }
 
@@ -418,8 +419,9 @@ struct OCRSevenSegment576Tests {
             tallHaze: true,
             valleyStreak: true
         )
+        let knownIssueRead = await decode(image, maximum: 0).extractedText
         withKnownIssue("Valley streak plus tall-haze/left-scratch still hides glyphs (#612 / #721)") {
-            #expect(await decode(image, maximum: 0).extractedText == "32.88\n8.022")
+            #expect(knownIssueRead == "32.88\n8.022")
         }
     }
 
@@ -1347,8 +1349,9 @@ struct OCRSevenSegment576Tests {
             SegmentPanel.render(rows: [atoms("8")]),
             rows: (quarter - 2)..<(quarter + 3)
         )
+        let knownIssueRead = await decode(punched, maximum: 0).extractedText
         withKnownIssue("Empty scanline stem still reads as 6 instead of 8 (#721)") {
-            #expect(await decode(punched, maximum: 0).extractedText == "8")
+            #expect(knownIssueRead == "8")
         }
     }
 
@@ -1362,7 +1365,7 @@ struct OCRSevenSegment576Tests {
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)),
         arguments: OCRSevenSegment576Tests.pumpPhotos
     )
-    func pumpPhotoReadsItsExpectedValues(_ photoPath: String) throws {
+    func pumpPhotoReadsItsExpectedValues(_ photoPath: String) async throws {
         let photo = Self.sevenSegmentFixtures.appendingPathComponent(photoPath)
         let folder = photo.deletingLastPathComponent()
         let labels = try JSONSerialization.jsonObject(
@@ -1411,7 +1414,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
     )
-    func uprightScenario1HandCropReadsBothRows() throws {
+    func uprightScenario1HandCropReadsBothRows() async throws {
         let path = Self.scenario1Photo
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         let upright = try #require(PlatformImage.cgImage(opening: data))
@@ -1432,7 +1435,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
     )
-    func uprightScenario1LocalizesAndReadsBothRows() throws {
+    func uprightScenario1LocalizesAndReadsBothRows() async throws {
         let path = Self.scenario1Photo
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         let upright = try #require(PlatformImage.cgImage(opening: data))
@@ -1458,7 +1461,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario7Photo))
     )
-    func scenario7HandPanelLocalizeFalseVsTrue() throws {
+    func scenario7HandPanelLocalizeFalseVsTrue() async throws {
         let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario7Photo))
         let image = try #require(PlatformImage.cgImage(opening: data))
         // Lab hand panel (schema packet on s7 editing example).
@@ -1504,7 +1507,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario7Photo))
     )
-    func scenario7DigitPanelRegionOverlapsSaleGlass() throws {
+    func scenario7DigitPanelRegionOverlapsSaleGlass() async throws {
         let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario7Photo))
         let image = try #require(PlatformImage.cgImage(opening: data))
         let hand = CGRect(
@@ -1558,7 +1561,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario7Photo))
     )
-    func scenario7SealedCropRelocalizeReadsExpected() throws {
+    func scenario7SealedCropRelocalizeReadsExpected() async throws {
         let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario7Photo))
         let image = try #require(PlatformImage.cgImage(opening: data))
         let panel = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
@@ -2029,7 +2032,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.lightDigits7493Photo))
     )
-    func lightDigits7493FlatArbitrationReadsLabeledRows() throws {
+    func lightDigits7493FlatArbitrationReadsLabeledRows() async throws {
         let photo = URL(fileURLWithPath: Self.lightDigits7493Photo)
         let labels = try JSONSerialization.jsonObject(
             with: Data(contentsOf: photo.deletingLastPathComponent().appendingPathComponent("expected_values.json"))
@@ -2073,7 +2076,7 @@ struct OCRSevenSegment576Tests {
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.fuelPurchaseScenario5Photo))
     )
-    func scenario5SaleDisplayCropMatchesHandCutFloor() throws {
+    func scenario5SaleDisplayCropMatchesHandCutFloor() async throws {
         let photo = URL(fileURLWithPath: Self.fuelPurchaseScenario5Photo)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let fitted = try #require(fitIntoBox(image, width: 1200, height: 1600))
