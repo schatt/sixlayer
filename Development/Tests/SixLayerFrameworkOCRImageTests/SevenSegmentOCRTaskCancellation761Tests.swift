@@ -59,9 +59,13 @@ struct SevenSegmentOCRTaskCancellation761Tests {
 
     /// Cancelling after the first frame starts must stop remaining frame work
     /// and still return empty/`0` (not a partial vote).
+    ///
+    /// Use more images than typical `activeProcessorCount` so the work-queue
+    /// pause gate holds only one claim per worker; remaining indices stay
+    /// unclaimed after cancel (`midFlight.count < baseline`).
     @Test func cancelledMultiFrameStopsRemainingFrameDecodes() async throws {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
-        let frameCount = 8
+        let frameCount = 32
         let frames = Array(repeating: image, count: frameCount)
 
         let baseline = SevenSegmentLocateCropCounter()
