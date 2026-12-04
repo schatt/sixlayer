@@ -136,6 +136,9 @@ public struct SegmentSearchHit: Equatable, Sendable {
 }
 
 public enum SevenSegmentOCR {
+    /// Optional per-task deskew angle-trial counter for cooperative-cancel tests (#748).
+    @TaskLocal static var deskewAngleCounter: SevenSegmentLocateCropCounter?
+
     /// Size of the image the frame finder searches. Callers map the rect back
     /// with `fullWidth / smallWidth` and `fullHeight / smallHeight`.
     ///
@@ -268,28 +271,40 @@ public enum SevenSegmentOCR {
     /// After localization, analysis is fitted to ``digitPanelAnalysisMaxSide``
     /// so full-resolution panel crops from the training harness do not stall
     /// in `localRange` (#654). Normalized glyph boxes stay valid (same aspect).
+    ///
+    /// **Cancellation (#748):** cooperative. If the enclosing ``Task`` is
+    /// cancelled, returns an empty result (`extractedText` empty,
+    /// `confidence` 0) and stops remaining crops / lattice work. Cancel
+    /// identity stays on the Task — not a confidence sentinel (see #757).
     public static func decode(
         cgImage: CGImage,
         deskewMaximumDegrees: Double = 3,
         localizeDigitPanel: Bool = false,
         panelLocator: DisplayOCRPanelLocator? = nil
     ) -> OCRResult {
+        if Task.isCancelled { return cancelledOCRResult }
         // Candidate tilts, each a full read (#721). Deskew helps some photos
         // (s4 reads its price row only when tilted) and breaks others (s1 reads
         // only untilted). The read with the higher quality wins; ties keep the
         // untilted read. Prune a tilt here once it never wins on the photo set.
         let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
-        let reads = tilts.map { tilt in
-            decodeOnePass(
+        var best: OCRResult?
+        for tilt in tilts {
+            if Task.isCancelled { return cancelledOCRResult }
+            let read = decodeOnePass(
                 cgImage: cgImage,
                 deskewMaximumDegrees: tilt,
                 localizeDigitPanel: localizeDigitPanel,
                 panelLocator: panelLocator
             )
+            if Task.isCancelled { return cancelledOCRResult }
+            if let current = best {
+                if prefersDeskewCandidate(read, over: current) { best = read }
+            } else {
+                best = read
+            }
         }
-        return reads.dropFirst().reduce(reads[0]) { best, read in
-            prefersDeskewCandidate(read, over: best) ? read : best
-        }
+        return best ?? cancelledOCRResult
     }
 
     /// Pick among untilted/tilted full reads (#721). Same digit sequence → fewer
@@ -323,6 +338,7 @@ public enum SevenSegmentOCR {
         localizeDigitPanel: Bool,
         panelLocator: DisplayOCRPanelLocator?
     ) -> OCRResult {
+        if Task.isCancelled { return cancelledOCRResult }
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(
                 extractedText: "",
@@ -342,6 +358,7 @@ public enum SevenSegmentOCR {
         /// Panel used for decode, in original-frame pixels (#677).
         var chosenPanelPixels: CGRect?
         if localizeDigitPanel {
+            if Task.isCancelled { return cancelledOCRResult }
             if let located = locatedPanel(panelLocator?.panelRegion(in: cgImage), in: gray) {
                 chosenPanelPixels = located.region
                 gray = located.crop
@@ -349,13 +366,16 @@ public enum SevenSegmentOCR {
                 chosenPanelPixels = region
                 gray = cropped
             }
+            if Task.isCancelled { return cancelledOCRResult }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
+        if Task.isCancelled { return cancelledOCRResult }
         gray = gray.trimmingUniformMargin()
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
-        let upright = GrayBuffer.deskew(gray, maximumDegrees: deskewMaximumDegrees)
+        let (upright, tiltDegrees) = GrayBuffer.deskewTilt(gray, maximumDegrees: deskewMaximumDegrees)
+        if Task.isCancelled { return cancelledOCRResult }
         var breakdown: [OCRDecodeBreakdown] = []
         let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
@@ -398,12 +418,14 @@ public enum SevenSegmentOCR {
                 )
             }
         }
+        if Task.isCancelled { return cancelledOCRResult }
         let legacy = result(fragments)
         // Photographed panels: italic digits, segment gaps, reflections and
         // uneven light defeat the fixed-pixel path above. The lattice reader
         // measures everything from the panel itself (#576 real photos).
         let latticeStarted = ContinuousClock.now
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
+        if Task.isCancelled { return cancelledOCRResult }
         var lattice = result(rows.map { [latticeFragment($0, in: gray)] })
         let cropLattice = lattice.extractedText
         // The panel finder above can pick the wrong region of a real photo
@@ -418,9 +440,11 @@ public enum SevenSegmentOCR {
         let cropDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
         var frameSearchLattice: OCRResult?
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
+            if Task.isCancelled { return cancelledOCRResult }
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
             )
+            if Task.isCancelled { return cancelledOCRResult }
             if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
                 rows = located
                 lattice = result(located.map { [latticeFragment($0, in: frame)] })
@@ -428,6 +452,7 @@ public enum SevenSegmentOCR {
             }
         }
         breakdown.append(breakdownEntry(id: "lattice", from: lattice, elapsed: ContinuousClock.now - latticeStarted))
+        if Task.isCancelled { return cancelledOCRResult }
         // FrameSpace already remaps crop boxes to the photo (#735), so keep
         // legacy arbitration after a search. Only pin the panel to the whole
         // frame when the searched lattice is the read that wins (#724).
@@ -464,6 +489,7 @@ public enum SevenSegmentOCR {
             isValid: picked.isValid,
             validationReason: picked.validationReason,
             chosenPanelRect: chosenPanelRect,
+            deskewDegrees: tiltDegrees,
             breakdown: breakdown
         )
     }
@@ -487,6 +513,12 @@ public enum SevenSegmentOCR {
     private static func durationTimeInterval(_ elapsed: Duration) -> TimeInterval {
         let parts = elapsed.components
         return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+    }
+
+    /// Empty result for cooperative Task cancellation (#748). Same shape as
+    /// other empty failures; hosts that need cancel identity check the Task.
+    static var cancelledOCRResult: OCRResult {
+        OCRResult(extractedText: "", confidence: 0, outcome: .cancelled)
     }
 
     /// A located panel, clamped to the image and cropped, only when the crop
@@ -693,6 +725,11 @@ private struct GrayBuffer {
     }
 
     static func deskew(_ buffer: GrayBuffer, maximumDegrees: Double) -> GrayBuffer {
+        deskewTilt(buffer, maximumDegrees: maximumDegrees).buffer
+    }
+
+    /// The deskewed buffer and the whole-degree tilt applied to it (0 when none).
+    static func deskewTilt(_ buffer: GrayBuffer, maximumDegrees: Double) -> (buffer: GrayBuffer, degrees: Int) {
         // Padded single-line crops pull bezel and extra glass (#651). Trim
         // solid edge chrome, peel side glass tight (side pad invents stems),
         // and snap to the densest ink band with 4px vertical glass — enough
@@ -708,13 +745,17 @@ private struct GrayBuffer {
         let prepared = lineCrop && !staysLine ? trimmed : tightened
         let turned = lineCrop ? prepared : standingUp(prepared)
         let limit = Int(max(0, maximumDegrees).rounded(.down))
-        guard limit > 0 else { return turned }
+        guard limit > 0 else { return (turned, 0) }
         let small = turned.fitted(maxSide: 280)
         let uprightScore = score(small)
         let upright = readQuality(small)
         var bestAngle = 0
         var bestScore = uprightScore
         for angle in -limit...limit where angle != 0 {
+            // Increment (and optional test pause) before the cancel check so
+            // tests can cancel while held on the first angle (#762 Greptile).
+            SevenSegmentOCR.deskewAngleCounter?.increment()
+            if Task.isCancelled { return (turned, 0) }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
             // A tilt that lights an extra segment is a worse read, even when
@@ -733,15 +774,15 @@ private struct GrayBuffer {
             }
         }
         if bestAngle == 0 || uprightScore * 100 >= bestScore * 98 {
-            return turned
+            return (turned, 0)
         }
         let tilted = turned.rotated(degrees: Double(bestAngle))
         // The loose mask can prefer a tilt that smears the digit rows back
         // together. Keep the upright crop when that tilt closes the core.
         if coreStaysOpen(turned), !coreStaysOpen(tilted) {
-            return turned
+            return (turned, 0)
         }
-        return tilted
+        return (tilted, bestAngle)
     }
 
     /// Lowest cell confidence, how many digits, and the polarity read as ink
@@ -1721,6 +1762,7 @@ private struct GrayBuffer {
         var horizontalLow = [Int](repeating: 255, count: pixels.count)
         var horizontalHigh = [Int](repeating: 0, count: pixels.count)
         for y in 0..<height {
+            if Task.isCancelled { return (horizontalLow, horizontalHigh) }
             let row = y * width
             for x in 0..<width {
                 let x0 = max(0, x - radius)
@@ -1741,6 +1783,7 @@ private struct GrayBuffer {
         var low = [Int](repeating: 255, count: pixels.count)
         var high = [Int](repeating: 0, count: pixels.count)
         for x in 0..<width {
+            if Task.isCancelled { return (low, high) }
             for y in 0..<height {
                 let y0 = max(0, y - radius)
                 let y1 = min(height - 1, y + radius)
@@ -2687,10 +2730,14 @@ private extension GrayBuffer {
     /// library photos do not stall in `localRange` (#650). The returned rect
     /// is mapped back to this buffer's coordinates.
     func digitPanelBounds() -> CGRect? {
+        if Task.isCancelled { return nil }
         let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        if Task.isCancelled { return nil }
         SevenSegmentOCR.lastDigitPanelAnalysisLongEdge = max(analysis.width, analysis.height)
         let raw = analysis.masks()
+        if Task.isCancelled { return nil }
         let darkPanels = analysis.sealedPanels(in: raw.dark)
+        if Task.isCancelled { return nil }
         let lightPanels = analysis.sealedPanels(in: raw.light)
         guard var found = Self.largerPanel(darkPanels.first, lightPanels.first) else { return nil }
         // The largest sealed pocket can be the whole pump face or a banner.
@@ -2709,6 +2756,7 @@ private extension GrayBuffer {
             }
             var best = (digits: digits(in: found), area: found.width * found.height)
             for rect in candidates where rect != found {
+                if Task.isCancelled { return nil }
                 let count = digits(in: rect)
                 let area = rect.width * rect.height
                 guard count >= 2 else { continue }
@@ -5836,12 +5884,14 @@ private let oneSegmentOff: Float = 6.0 / 7.0 - 0.001
 
 private enum FlatSevenSegment {
     static func read(_ buffer: GrayBuffer) -> [[Cell]]? {
+        if Task.isCancelled { return nil }
         let small = buffer.fitted(maxSide: 480)
         guard small.width > 16, small.height > 16 else { return nil }
         let sx = Double(buffer.width) / Double(small.width)
         let sy = Double(buffer.height) / Double(small.height)
         var best: (rows: [[Cell]], digits: Int)?
         for darkInk in [false, true] {
+            if Task.isCancelled { return nil }
             guard let rows = readPolarity(small, darkInk: darkInk, sx: sx, sy: sy) else { continue }
             let digits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
             if digits > (best?.digits ?? 0) { best = (rows, digits) }
@@ -5852,16 +5902,19 @@ private enum FlatSevenSegment {
     private static func readPolarity(
         _ buffer: GrayBuffer, darkInk: Bool, sx: Double, sy: Double
     ) -> [[Cell]]? {
+        if Task.isCancelled { return nil }
         let width = buffer.width
         let height = buffer.height
         // A window wider than any stroke (a stroke is at most an eighth of
         // the panel) removes every digit; then the measured stroke sets the
         // tighter window that tracks glare.
         var flat = flattened(buffer, darkInk: darkInk, radius: max(4, height / 6))
+        if Task.isCancelled { return nil }
         var ink = threshold(flat)
         let wide = thickness(ink, width, height)
         guard wide > 0 else { return nil }
         flat = flattened(buffer, darkInk: darkInk, radius: max(4, wide * 2))
+        if Task.isCancelled { return nil }
         ink = threshold(flat)
 
         // Unslant italic digits: the shear that makes ink columns sharpest.
@@ -5869,6 +5922,7 @@ private enum FlatSevenSegment {
         var shear = 0.0
         var bestScore = -1.0
         for step in -15...15 {
+            if Task.isCancelled { return nil }
             let trial = Double(step) * 0.02
             var columns = [Double](repeating: 0, count: width)
             for y in stride(from: 0, to: height, by: 2) {
@@ -6389,7 +6443,57 @@ private enum FlatSevenSegment {
 // 7. Decimal: baseline ink in the gap between two cells, empty above.
 
 
+/// Counts locate/deskew work units for the current task (#748 tests).
+/// Production hosts leave the task-local probe nil.
+///
+/// When `pauseOnAttempt` is set, ``increment`` blocks the *worker* on that
+/// attempt until ``release``. Tests poll ``isPaused`` asynchronously so they
+/// do not occupy an executor thread while waiting (Greptile on PR #762).
+final class SevenSegmentLocateCropCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    private var _paused = false
+    private let pauseOnAttempt: Int?
+    private let proceed = DispatchSemaphore(value: 0)
+
+    init(pauseOnAttempt: Int? = nil) {
+        self.pauseOnAttempt = pauseOnAttempt
+    }
+
+    var count: Int { lock.withLock { _count } }
+    var isPaused: Bool { lock.withLock { _paused } }
+
+    func increment() {
+        let n: Int = lock.withLock {
+            _count += 1
+            return _count
+        }
+        if let pauseOnAttempt, n == pauseOnAttempt {
+            lock.withLock { _paused = true }
+            proceed.wait()
+        }
+    }
+
+    /// Suspend until the worker reaches the paused attempt (does not block a thread).
+    func waitUntilPaused(timeout: TimeInterval = 120) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while ContinuousClock.now < deadline {
+            if isPaused { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return isPaused
+    }
+
+    /// Let a paused ``increment`` continue (call after `Task.cancel()`).
+    func release() {
+        proceed.signal()
+    }
+}
+
 struct SevenSegmentLatticeReader {
+    /// Optional per-task crop-attempt counter for cooperative-cancel tests (#748).
+    @TaskLocal static var locateCropCounter: SevenSegmentLocateCropCounter?
+
     struct Cell {
         var character: Character
         var confidence: Float
@@ -6524,6 +6628,7 @@ private struct Reader {
         // like strokes and still read worse.
         var candidates: [(mask: BitMask, stroke: Double, plain: Int, score: Int)] = []
         for fraction in topHatFractions {
+            if Task.isCancelled { return [] }
             let contrast = topHat(smoothed, width: smallWidth, height: h, window: Int(Double(h) * fraction))
             let selected = contrast.filter { $0 > 0.03 }
             let cut = selected.count > 200 ? otsu(selected) : 0.2
@@ -6550,6 +6655,7 @@ private struct Reader {
         }
         var best: (key: (Int, Int, Int, Int), rows: [[SevenSegmentLatticeReader.Cell]])?
         for candidate in candidates {
+            if Task.isCancelled { return [] }
             let rows = readRows(candidate.mask, stroke: candidate.stroke)
             let rank = SevenSegmentLatticeReader.rank(rows)
             let key = (rank.0, rank.1, candidate.plain, candidate.score)
@@ -6574,6 +6680,7 @@ private struct Reader {
 
         var rows: [[SevenSegmentLatticeReader.Cell]] = []
         for band in rowBands(mask, stroke: stroke) {
+            if Task.isCancelled { return [] }
             let cells = readBand(mask, top: band.0, bottom: band.1, stroke: stroke)
             if cells.contains(where: { $0.character.isNumber }) {
                 rows.append(cells)
@@ -7111,7 +7218,9 @@ extension SevenSegmentLatticeReader {
     /// Panels show dark digits on light glass or light digits on dark glass,
     /// so both polarities are read and the better read wins (dark on a tie).
     static func readRefined(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         let dark = readRefined(pixels: pixels, width: width, height: height, darkInk: true)
+        if Task.isCancelled { return [] }
         let light = readRefined(pixels: pixels, width: width, height: height, darkInk: false)
         let best = rank(light) > rank(dark) ? light : dark
         // Sealed LCD-panel crops can keep a far bezel glyph as its own
@@ -7146,7 +7255,9 @@ extension SevenSegmentLatticeReader {
     }
 
     private static func readRefined(pixels: [UInt8], width: Int, height: Int, darkInk: Bool) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         let first = read(pixels: pixels, width: width, height: height, darkInk: darkInk)
+        if Task.isCancelled { return [] }
         guard let box = rowsBox(first, width: width, height: height) else { return first }
         let (x0, y0, x1, y1) = box
         if x0 == 0, y0 == 0, x1 == width, y1 == height { return first }
@@ -7159,11 +7270,19 @@ extension SevenSegmentLatticeReader {
     /// Find the digit panel in a whole photo: clusters of stroke-like ink are
     /// candidates, and the candidate that reads best wins. Cells are in the
     /// full image's pixel coordinates.
+    ///
+    /// Honors ``Task`` cancellation (#748): returns empty when cancelled so
+    /// remaining crops are not started.
     static func locateAndRead(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         var best: [[Cell]] = []
         for box in candidateBoxes(pixels: pixels, width: width, height: height) {
             let (x0, y0, x1, y1) = box
             guard x1 - x0 >= 16, y1 - y0 >= 16 else { continue }
+            // Increment (and optional test pause) before the cancel check so
+            // tests can cancel while held on the first crop (#762 Greptile).
+            locateCropCounter?.increment()
+            if Task.isCancelled { return [] }
             let crop = cropped(pixels, width: width, x0: x0, y0: y0, x1: x1, y1: y1)
             let rows = readRefined(pixels: crop, width: x1 - x0, height: y1 - y0)
                 .map { row in row.map { $0.offset(dx: Double(x0), dy: Double(y0)) } }
@@ -7207,14 +7326,18 @@ extension SevenSegmentLatticeReader {
     /// are looked for in both polarities: dark digits on light glass and
     /// light digits on dark glass.
     private static func candidateBoxes(pixels: [UInt8], width: Int, height: Int) -> [(Int, Int, Int, Int)] {
+        if Task.isCancelled { return [] }
         let scale = 900.0 / Double(max(width, height))
         let sw = max(1, Int((Double(width) * scale).rounded()))
         let sh = max(1, Int((Double(height) * scale).rounded()))
         let dark = median3(boxResize(pixels, width: width, height: height, toWidth: sw, toHeight: sh), width: sw, height: sh)
+        if Task.isCancelled { return [] }
         let short = Double(min(sw, sh))
         var found: [(area: Int, box: (Double, Double, Double, Double))] = []
         for small in [dark, dark.map { 255 - $0 }] {
+        if Task.isCancelled { break }
         for fraction in [0.012, 0.02, 0.032] {
+            if Task.isCancelled { break }
             let stroke = max(2, short * fraction)
             let k = Int(stroke * 2.4) | 1
             let values = small.map(Double.init)
@@ -7320,6 +7443,9 @@ private func boxResize(_ source: [UInt8], width: Int, height: Int, toWidth: Int,
     let wy = weights(height, toHeight)
     var horizontal = [Double](repeating: 0, count: toWidth * height)
     for y in 0..<height {
+        if Task.isCancelled {
+            return [UInt8](repeating: 0, count: toWidth * toHeight)
+        }
         let row = y * width
         for x in 0..<toWidth {
             var sum = 0.0
@@ -7329,6 +7455,9 @@ private func boxResize(_ source: [UInt8], width: Int, height: Int, toWidth: Int,
     }
     var out = [UInt8](repeating: 0, count: toWidth * toHeight)
     for y in 0..<toHeight {
+        if Task.isCancelled {
+            return [UInt8](repeating: 0, count: toWidth * toHeight)
+        }
         for x in 0..<toWidth {
             var sum = 0.0
             for (j, weight) in wy[y] { sum += horizontal[j * toWidth + x] * weight }
@@ -7342,6 +7471,7 @@ private func median3(_ source: [UInt8], width: Int, height: Int) -> [UInt8] {
     var out = source
     var window = [UInt8](repeating: 0, count: 9)
     for y in 0..<height {
+        if Task.isCancelled { return out }
         for x in 0..<width {
             var n = 0
             for dy in -1...1 {
@@ -7372,6 +7502,7 @@ private func slidingExtreme(
         var output = input
         var deque = [Int](repeating: 0, count: count)
         for line in 0..<lines {
+            if Task.isCancelled { return output }
             var head = 0, tail = 0
             var next = 0
             for i in 0..<count {
@@ -7490,12 +7621,17 @@ private func thicknesses(_ mask: BitMask, labels: [Int], count: Int) -> [Double]
         }
         return d
     }
+    // Reuse one column buffer — the old `(0..<h).map` allocated per column
+    // and dominated self-time in the #748 profile.
+    var column = [Double](repeating: 0, count: h)
     for x in 0..<w {
-        let column = (0..<h).map { grid[$0 * w + x] }
+        if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
+        for y in 0..<h { column[y] = grid[y * w + x] }
         let done = transform(column)
         for y in 0..<h { grid[y * w + x] = done[y] }
     }
     for y in 0..<h {
+        if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
         let row = Array(grid[(y * w)..<(y * w + w)])
         let done = transform(row)
         for x in 0..<w { grid[y * w + x] = done[x] }
