@@ -597,14 +597,66 @@ public enum SevenSegmentOCR {
         let frame = gray
         /// Panel used for decode, in original-frame pixels (#677).
         var chosenPanelPixels: CGRect?
+        var locateAttempts: [OCRAttemptRecord] = []
         if localizeDigitPanel {
             if Task.isCancelled { return cancelledOCRResult }
-            if let located = locatedPanel(panelLocator?.panelRegion(in: cgImage), in: gray) {
-                chosenPanelPixels = located.region
-                gray = located.crop
-            } else if let region = gray.digitPanelBounds(), let cropped = gray.panelCrop(region) {
-                chosenPanelPixels = region
-                gray = cropped
+            let trainedStarted = ContinuousClock.now
+            if panelLocator != nil {
+                // Trained locator pass ran (#771). Emit a row even when unusable.
+                if let located = locatedPanel(panelLocator?.panelRegion(in: cgImage), in: gray) {
+                    chosenPanelPixels = located.region
+                    gray = located.crop
+                    locateAttempts.append(
+                        locateAttempt(
+                            id: "locate:trained",
+                            region: located.region,
+                            frameWidth: frame.width,
+                            frameHeight: frame.height,
+                            chosen: true,
+                            elapsed: ContinuousClock.now - trainedStarted
+                        )
+                    )
+                } else {
+                    locateAttempts.append(
+                        OCRAttemptRecord(
+                            id: "locate:trained",
+                            text: nil,
+                            confidence: 0,
+                            duration: durationTimeInterval(ContinuousClock.now - trainedStarted),
+                            outcome: .skipped(reason: "unusableOrDigitFree"),
+                            chosen: false
+                        )
+                    )
+                }
+            }
+            if chosenPanelPixels == nil {
+                let classicalStarted = ContinuousClock.now
+                if let region = gray.digitPanelBounds(), let cropped = gray.panelCrop(region) {
+                    chosenPanelPixels = region
+                    gray = cropped
+                    locateAttempts.append(
+                        locateAttempt(
+                            id: "locate:classical",
+                            region: region,
+                            frameWidth: frame.width,
+                            frameHeight: frame.height,
+                            chosen: true,
+                            elapsed: ContinuousClock.now - classicalStarted
+                        )
+                    )
+                } else {
+                    // Classical finder ran and found no sealed panel.
+                    locateAttempts.append(
+                        OCRAttemptRecord(
+                            id: "locate:classical",
+                            text: nil,
+                            confidence: 0,
+                            duration: durationTimeInterval(ContinuousClock.now - classicalStarted),
+                            outcome: .noText,
+                            chosen: false
+                        )
+                    )
+                }
             }
             if Task.isCancelled { return cancelledOCRResult }
         }
@@ -619,17 +671,19 @@ public enum SevenSegmentOCR {
             maximumDegrees: deskewMaximumDegrees
         )
         if Task.isCancelled { return cancelledOCRResult }
-        var attempts: [OCRAttemptRecord] = deskewAttempts
+        var attempts: [OCRAttemptRecord] = locateAttempts + deskewAttempts
         let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
         let maskResult = result(fragments)
-        attempts.append(attemptEntry(id: "mask", from: maskResult, elapsed: ContinuousClock.now - maskStarted))
+        var maskAttempt = attemptEntry(id: "mask", from: maskResult, elapsed: ContinuousClock.now - maskStarted)
         // The mask reader can lose or merge digits on glare, shading and
         // scratches and still report full confidence (IMG_7493 → `8818`), and
         // when it is unsure its short fragments can each look confident. The
         // flat read keeps only rows whose every glyph decodes exactly. A mask
         // read with an unreadable cell cannot veto it; any other read must be
         // beaten on the digits both are sure of (#661 / #666).
+        var flatAttempt: OCRAttemptRecord?
+        var legacySourceIsFlat = false
         if useFlatReadArbitration {
             let flatStarted = ContinuousClock.now
             if let sure = FlatSevenSegment.read(gray) {
@@ -639,7 +693,7 @@ public enum SevenSegmentOCR {
                 }
                 let flatFragments = sure.map { recognizedGroups($0, in: gray) }
                 let flatResult = result(flatFragments)
-                attempts.append(attemptEntry(id: "flat", from: flatResult, elapsed: ContinuousClock.now - flatStarted))
+                flatAttempt = attemptEntry(id: "flat", from: flatResult, elapsed: ContinuousClock.now - flatStarted)
                 let flatSure = sureDigits(flatFragments)
                 let maskSure = sureDigits(fragments)
                 // Flat wins on more sure digits. An unknown-cell `_` in the mask
@@ -648,16 +702,15 @@ public enum SevenSegmentOCR {
                 // dropped the placeholder (#661 `8_2` → `8`).
                 if flatSure > maskSure || (fragments.isEmpty && flatSure > 0) {
                     fragments = flatFragments
+                    legacySourceIsFlat = true
                 }
             } else {
-                attempts.append(
-                    OCRAttemptRecord(
-                        id: "flat",
-                        text: nil,
-                        confidence: 0,
-                        duration: durationTimeInterval(ContinuousClock.now - flatStarted),
-                        outcome: .skipped(reason: "noSureRows")
-                    )
+                flatAttempt = OCRAttemptRecord(
+                    id: "flat",
+                    text: nil,
+                    confidence: 0,
+                    duration: durationTimeInterval(ContinuousClock.now - flatStarted),
+                    outcome: .skipped(reason: "noSureRows")
                 )
             }
         }
@@ -669,7 +722,8 @@ public enum SevenSegmentOCR {
         let latticeStarted = ContinuousClock.now
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
         if Task.isCancelled { return cancelledOCRResult }
-        var lattice = result(rows.map { [latticeFragment($0, in: gray)] })
+        let cropLatticeResult = result(rows.map { [latticeFragment($0, in: gray)] })
+        var lattice = cropLatticeResult
         let cropLattice = lattice.extractedText
         // The panel finder above can pick the wrong region of a real photo
         // (a payment screen, an ad). When the crop does not read cleanly,
@@ -682,19 +736,37 @@ public enum SevenSegmentOCR {
         // panel and the search must not replace it.
         let cropDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
         var frameSearchLattice: OCRResult?
+        var frameSearchAttempt: OCRAttemptRecord?
+        var latticeCameFromFrameSearch = false
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
             if Task.isCancelled { return cancelledOCRResult }
+            let searchStarted = ContinuousClock.now
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
             )
             if Task.isCancelled { return cancelledOCRResult }
-            if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
+            let searchResult = result(located.map { [latticeFragment($0, in: frame)] })
+            let searchWon = SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows)
+            if searchWon {
                 rows = located
-                lattice = result(located.map { [latticeFragment($0, in: frame)] })
+                lattice = searchResult
                 frameSearchLattice = lattice
+                latticeCameFromFrameSearch = true
             }
+            frameSearchAttempt = attemptEntry(
+                id: "lattice:frameSearch",
+                from: searchResult,
+                elapsed: ContinuousClock.now - searchStarted,
+                chosen: searchWon
+            )
         }
-        attempts.append(attemptEntry(id: "lattice", from: lattice, elapsed: ContinuousClock.now - latticeStarted))
+        let latticeElapsed = ContinuousClock.now - latticeStarted
+        var latticeAttempt = attemptEntry(
+            id: "lattice",
+            from: lattice,
+            elapsed: latticeElapsed,
+            chosen: false
+        )
         if Task.isCancelled { return cancelledOCRResult }
         // FrameSpace already remaps crop boxes to the photo (#735), so keep
         // legacy arbitration after a search. Only pin the panel to the whole
@@ -708,6 +780,25 @@ public enum SevenSegmentOCR {
         if let frameSearchLattice,
            picked.boundingBoxes == frameSearchLattice.boundingBoxes {
             chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+        }
+        // Mark one chosen among mask / flat / lattice (#771).
+        let latticeWon = picked.boundingBoxes == lattice.boundingBoxes
+            && picked.extractedText == lattice.extractedText
+        if latticeWon {
+            latticeAttempt = withChosen(latticeAttempt, true)
+        } else if legacySourceIsFlat, let flat = flatAttempt {
+            flatAttempt = withChosen(flat, true)
+        } else {
+            maskAttempt = withChosen(maskAttempt, true)
+        }
+        attempts.append(maskAttempt)
+        if let flatAttempt { attempts.append(flatAttempt) }
+        attempts.append(latticeAttempt)
+        if let frameSearchAttempt {
+            // If frame search replaced the crop lattice, the `lattice` row is
+            // that search result; keep frameSearch chosen bit aligned.
+            let searchChosen = latticeCameFromFrameSearch && latticeWon
+            attempts.append(withChosen(frameSearchAttempt, searchChosen))
         }
         let chosenPanelRect = chosenPanelPixels.map {
             DisplayOCRNormalizedBox(
@@ -737,11 +828,55 @@ public enum SevenSegmentOCR {
         )
     }
 
+    private static func locateAttempt(
+        id: String,
+        region: CGRect,
+        frameWidth: Int,
+        frameHeight: Int,
+        chosen: Bool,
+        elapsed: Duration
+    ) -> OCRAttemptRecord {
+        let box = DisplayOCRNormalizedBox(
+            pixelRect: region,
+            imageWidth: frameWidth,
+            imageHeight: frameHeight
+        )
+        return OCRAttemptRecord(
+            id: id,
+            text: nil,
+            confidence: 1,
+            duration: durationTimeInterval(elapsed),
+            outcome: .success,
+            chosen: chosen,
+            panelRect: box
+        )
+    }
+
+    private static func withChosen(_ row: OCRAttemptRecord, _ chosen: Bool) -> OCRAttemptRecord {
+        OCRAttemptRecord(
+            id: row.id,
+            text: row.text,
+            confidence: row.confidence,
+            duration: row.duration,
+            outcome: row.outcome,
+            chosen: chosen,
+            decisionNote: row.decisionNote,
+            metrics: row.metrics,
+            boundingBoxes: row.boundingBoxes,
+            structuredData: row.structuredData,
+            panelRect: row.panelRect,
+            deskewDegrees: row.deskewDegrees,
+            fieldSegments: row.fieldSegments,
+            recognizedTexts: row.recognizedTexts
+        )
+    }
+
     /// One within-call attempt row for ``OCRResult/attempts`` (#771).
     private static func attemptEntry(
         id: String,
         from result: OCRResult,
-        elapsed: Duration
+        elapsed: Duration,
+        chosen: Bool = false
     ) -> OCRAttemptRecord {
         let text = result.extractedText
         return OCRAttemptRecord(
@@ -749,7 +884,8 @@ public enum SevenSegmentOCR {
             text: text.isEmpty ? nil : text,
             confidence: result.confidence,
             duration: durationTimeInterval(elapsed),
-            outcome: text.isEmpty ? .noText : .success
+            outcome: text.isEmpty ? .noText : .success,
+            chosen: chosen
         )
     }
 
