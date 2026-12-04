@@ -7894,16 +7894,12 @@ extension SevenSegmentOCR {
         // instead of only skipping closures that have not started yet. One
         // concurrentPerform iteration per image would start every frame before
         // the host can cancel.
-        let nextIndex = OSAllocatedUnfairLock(initialState: 0)
+        let nextIndex = LockedInt()
         let workerCount = min(images.count, max(1, ProcessInfo.processInfo.activeProcessorCount))
         DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
             while true {
                 if hostCancelled() { return }
-                let index = nextIndex.withLock { next -> Int in
-                    let claimed = next
-                    next += 1
-                    return claimed
-                }
+                let index = nextIndex.getAndIncrement()
                 guard index < images.count else { return }
                 frameProbe?.increment()
                 if hostCancelled() { return }
@@ -8114,6 +8110,20 @@ private final class FrameReads: @unchecked Sendable {
         lock.lock()
         stored[index] = result
         lock.unlock()
+    }
+}
+
+/// Shared work-queue cursor for parallel multi-frame decode (#761).
+private final class LockedInt: @unchecked Sendable {
+    private var value = 0
+    private let lock = NSLock()
+
+    func getAndIncrement() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let current = value
+        value += 1
+        return current
     }
 }
 
