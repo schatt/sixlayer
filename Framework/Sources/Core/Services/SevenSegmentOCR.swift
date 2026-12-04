@@ -349,8 +349,8 @@ public enum SevenSegmentOCR {
                 extractedText: "",
                 confidence: 0,
                 outcome: .inputFailed,
-                breakdown: [
-                    OCRDecodeBreakdown(
+                attempts: [
+                    OCRAttemptRecord(
                         id: "grayBuffer",
                         text: nil,
                         confidence: 0,
@@ -381,11 +381,11 @@ public enum SevenSegmentOCR {
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
         let (upright, tiltDegrees) = GrayBuffer.deskewTilt(gray, maximumDegrees: deskewMaximumDegrees)
         if Task.isCancelled { return cancelledOCRResult }
-        var breakdown: [OCRDecodeBreakdown] = []
+        var attempts: [OCRAttemptRecord] = []
         let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
         let maskResult = result(fragments)
-        breakdown.append(breakdownEntry(id: "mask", from: maskResult, elapsed: ContinuousClock.now - maskStarted))
+        attempts.append(attemptEntry(id: "mask", from: maskResult, elapsed: ContinuousClock.now - maskStarted))
         // The mask reader can lose or merge digits on glare, shading and
         // scratches and still report full confidence (IMG_7493 → `8818`), and
         // when it is unsure its short fragments can each look confident. The
@@ -401,7 +401,7 @@ public enum SevenSegmentOCR {
                 }
                 let flatFragments = sure.map { recognizedGroups($0, in: gray) }
                 let flatResult = result(flatFragments)
-                breakdown.append(breakdownEntry(id: "flat", from: flatResult, elapsed: ContinuousClock.now - flatStarted))
+                attempts.append(attemptEntry(id: "flat", from: flatResult, elapsed: ContinuousClock.now - flatStarted))
                 let flatSure = sureDigits(flatFragments)
                 let maskSure = sureDigits(fragments)
                 // Flat wins on more sure digits. An unknown-cell `_` in the mask
@@ -412,8 +412,8 @@ public enum SevenSegmentOCR {
                     fragments = flatFragments
                 }
             } else {
-                breakdown.append(
-                    OCRDecodeBreakdown(
+                attempts.append(
+                    OCRAttemptRecord(
                         id: "flat",
                         text: nil,
                         confidence: 0,
@@ -456,7 +456,7 @@ public enum SevenSegmentOCR {
                 frameSearchLattice = lattice
             }
         }
-        breakdown.append(breakdownEntry(id: "lattice", from: lattice, elapsed: ContinuousClock.now - latticeStarted))
+        attempts.append(attemptEntry(id: "lattice", from: lattice, elapsed: ContinuousClock.now - latticeStarted))
         if Task.isCancelled { return cancelledOCRResult }
         // FrameSpace already remaps crop boxes to the photo (#735), so keep
         // legacy arbitration after a search. Only pin the panel to the whole
@@ -495,18 +495,18 @@ public enum SevenSegmentOCR {
             validationReason: picked.validationReason,
             chosenPanelRect: chosenPanelRect,
             deskewDegrees: tiltDegrees,
-            breakdown: breakdown
+            attempts: attempts
         )
     }
 
-    /// One within-call strategy row for ``OCRResult/breakdown`` (#756).
-    private static func breakdownEntry(
+    /// One within-call attempt row for ``OCRResult/attempts`` (#771).
+    private static func attemptEntry(
         id: String,
         from result: OCRResult,
         elapsed: Duration
-    ) -> OCRDecodeBreakdown {
+    ) -> OCRAttemptRecord {
         let text = result.extractedText
-        return OCRDecodeBreakdown(
+        return OCRAttemptRecord(
             id: id,
             text: text.isEmpty ? nil : text,
             confidence: result.confidence,
