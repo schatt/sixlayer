@@ -512,8 +512,7 @@ public enum OCRConfidenceComposition: Sendable {
 
     /// Apply ``adjustedFieldMultiplier`` after a value-changing adjustment.
     public static func afterAdjustment(_ confidence: Float) -> Float {
-        // Stub: identity so #756 discount tests fail at runtime until green.
-        confidence
+        confidence * adjustedFieldMultiplier
     }
 }
 
