@@ -139,6 +139,11 @@ public enum SevenSegmentOCR {
     /// Optional per-task deskew angle-trial counter for cooperative-cancel tests (#748).
     @TaskLocal static var deskewAngleCounter: SevenSegmentLocateCropCounter?
 
+    /// Optional per-task frame-start counter for multi-frame cancel tests (#761).
+    /// Published into the `concurrentPerform` closure by capture (GCD workers
+    /// do not inherit task-locals).
+    @TaskLocal static var frameDecodeCounter: SevenSegmentLocateCropCounter?
+
     /// Size of the image the frame finder searches. Callers map the rect back
     /// with `fullWidth / smallWidth` and `fullHeight / smallHeight`.
     ///
@@ -6443,35 +6448,49 @@ private enum FlatSevenSegment {
 // 7. Decimal: baseline ink in the gap between two cells, empty above.
 
 
-/// Counts locate/deskew work units for the current task (#748 tests).
+/// Counts locate/deskew/frame work units for the current task (#748 / #761 tests).
 /// Production hosts leave the task-local probe nil.
 ///
-/// When `pauseOnAttempt` is set, ``increment`` blocks the *worker* on that
-/// attempt until ``release``. Tests poll ``isPaused`` asynchronously so they
+/// When `pauseOnAttempt` is set, that attempt sets a pause gate: **every**
+/// ``increment`` caller blocks until ``release`` (not only the designated
+/// attempt). Parallel multi-frame workers (#761) must not race ahead and
+/// finish while the test is still waiting to cancel. Sequential #748 paths
+/// only ever have one ``increment`` in flight, so behavior matches the old
+/// single-waiter semaphore. Tests poll ``isPaused`` asynchronously so they
 /// do not occupy an executor thread while waiting (Greptile on PR #762).
 final class SevenSegmentLocateCropCounter: @unchecked Sendable {
-    private let lock = NSLock()
+    private let condition = NSCondition()
     private var _count = 0
     private var _paused = false
     private let pauseOnAttempt: Int?
-    private let proceed = DispatchSemaphore(value: 0)
 
     init(pauseOnAttempt: Int? = nil) {
         self.pauseOnAttempt = pauseOnAttempt
     }
 
-    var count: Int { lock.withLock { _count } }
-    var isPaused: Bool { lock.withLock { _paused } }
+    var count: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return _count
+    }
+
+    var isPaused: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return _paused
+    }
 
     func increment() {
-        let n: Int = lock.withLock {
-            _count += 1
-            return _count
-        }
+        condition.lock()
+        _count += 1
+        let n = _count
         if let pauseOnAttempt, n == pauseOnAttempt {
-            lock.withLock { _paused = true }
-            proceed.wait()
+            _paused = true
         }
+        while _paused {
+            condition.wait()
+        }
+        condition.unlock()
     }
 
     /// Suspend until the worker reaches the paused attempt (does not block a thread).
@@ -6484,9 +6503,12 @@ final class SevenSegmentLocateCropCounter: @unchecked Sendable {
         return isPaused
     }
 
-    /// Let a paused ``increment`` continue (call after `Task.cancel()`).
+    /// Let paused ``increment`` callers continue (call after `Task.cancel()`).
     func release() {
-        proceed.signal()
+        condition.lock()
+        _paused = false
+        condition.broadcast()
+        condition.unlock()
     }
 }
 
@@ -7909,25 +7931,57 @@ extension SevenSegmentOCR {
     /// Confidence is the smallest share of the vote that any row won. Boxes
     /// come from the one read that agrees with the most winning rows, so
     /// they share that image's coordinates.
+    ///
+    /// Cancellation (#761): when the enclosing `Task` is cancelled, remaining
+    /// frames are not started and the result is empty text with confidence
+    /// `0` (same contract as single-frame cancel, #748). In-flight frame
+    /// decodes may finish; their partial votes are discarded.
     public static func decode(
         frames: [CGImage],
         keyFrame: CGImage? = nil,
         deskewMaximumDegrees: Double = 3,
         localizeDigitPanel: Bool = true
     ) -> OCRResult {
+        if Task.isCancelled { return cancelledOCRResult }
         let images = (keyFrame.map { [$0] } ?? []) + frames
         guard !images.isEmpty else {
             return OCRResult(extractedText: "", confidence: 0, outcome: .inputFailed)
         }
         let reads = FrameReads(images: images)
-        DispatchQueue.concurrentPerform(iterations: images.count) { index in
-            let read = decode(
-                cgImage: reads.images[index],
-                deskewMaximumDegrees: deskewMaximumDegrees,
-                localizeDigitPanel: localizeDigitPanel
-            )
-            reads.store(read, at: index)
+        // Capture on the calling task — GCD workers do not inherit task-locals (#761).
+        let frameProbe = frameDecodeCounter
+        // Bridge host Task cancellation into GCD workers. `Task.isCancelled` on a
+        // concurrentPerform thread is not the host task's flag (#761 / #748).
+        let hostCancelled: () -> Bool = withUnsafeCurrentTask { task in
+            guard let task else { return { Task.isCancelled } }
+            return { task.isCancelled }
         }
+        if hostCancelled() { return cancelledOCRResult }
+
+        // Claim indices from a shared cursor so cancel stops *remaining* frames
+        // instead of only skipping closures that have not started yet. One
+        // concurrentPerform iteration per image would start every frame before
+        // the host can cancel.
+        let nextIndex = LockedInt()
+        let workerCount = min(images.count, max(1, ProcessInfo.processInfo.activeProcessorCount))
+        DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
+            while true {
+                if hostCancelled() { return }
+                let index = nextIndex.getAndIncrement()
+                guard index < images.count else { return }
+                frameProbe?.increment()
+                if hostCancelled() { return }
+                let read = decode(
+                    cgImage: reads.images[index],
+                    deskewMaximumDegrees: deskewMaximumDegrees,
+                    localizeDigitPanel: localizeDigitPanel
+                )
+                if hostCancelled() { return }
+                reads.store(read, at: index)
+            }
+        }
+        if hostCancelled() { return cancelledOCRResult }
+
         var votes: [FrameVote] = []
         for (index, result) in reads.results.enumerated() {
             guard let result else { continue }
@@ -8124,6 +8178,20 @@ private final class FrameReads: @unchecked Sendable {
         lock.lock()
         stored[index] = result
         lock.unlock()
+    }
+}
+
+/// Shared work-queue cursor for parallel multi-frame decode (#761).
+private final class LockedInt: @unchecked Sendable {
+    private var value = 0
+    private let lock = NSLock()
+
+    func getAndIncrement() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let current = value
+        value += 1
+        return current
     }
 }
 
