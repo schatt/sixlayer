@@ -251,7 +251,7 @@ struct OCRResultConfidenceContract756Tests {
 
         #expect(outcome.structuredData["gallons"] == "8.022")
         #expect(outcome.adjustedFields["gallons"]?.contains("Decimal") == true)
-        let expected = OCRConfidenceComposition.afterAdjustment(0.8)
+        let expected = 0.8 * OCRConfidenceComposition.adjustedFieldMultiplier
         #expect(abs((outcome.fieldSegments["gallons"]?.confidence ?? -1) - expected) < 0.0001)
     }
 }
