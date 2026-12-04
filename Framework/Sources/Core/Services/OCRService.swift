@@ -184,11 +184,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             }
             // Localize the digit panel so production full/resized pump frames
             // can feed .ssocr without a hand-tuned crop (#596).
-            return SevenSegmentOCR.decode(
+            return await SevenSegmentOCR.decode(
                 cgImage: cgImage,
                 deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
                 localizeDigitPanel: true,
-                panelLocator: context.panelLocator
+                panelLocator: context.panelLocator,
+                concurrencyLimit: context.concurrencyLimit,
+                attemptDetail: context.attemptDetail
             )
         }
         return try await performVisionOCRIfAvailable(
@@ -263,11 +265,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         guard let cgImage = getCGImage(from: image) else {
             throw OCRError.invalidImage
         }
-        let decoded = SevenSegmentOCR.decode(
+        let decoded = await SevenSegmentOCR.decode(
             cgImage: cgImage,
             deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
             localizeDigitPanel: true,
-            panelLocator: context.panelLocator
+            panelLocator: context.panelLocator,
+            concurrencyLimit: context.concurrencyLimit,
+            attemptDetail: context.attemptDetail
         )
         var labels = context.suppliedLabelFragments
         if labels.isEmpty {
