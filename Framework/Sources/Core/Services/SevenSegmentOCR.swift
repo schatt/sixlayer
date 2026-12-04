@@ -285,13 +285,17 @@ public enum SevenSegmentOCR {
         cgImage: CGImage,
         deskewMaximumDegrees: Double = 3,
         localizeDigitPanel: Bool = false,
-        panelLocator: DisplayOCRPanelLocator? = nil
-    ) -> OCRResult {
+        panelLocator: DisplayOCRPanelLocator? = nil,
+        concurrencyLimit: OCRConcurrencyLimit = .allCores,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) async -> OCRResult {
         if Task.isCancelled { return cancelledOCRResult }
         // Candidate tilts, each a full read (#721). Deskew helps some photos
         // (s4 reads its price row only when tilted) and breaks others (s1 reads
         // only untilted). The read with the higher quality wins; ties keep the
         // untilted read. Prune a tilt here once it never wins on the photo set.
+        // Async entry (#771): no sync TaskGroup bridge — fan-out stays async.
+        _ = (concurrencyLimit, attemptDetail) // wired in dual-pass ledger step
         let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
         var best: OCRResult?
         for tilt in tilts {
@@ -7936,54 +7940,41 @@ extension SevenSegmentOCR {
     /// frames are not started and the result is empty text with confidence
     /// `0` (same contract as single-frame cancel, #748). In-flight frame
     /// decodes may finish; their partial votes are discarded.
+    ///
+    /// Fan-out uses ``OCRAttemptRunner/mapBounded`` (#771) — not
+    /// `DispatchQueue.concurrentPerform` — so cancel inherits on TaskGroup
+    /// children and there is no sync bridge.
     public static func decode(
         frames: [CGImage],
         keyFrame: CGImage? = nil,
         deskewMaximumDegrees: Double = 3,
-        localizeDigitPanel: Bool = true
-    ) -> OCRResult {
+        localizeDigitPanel: Bool = true,
+        concurrencyLimit: OCRConcurrencyLimit = .allCores,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) async -> OCRResult {
         if Task.isCancelled { return cancelledOCRResult }
         let images = (keyFrame.map { [$0] } ?? []) + frames
         guard !images.isEmpty else {
             return OCRResult(extractedText: "", confidence: 0, outcome: .inputFailed)
         }
-        let reads = FrameReads(images: images)
-        // Capture on the calling task — GCD workers do not inherit task-locals (#761).
-        let frameProbe = frameDecodeCounter
-        // Bridge host Task cancellation into GCD workers. `Task.isCancelled` on a
-        // concurrentPerform thread is not the host task's flag (#761 / #748).
-        let hostCancelled: () -> Bool = withUnsafeCurrentTask { task in
-            guard let task else { return { Task.isCancelled } }
-            return { task.isCancelled }
+        let indexed = Array(images.enumerated())
+        let passResults = await OCRAttemptRunner.mapBounded(
+            indexed,
+            limit: concurrencyLimit
+        ) { pair in
+            frameDecodeCounter?.increment()
+            return await decode(
+                cgImage: pair.element,
+                deskewMaximumDegrees: deskewMaximumDegrees,
+                localizeDigitPanel: localizeDigitPanel,
+                concurrencyLimit: concurrencyLimit,
+                attemptDetail: attemptDetail
+            )
         }
-        if hostCancelled() { return cancelledOCRResult }
-
-        // Claim indices from a shared cursor so cancel stops *remaining* frames
-        // instead of only skipping closures that have not started yet. One
-        // concurrentPerform iteration per image would start every frame before
-        // the host can cancel.
-        let nextIndex = LockedInt()
-        let workerCount = min(images.count, max(1, ProcessInfo.processInfo.activeProcessorCount))
-        DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
-            while true {
-                if hostCancelled() { return }
-                let index = nextIndex.getAndIncrement()
-                guard index < images.count else { return }
-                frameProbe?.increment()
-                if hostCancelled() { return }
-                let read = decode(
-                    cgImage: reads.images[index],
-                    deskewMaximumDegrees: deskewMaximumDegrees,
-                    localizeDigitPanel: localizeDigitPanel
-                )
-                if hostCancelled() { return }
-                reads.store(read, at: index)
-            }
-        }
-        if hostCancelled() { return cancelledOCRResult }
+        if Task.isCancelled { return cancelledOCRResult }
 
         var votes: [FrameVote] = []
-        for (index, result) in reads.results.enumerated() {
+        for (index, result) in passResults.enumerated() {
             guard let result else { continue }
             let isKey = keyFrame != nil && index == 0
             votes.append(FrameVote(result: result, weight: isKey ? 2 : 1, isKey: isKey))
