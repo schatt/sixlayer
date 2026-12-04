@@ -181,9 +181,11 @@ struct SafeVisionOCRView: View {
             guard let cgImage = getCGImage(from: image) else {
                 throw OCRError.invalidImage
             }
-            return SevenSegmentOCR.decode(
+            return await SevenSegmentOCR.decode(
                 cgImage: cgImage,
-                deskewMaximumDegrees: context.segmentDeskewMaximumDegrees
+                deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
+                concurrencyLimit: context.concurrencyLimit,
+                attemptDetail: context.attemptDetail
             )
         }
         return try await withCheckedThrowingContinuation { continuation in
