@@ -998,7 +998,7 @@ private struct GrayBuffer {
         let upright = readQuality(small)
         var bestAngle = 0
         var bestScore = uprightScore
-        var probeScores: [Int: Double] = [0: uprightScore]
+        var probeScores: [Int: Double] = [0: Double(uprightScore)]
         var cancelledFrom: Int?
         for angle in -limit...limit where angle != 0 {
             // Increment (and optional test pause) before the cancel check so
@@ -1010,7 +1010,7 @@ private struct GrayBuffer {
             }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
-            probeScores[angle] = value
+            probeScores[angle] = Double(value)
             // A tilt that lights an extra segment is a worse read, even when
             // the row sums vary more. Turning never changes which polarity is
             // ink, so a tilt that reads the other one is reading the glass
