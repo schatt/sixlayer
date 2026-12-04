@@ -332,6 +332,13 @@ public struct OCRContext: Sendable {
     /// Optional ISO 3166-1 alpha-2 region from capture place (e.g. EXIF GPS).
     /// Guide only — nil must not block OCR (#631).
     public let captureRegionCode: String?
+
+    /// How rich each ``OCRResult/attempts`` row should be (#771).
+    /// Rows are always emitted; this only gates heavy graph copies on full-read rows.
+    public let attemptDetail: OCRAttemptDetail
+
+    /// Fan-out worker budget for OCR attempt runners (#771). Budget only — not QoS/affinity.
+    public let concurrencyLimit: OCRConcurrencyLimit
     
     public init(
         textTypes: [TextType] = [.general],
@@ -355,7 +362,9 @@ public struct OCRContext: Sendable {
         suppliedLabelFragments: [OCRRecognizedText] = [],
         panelLocator: DisplayOCRPanelLocator? = nil,
         decimalLocale: Locale? = nil,
-        captureRegionCode: String? = nil
+        captureRegionCode: String? = nil,
+        attemptDetail: OCRAttemptDetail = .summary,
+        concurrencyLimit: OCRConcurrencyLimit = .allCores
     ) {
         self.textTypes = textTypes
         self.language = language
@@ -379,6 +388,8 @@ public struct OCRContext: Sendable {
         self.panelLocator = panelLocator
         self.decimalLocale = decimalLocale
         self.captureRegionCode = captureRegionCode
+        self.attemptDetail = attemptDetail
+        self.concurrencyLimit = concurrencyLimit
     }
     
     /// Text types supplied to Vision for observation filtering. Empty means **no** per-line type filter.
@@ -410,8 +421,40 @@ public struct OCRContext: Sendable {
             suppliedLabelFragments: suppliedLabelFragments,
             panelLocator: panelLocator,
             decimalLocale: decimalLocale,
-            captureRegionCode: captureRegionCode
+            captureRegionCode: captureRegionCode,
+            attemptDetail: attemptDetail,
+            concurrencyLimit: concurrencyLimit
         )
+    }
+}
+
+// MARK: - OCR attempt ledger (#771)
+
+/// How much detail each ``OCRAttemptRecord`` carries (#771).
+public enum OCRAttemptDetail: Sendable, Equatable {
+    /// Ids, outcomes, chosen, duration, confidence, decisionNote, metrics.
+    case summary
+    /// Also structuredData, boundingBoxes, panelRect, deskewDegrees, fieldSegments, recognizedTexts when produced.
+    case detailed
+}
+
+/// Fan-out worker budget for OCR attempt runners (#771).
+/// Resolves to an Int worker count. Not QoS, affinity, or core reservation.
+public enum OCRConcurrencyLimit: Sendable, Equatable {
+    case cores(Int)
+    case allCores
+    case performanceCores
+    case efficiencyCores
+
+    /// Resolved worker count for bounded TaskGroup fan-out.
+    /// Stubbed intentionally wrong for #771 red: no clamp / no perflevel yet.
+    public var resolvedWorkerCount: Int {
+        switch self {
+        case .cores(let n):
+            return n
+        case .allCores, .performanceCores, .efficiencyCores:
+            return 0
+        }
     }
 }
 
@@ -448,7 +491,7 @@ public enum OCRLanguage: String, CaseIterable, Sendable {
     }
 }
 
-// MARK: - OCR Result (#756 confidence / outcome / breakdown)
+// MARK: - OCR Result (#756 confidence / outcome; #771 attempt ledger)
 
 /// Top-level result outcome. Orthogonal to confidence floats (#756).
 /// Cancel identity for cooperative cancel remains on `Task`; `.cancelled` is only for
@@ -465,35 +508,63 @@ public enum OCRResultOutcome: String, Sendable, Equatable {
     }
 }
 
-/// Within-call strategy row outcome (#756). Prefer an explicit skip/fail over empty text + `0`.
-public enum OCRDecodeBreakdownOutcome: Sendable, Equatable {
+/// Within-call attempt row outcome (#771). Prefer an explicit skip/fail over empty text + `0`.
+public enum OCRAttemptOutcome: Sendable, Equatable {
     case success
     case noText
     case inputFailed
     case skipped(reason: String)
     case failed(reason: String)
+    case cancelled
 }
 
-/// One within-call decode strategy row on ``OCRResult/breakdown`` (#756).
-public struct OCRDecodeBreakdown: Sendable, Equatable {
+/// One within-call attempt row on ``OCRResult/attempts`` (#771).
+public struct OCRAttemptRecord: Sendable, Equatable {
     public let id: String
     public let text: String?
     public let confidence: Float
     public let duration: TimeInterval?
-    public let outcome: OCRDecodeBreakdownOutcome
+    public let outcome: OCRAttemptOutcome
+    public let chosen: Bool
+    public let decisionNote: String?
+    public let metrics: [String: Double]
+    public let boundingBoxes: [CGRect]
+    public let structuredData: [String: String]
+    public let panelRect: DisplayOCRNormalizedBox?
+    public let deskewDegrees: Int?
+    public let fieldSegments: [String: OCRFieldSegment]
+    public let recognizedTexts: [OCRRecognizedText]
 
     public init(
         id: String,
         text: String?,
         confidence: Float,
         duration: TimeInterval? = nil,
-        outcome: OCRDecodeBreakdownOutcome
+        outcome: OCRAttemptOutcome,
+        chosen: Bool = false,
+        decisionNote: String? = nil,
+        metrics: [String: Double] = [:],
+        boundingBoxes: [CGRect] = [],
+        structuredData: [String: String] = [:],
+        panelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil,
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        recognizedTexts: [OCRRecognizedText] = []
     ) {
         self.id = id
         self.text = text
         self.confidence = confidence
         self.duration = duration
         self.outcome = outcome
+        self.chosen = chosen
+        self.decisionNote = decisionNote
+        self.metrics = metrics
+        self.boundingBoxes = boundingBoxes
+        self.structuredData = structuredData
+        self.panelRect = panelRect
+        self.deskewDegrees = deskewDegrees
+        self.fieldSegments = fieldSegments
+        self.recognizedTexts = recognizedTexts
     }
 }
 
@@ -547,7 +618,7 @@ public struct OCRFieldSegment: Sendable, Equatable {
 /// - ``fieldSegments`` / ``OCRFieldSegment/confidence`` — per-field read quality
 ///   (created fields use product of dependency confidences)
 /// - ``extractionConfidence`` — meta: right field set + trustworthy values
-/// - ``breakdown`` — within-call strategy rows (id, text, conf, optional duration, outcome)
+/// - ``attempts`` — within-call attempt ledger (#771; ids, chosen, outcomes, metrics, …)
 /// - ``outcome`` — success / noText / inputFailed / cancelled (not encoded in the float)
 ///
 /// Band *meaning* (hosts choose cutoffs):
@@ -598,8 +669,8 @@ public struct OCRResult: Sendable {
     /// Distinct empty/success/cancel shape (#756). Orthogonal to ``confidence``.
     public let outcome: OCRResultOutcome
 
-    /// Within-call strategy breakdown for lab/host observability (#756).
-    public let breakdown: [OCRDecodeBreakdown]
+    /// Within-call attempt ledger for lab/host observability (#771).
+    public let attempts: [OCRAttemptRecord]
     
     public init(
         extractedText: String,
@@ -620,7 +691,7 @@ public struct OCRResult: Sendable {
         deskewDegrees: Int? = nil,
         fieldSegments: [String: OCRFieldSegment] = [:],
         outcome: OCRResultOutcome? = nil,
-        breakdown: [OCRDecodeBreakdown] = []
+        attempts: [OCRAttemptRecord] = []
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -638,37 +709,11 @@ public struct OCRResult: Sendable {
         self.deskewDegrees = deskewDegrees
         self.fieldSegments = fieldSegments
         self.outcome = outcome ?? .inferred(fromExtractedText: extractedText)
-        self.breakdown = breakdown
+        self.attempts = attempts
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
         self.validationReason = validationReason
-    }
-    
-    /// Filter the result by confidence threshold
-    public func filtered(by threshold: Float) -> OCRResult {
-        if confidence >= threshold {
-            return self
-        } else {
-            return OCRResult(
-                extractedText: "",
-                confidence: confidence,
-                boundingBoxes: [],
-                textTypes: [:],
-                processingTime: processingTime,
-                language: language,
-                structuredData: [:],
-                extractionConfidence: extractionConfidence,
-                missingRequiredFields: missingRequiredFields,
-                adjustedFields: adjustedFields,
-                uncategorizedExtractions: [],
-                isValid: false,
-                validationReason: "Confidence below threshold (\(threshold))",
-                fieldSegments: [:],
-                outcome: .noText,
-                breakdown: []
-            )
-        }
     }
     
     /// Get text for a specific type
