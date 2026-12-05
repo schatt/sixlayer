@@ -444,6 +444,23 @@ public enum SevenSegmentOCR {
         chosen: Bool,
         attemptDetail: OCRAttemptDetail
     ) -> OCRAttemptRecord {
+        hierarchyParentRecord(
+            id: id,
+            from: result,
+            chosen: chosen,
+            decisionNote: chosen ? "dualPass winner" : "dualPass loser",
+            attemptDetail: attemptDetail
+        )
+    }
+
+    /// Parent row for one hierarchy level (dualPass / frame / …) from a completed decode.
+    private static func hierarchyParentRecord(
+        id: String,
+        from result: OCRResult,
+        chosen: Bool,
+        decisionNote: String,
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRAttemptRecord {
         let text = result.extractedText
         let outcome: OCRAttemptOutcome
         switch result.outcome {
@@ -459,7 +476,7 @@ public enum SevenSegmentOCR {
             duration: result.processingTime,
             outcome: outcome,
             chosen: chosen,
-            decisionNote: chosen ? "dualPass winner" : "dualPass loser",
+            decisionNote: decisionNote,
             panelRect: result.chosenPanelRect,
             deskewDegrees: result.deskewDegrees,
             boundingBoxes: result.boundingBoxes,
@@ -8411,16 +8428,100 @@ extension SevenSegmentOCR {
                 attemptDetail: attemptDetail
             )
         }
-        if Task.isCancelled { return cancelledOCRResult }
+        if Task.isCancelled {
+            return cancelledOCRResultMergingFrameAttempts(
+                passResults: passResults,
+                attemptDetail: attemptDetail
+            )
+        }
 
         var votes: [FrameVote] = []
         for (index, result) in passResults.enumerated() {
             guard let result else { continue }
             let isKey = keyFrame != nil && index == 0
-            votes.append(FrameVote(result: result, weight: isKey ? 2 : 1, isKey: isKey))
+            votes.append(FrameVote(index: index, result: result, weight: isKey ? 2 : 1, isKey: isKey))
         }
         let fallback = votes.first?.result ?? OCRResult(extractedText: "", confidence: 0)
-        return voted(votes, fallback: fallback)
+        let (votedResult, chosenIndex) = voted(votes, fallback: fallback)
+        let attempts = multiFrameAttemptLedger(
+            passResults: passResults,
+            chosenIndex: chosenIndex,
+            attemptDetail: attemptDetail
+        )
+        return OCRResult(
+            extractedText: votedResult.extractedText,
+            confidence: votedResult.confidence,
+            boundingBoxes: votedResult.boundingBoxes,
+            textTypes: votedResult.textTypes,
+            processingTime: votedResult.processingTime,
+            language: votedResult.language,
+            structuredData: votedResult.structuredData,
+            extractionConfidence: votedResult.extractionConfidence,
+            missingRequiredFields: votedResult.missingRequiredFields,
+            adjustedFields: votedResult.adjustedFields,
+            uncategorizedExtractions: votedResult.uncategorizedExtractions,
+            recognizedTexts: votedResult.recognizedTexts,
+            isValid: votedResult.isValid,
+            validationReason: votedResult.validationReason,
+            chosenPanelRect: votedResult.chosenPanelRect,
+            deskewDegrees: votedResult.deskewDegrees,
+            fieldSegments: votedResult.fieldSegments,
+            outcome: votedResult.outcome,
+            attempts: attempts
+        )
+    }
+
+    /// Build `frame:N` parents + prefixed children; unfinished slots are `.cancelled`.
+    private static func multiFrameAttemptLedger(
+        passResults: [OCRResult?],
+        chosenIndex: Int?,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        var rows: [OCRAttemptRecord] = []
+        for (index, read) in passResults.enumerated() {
+            let prefix = "frame:\(index)"
+            let chosen = chosenIndex == index
+            if let read {
+                rows.append(
+                    hierarchyParentRecord(
+                        id: prefix,
+                        from: read,
+                        chosen: chosen,
+                        decisionNote: chosen ? "frame winner" : "frame loser",
+                        attemptDetail: attemptDetail
+                    )
+                )
+                rows.append(contentsOf: prefixAttemptRows(read.attempts, prefix: prefix, attemptDetail: attemptDetail))
+            } else {
+                rows.append(
+                    OCRAttemptRecord(
+                        id: prefix,
+                        text: nil,
+                        confidence: 0,
+                        outcome: .cancelled,
+                        chosen: false
+                    )
+                )
+            }
+        }
+        return rows
+    }
+
+    private static func cancelledOCRResultMergingFrameAttempts(
+        passResults: [OCRResult?],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRResult {
+        let attempts = multiFrameAttemptLedger(
+            passResults: passResults,
+            chosenIndex: nil,
+            attemptDetail: attemptDetail
+        )
+        return OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
+        )
     }
 
     /// Per-row majority among reads that agree on the row count.
@@ -8431,14 +8532,14 @@ extension SevenSegmentOCR {
     /// (an unknown cell, a colon) is voted among all reads instead.
     /// A tied row goes to the key photo's read, then to the reads with more
     /// total confidence.
-    private static func voted(_ votes: [FrameVote], fallback: OCRResult) -> OCRResult {
+    private static func voted(_ votes: [FrameVote], fallback: OCRResult) -> (OCRResult, Int?) {
         var rowCounts: [Int: Double] = [:]
         for vote in votes where !vote.rows.isEmpty {
             rowCounts[vote.rows.count, default: 0] += vote.weight
         }
         // On a tie, more rows: a read that found both rows beats one that lost a row.
         guard let count = rowCounts.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key < $1.key) })?.key
-        else { return fallback }
+        else { return (fallback, votes.first?.index) }
         let voters = votes.filter { $0.rows.count == count }
         var winners: [String] = []
         var shares: [Double] = []
@@ -8460,19 +8561,20 @@ extension SevenSegmentOCR {
             let total = ballots.reduce(0) { $0 + $1.weight }
             // `order` is first-seen (key photo first), so max keeps the earliest on a full tie.
             guard let best = order.compactMap({ tally[$0] }).max(by: { $0.ranksBelow($1) }), total > 0
-            else { return fallback }
+            else { return (fallback, voters.first?.index ?? votes.first?.index) }
             winners.append(best.text)
             shares.append(best.weight / total)
         }
         let text = winners.joined(separator: "\n")
-        let (boxes, texts) = boxesFollowingVote(voters, winners: winners, shares: shares)
-        return OCRResult(
+        let (boxes, texts, chosenIndex) = boxesFollowingVote(voters, winners: winners, shares: shares)
+        let result = OCRResult(
             extractedText: text,
             confidence: Float(shares.min() ?? 0),
             boundingBoxes: boxes,
             textTypes: text.isEmpty ? [:] : [.number: text],
             recognizedTexts: texts
         )
+        return (result, chosenIndex)
     }
 
     /// Digits with at most one decimal mark, and group separators of the
@@ -8500,20 +8602,21 @@ extension SevenSegmentOCR {
         _ voters: [FrameVote],
         winners: [String],
         shares: [Double]
-    ) -> ([CGRect], [OCRRecognizedText]) {
+    ) -> ([CGRect], [OCRRecognizedText], Int?) {
         let wanted = winners.map(FrameVote.normalized)
         func agreement(_ vote: FrameVote) -> Int {
             zip(vote.rows.map(FrameVote.normalized), wanted).filter { $0 == $1 }.count
         }
         // Earliest wins a tie, so the key photo is preferred.
-        guard var base = voters.first else { return ([], []) }
+        guard var base = voters.first else { return ([], [], nil) }
         for vote in voters.dropFirst() where agreement(vote) > agreement(base) {
             base = vote
         }
         let baseRows = base.rows.map(FrameVote.normalized)
         guard let groups = rowGroups(base.result.recognizedTexts, rows: baseRows) else {
             // Fragments do not line up with rows; keep them only when they say the same.
-            return baseRows == wanted ? (base.result.boundingBoxes, base.result.recognizedTexts) : (base.result.boundingBoxes, [])
+            let texts = baseRows == wanted ? base.result.recognizedTexts : []
+            return (base.result.boundingBoxes, texts, base.index)
         }
         var texts: [OCRRecognizedText] = []
         for (index, group) in groups.enumerated() {
@@ -8531,7 +8634,7 @@ extension SevenSegmentOCR {
                 )
             )
         }
-        return (texts.map(\.boundingBox), texts)
+        return (texts.map(\.boundingBox), texts, base.index)
     }
 
     /// Split fragments into rows by their text, in reading order. Nil when
@@ -8556,12 +8659,14 @@ extension SevenSegmentOCR {
 
 /// One image's read and its weight in the vote.
 private struct FrameVote {
+    let index: Int
     let result: OCRResult
     let weight: Double
     let isKey: Bool
     let rows: [String]
 
-    init(result: OCRResult, weight: Double, isKey: Bool) {
+    init(index: Int, result: OCRResult, weight: Double, isKey: Bool) {
+        self.index = index
         self.result = result
         self.weight = weight
         self.isKey = isKey
@@ -8585,44 +8690,6 @@ private struct RowTally {
         if hasKey != other.hasKey { return !hasKey }
         if confidence != other.confidence { return confidence < other.confidence }
         return false
-    }
-}
-
-/// Reads written from concurrent decodes.
-private final class FrameReads: @unchecked Sendable {
-    let images: [CGImage]
-    private var stored: [OCRResult?]
-    private let lock = NSLock()
-
-    init(images: [CGImage]) {
-        self.images = images
-        stored = Array(repeating: nil, count: images.count)
-    }
-
-    var results: [OCRResult?] {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-
-    func store(_ result: OCRResult, at index: Int) {
-        lock.lock()
-        stored[index] = result
-        lock.unlock()
-    }
-}
-
-/// Shared work-queue cursor for parallel multi-frame decode (#761).
-private final class LockedInt: @unchecked Sendable {
-    private var value = 0
-    private let lock = NSLock()
-
-    func getAndIncrement() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        let current = value
-        value += 1
-        return current
     }
 }
 
