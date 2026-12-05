@@ -20,7 +20,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
     @Test func cancelledDecodeReturnsEmptyTextAndZeroConfidence() async {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
         let task = Task {
-            SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: false)
+            await SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: false)
         }
         task.cancel()
         let result = await task.value
@@ -29,9 +29,9 @@ struct SevenSegmentOCRTaskCancellation748Tests {
     }
 
     /// Non-cancelled path stays unchanged on the same fixture.
-    @Test func nonCancelledDecodeStillReadsThePanel() {
+    @Test func nonCancelledDecodeStillReadsThePanel() async {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
-        let result = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: false)
+        let result = await SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: false)
         #expect(result.extractedText == "31.25")
         #expect(result.confidence == 1)
     }
@@ -87,7 +87,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
         let baseline = SevenSegmentLocateCropCounter()
         await SevenSegmentOCR.$deskewAngleCounter.withValue(baseline) {
-            _ = SevenSegmentOCR.decode(
+            _ = await SevenSegmentOCR.decode(
                 cgImage: image,
                 deskewMaximumDegrees: 3,
                 localizeDigitPanel: false
@@ -98,7 +98,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
         let midFlight = SevenSegmentLocateCropCounter(pauseOnAttempt: 1)
         let task = Task {
             await SevenSegmentOCR.$deskewAngleCounter.withValue(midFlight) {
-                _ = SevenSegmentOCR.decode(
+                _ = await SevenSegmentOCR.decode(
                     cgImage: image,
                     deskewMaximumDegrees: 3,
                     localizeDigitPanel: false
@@ -136,7 +136,7 @@ struct SevenSegmentOCRTaskCancellation748Tests {
             fill: 180
         )
         let task = Task {
-            SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+            await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         }
         task.cancel()
         let start = ContinuousClock.now

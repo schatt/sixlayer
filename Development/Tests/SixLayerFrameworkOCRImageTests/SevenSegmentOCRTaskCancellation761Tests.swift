@@ -2,7 +2,7 @@
 //  SevenSegmentOCRTaskCancellation761Tests.swift
 //  SixLayerFrameworkOCRImageTests
 //
-//  Cooperative Task cancellation for SevenSegmentOCR.decode(frames:) (#761).
+//  Cooperative Task cancellation for await SevenSegmentOCR.decode(frames:) (#761).
 //  concurrentPerform workers do not inherit Task.isCancelled; cancel must
 //  bridge into frame workers and return empty text / confidence 0 (#748).
 //
@@ -21,7 +21,7 @@ struct SevenSegmentOCRTaskCancellation761Tests {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
         let frames = Array(repeating: image, count: 6)
         let task = Task {
-            SevenSegmentOCR.decode(
+            await SevenSegmentOCR.decode(
                 frames: frames,
                 keyFrame: image,
                 localizeDigitPanel: false
@@ -40,7 +40,7 @@ struct SevenSegmentOCRTaskCancellation761Tests {
         let counter = SevenSegmentLocateCropCounter()
         let task = Task {
             await SevenSegmentOCR.$frameDecodeCounter.withValue(counter) {
-                SevenSegmentOCR.decode(
+                await SevenSegmentOCR.decode(
                     frames: frames,
                     keyFrame: image,
                     localizeDigitPanel: false
@@ -70,7 +70,7 @@ struct SevenSegmentOCRTaskCancellation761Tests {
 
         let baseline = SevenSegmentLocateCropCounter()
         await SevenSegmentOCR.$frameDecodeCounter.withValue(baseline) {
-            _ = SevenSegmentOCR.decode(
+            _ = await SevenSegmentOCR.decode(
                 frames: frames,
                 keyFrame: image,
                 localizeDigitPanel: false
@@ -85,7 +85,7 @@ struct SevenSegmentOCRTaskCancellation761Tests {
         let midFlight = SevenSegmentLocateCropCounter(pauseOnAttempt: 1)
         let task = Task {
             await SevenSegmentOCR.$frameDecodeCounter.withValue(midFlight) {
-                SevenSegmentOCR.decode(
+                await SevenSegmentOCR.decode(
                     frames: frames,
                     keyFrame: image,
                     localizeDigitPanel: false
@@ -106,10 +106,10 @@ struct SevenSegmentOCRTaskCancellation761Tests {
     }
 
     /// Non-cancelled multi-frame path stays unchanged on the same fixtures.
-    @Test func nonCancelledMultiFrameStillVotes() {
+    @Test func nonCancelledMultiFrameStillVotes() async {
         let good = SegmentPanel.render(rows: [atoms("31.25"), atoms("7.623")])
         let glared = SegmentPanel.render(rows: [atoms("37.25"), atoms("7.623")])
-        let result = SevenSegmentOCR.decode(
+        let result = await SevenSegmentOCR.decode(
             frames: [good, glared, good],
             keyFrame: good,
             localizeDigitPanel: false
@@ -124,7 +124,7 @@ struct SevenSegmentOCRTaskCancellation761Tests {
         let image = SegmentPanel.render(rows: [atoms("31.25")])
         let frames = Array(repeating: image, count: 6)
         let task = Task {
-            SevenSegmentOCR.decode(
+            await SevenSegmentOCR.decode(
                 frames: frames,
                 keyFrame: image,
                 localizeDigitPanel: false

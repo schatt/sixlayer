@@ -70,17 +70,17 @@ struct OCRResultConfidenceContract756Tests {
         #expect(abs(adjusted - 0.8 * OCRConfidenceComposition.adjustedFieldMultiplier) < 0.0001)
     }
 
-    // MARK: - Breakdown (within-call detail)
+    // MARK: - Attempts (within-call detail; renamed in #771)
 
-    @Test func breakdown_exposesPerStrategyRows() {
-        let lattice = OCRDecodeBreakdown(
+    @Test func attempts_exposesPerStrategyRows() {
+        let lattice = OCRAttemptRecord(
             id: "lattice",
             text: "32.88",
             confidence: 0.95,
             duration: 0.02,
             outcome: .success
         )
-        let flat = OCRDecodeBreakdown(
+        let flat = OCRAttemptRecord(
             id: "flat",
             text: "32.88",
             confidence: 1.0,
@@ -90,18 +90,18 @@ struct OCRResultConfidenceContract756Tests {
         let result = OCRResult(
             extractedText: "32.88",
             confidence: 1,
-            breakdown: [lattice, flat]
+            attempts: [lattice, flat]
         )
 
-        #expect(result.breakdown.count == 2)
-        #expect(result.breakdown.map(\.id) == ["lattice", "flat"])
-        #expect(result.breakdown[0].duration == 0.02)
-        #expect(result.breakdown[1].confidence == 1.0)
-        #expect(result.breakdown[0].outcome == .success)
+        #expect(result.attempts.count == 2)
+        #expect(result.attempts.map(\.id) == ["lattice", "flat"])
+        #expect(result.attempts[0].duration == 0.02)
+        #expect(result.attempts[1].confidence == 1.0)
+        #expect(result.attempts[0].outcome == .success)
     }
 
-    @Test func breakdown_allowsSkippedStrategyWithoutFakeEmptyText() {
-        let skipped = OCRDecodeBreakdown(
+    @Test func attempts_allowsSkippedStrategyWithoutFakeEmptyText() {
+        let skipped = OCRAttemptRecord(
             id: "trainedLocator",
             text: nil,
             confidence: 0,
@@ -111,16 +111,16 @@ struct OCRResultConfidenceContract756Tests {
         let result = OCRResult(
             extractedText: "32.88",
             confidence: 0.9,
-            breakdown: [skipped]
+            attempts: [skipped]
         )
 
-        #expect(result.breakdown[0].text == nil)
-        #expect(result.breakdown[0].outcome == .skipped(reason: "modelMissing"))
+        #expect(result.attempts[0].text == nil)
+        #expect(result.attempts[0].outcome == .skipped(reason: "modelMissing"))
         #expect(result.outcome == .success)
     }
 
-    @Test func singleStrategyResult_stillHasOneBreakdownRow_whenProvided() {
-        let only = OCRDecodeBreakdown(
+    @Test func singleStrategyResult_stillHasOneAttemptRow_whenProvided() {
+        let only = OCRAttemptRecord(
             id: "lattice",
             text: "8.022",
             confidence: 0.85,
@@ -130,11 +130,11 @@ struct OCRResultConfidenceContract756Tests {
         let result = OCRResult(
             extractedText: "8.022",
             confidence: 0.85,
-            breakdown: [only]
+            attempts: [only]
         )
 
-        #expect(result.breakdown.count == 1)
-        #expect(result.breakdown[0].id == "lattice")
+        #expect(result.attempts.count == 1)
+        #expect(result.attempts[0].id == "lattice")
     }
 
     // MARK: - Created field confidence (product of inputs)
