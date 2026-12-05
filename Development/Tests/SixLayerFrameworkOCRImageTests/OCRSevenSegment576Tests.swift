@@ -91,7 +91,7 @@ struct OCRSevenSegment576Tests {
     }
 
     /// `.detailed` strategy rows carry boxes / recognized texts from the read (#771).
-    @Test func decodeDetailedAttemptDetail_copiesStrategyBoxes() async {
+    @Test func decodeDetailedAttemptDetail_copiesStrategyBoxes() async throws {
         let image = panel(["31.25"])
         let result = await SevenSegmentOCR.decode(
             cgImage: image,
