@@ -794,7 +794,7 @@ public enum SevenSegmentOCR {
                 id: "lattice:frameSearch",
                 from: searchResult,
                 elapsed: ContinuousClock.now - searchStarted,
-                chosen: searchWon,
+                chosen: false,
                 attemptDetail: attemptDetail
             )
         }
@@ -826,26 +826,25 @@ public enum SevenSegmentOCR {
         // supplied the winning lattice read) (#771).
         let latticeWon = picked.boundingBoxes == latticeForPick.boundingBoxes
             && picked.extractedText == latticeForPick.extractedText
-        if latticeWon, latticeCameFromFrameSearch {
-            // Crop lattice lost to search; strategy winner is frameSearch.
-            frameSearchAttempt = frameSearchAttempt.map { withChosen($0, true) }
-        } else if latticeWon {
+        if latticeWon, !latticeCameFromFrameSearch {
             latticeAttempt = withChosen(latticeAttempt, true)
-        } else if legacySourceIsFlat, let flat = flatAttempt {
+        } else if !latticeWon, legacySourceIsFlat, let flat = flatAttempt {
             // Replace the provisional flat row appended earlier.
             if let index = attempts.firstIndex(where: { $0.id == "flat" }) {
                 attempts[index] = withChosen(flat, true)
             }
-            flatAttempt = withChosen(flat, true)
-        } else {
+        } else if !latticeWon {
             if let index = attempts.firstIndex(where: { $0.id == "mask" }) {
                 attempts[index] = withChosen(maskAttempt, true)
             }
-            maskAttempt = withChosen(maskAttempt, true)
         }
         // mask/flat already appended before lattice; append lattice (+ search).
         attempts.append(latticeAttempt)
-        if let frameSearchAttempt { attempts.append(frameSearchAttempt) }
+        if let frameSearchAttempt {
+            // Only chosen when search both beat the crop *and* won arbitration.
+            let searchChosen = latticeCameFromFrameSearch && latticeWon
+            attempts.append(withChosen(frameSearchAttempt, searchChosen))
+        }
         let chosenPanelRect = chosenPanelPixels.map {
             DisplayOCRNormalizedBox(
                 pixelRect: $0,
