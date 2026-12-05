@@ -1516,6 +1516,39 @@ struct OCRSevenSegment576Tests {
         #expect(result.recognizedTexts.isEmpty)
     }
 
+    /// #708: when digit ink sits near the lower glass edge, panel localization
+    /// must not trim those stems as a "dark skirt." The sealed crop has to keep
+    /// every digit row that is on the glass.
+    @Test func digitPanelRegionKeepsFlushBottomDigitRow() throws {
+        let panel = SegmentPanel.render(
+            rows: [atoms("32.88"), atoms("8.022")],
+            bezelLevel: 40,
+            bezelWidth: 8,
+            padding: 2
+        )
+        let frame = embed(
+            panel,
+            canvasWidth: 900,
+            canvasHeight: 1200,
+            originX: 120,
+            originY: 200,
+            fill: 180
+        )
+        let region = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        let cropped = crop(
+            frame,
+            x: Int(region.minX.rounded(.down)),
+            y: Int(region.minY.rounded(.down)),
+            width: Int(region.width.rounded(.up)),
+            height: Int(region.height.rounded(.up))
+        )
+        let result = decode(cropped)
+        #expect(
+            segmentTexts(result) == ["32.88", "8.022"],
+            "flush-bottom crop lost a digit row; read [\(result.extractedText)] region \(region)"
+        )
+    }
+
     /// #708: a frame can carry a second sealed seven-segment panel below the
     /// first. The single-panel crop never sees it, and the whole-frame search
     /// is skipped because the primary crop reads confidently.
@@ -1672,6 +1705,33 @@ struct OCRSevenSegment576Tests {
         )
     }
 
+    /// #708: the localized panel must clear the lower digit band on this photo,
+    /// not cut through the stems. Measured upright: lower-band ink sits about
+    /// y=0.125–0.144. A short panel bottom is what clipped that row in the lab
+    /// diagnostic. Orientation-corrected full frame (same path as production
+    /// open). No assumption about how many rows the decoder later emits.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.multiDisplay7641Photo))
+    )
+    func digitPanelRegionClearsLowerDigitBandOnMultiDisplayPhoto() throws {
+        let image = try uprightMultiDisplayFrame7641()
+        let region = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let w = CGFloat(image.width)
+        let h = CGFloat(image.height)
+        let lowerStem = CGPoint(x: 0.50 * w, y: 0.145 * h)
+        #expect(
+            region.contains(lowerStem),
+            "panel clips lower digit ink; norm "
+                + "x=\(region.minX / w) y=\(region.minY / h) "
+                + "w=\(region.width / w) h=\(region.height / h) bottom=\(region.maxY / h)"
+        )
+        // Small clearance past the stems so crop/row find still see full glyphs.
+        #expect(
+            region.maxY / h >= 0.152,
+            "panel bottom \(region.maxY / h) still through lower stems"
+        )
+    }
+
     /// #708: smaller seven-segment windows elsewhere on the same frame must
     /// also get tight regions. Gate is a digit read, not a frame-relative area
     /// floor that erases small real displays. Fixture happens to be a pump
@@ -1754,9 +1814,15 @@ struct OCRSevenSegment576Tests {
 
     /// IMG_7641 through the production opener, fitted to a common camera frame.
     private func fittedMultiDisplayFrame7641() throws -> CGImage {
-        let photo = URL(fileURLWithPath: Self.multiDisplay7641Photo)
-        let opened = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let opened = try uprightMultiDisplayFrame7641()
         return try #require(fitIntoBox(opened, width: 1200, height: 1600))
+    }
+
+    /// IMG_7641 through the production opener with EXIF orientation applied
+    /// (upright 4284×5712), no resize.
+    private func uprightMultiDisplayFrame7641() throws -> CGImage {
+        let photo = URL(fileURLWithPath: Self.multiDisplay7641Photo)
+        return try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
     }
 
     /// A region smaller than a tenth of the frame that contains the point.
