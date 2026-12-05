@@ -353,27 +353,7 @@ public enum SevenSegmentOCR {
             chosenIndex: bestIndex,
             attemptDetail: attemptDetail
         )
-        return OCRResult(
-            extractedText: best.extractedText,
-            confidence: best.confidence,
-            boundingBoxes: best.boundingBoxes,
-            textTypes: best.textTypes,
-            processingTime: best.processingTime,
-            language: best.language,
-            structuredData: best.structuredData,
-            extractionConfidence: best.extractionConfidence,
-            missingRequiredFields: best.missingRequiredFields,
-            adjustedFields: best.adjustedFields,
-            uncategorizedExtractions: best.uncategorizedExtractions,
-            recognizedTexts: best.recognizedTexts,
-            isValid: best.isValid,
-            validationReason: best.validationReason,
-            chosenPanelRect: best.chosenPanelRect,
-            deskewDegrees: best.deskewDegrees,
-            fieldSegments: best.fieldSegments,
-            outcome: best.outcome,
-            attempts: attempts
-        )
+        return withAttempts(best, attempts)
     }
 
     /// Build dualPass:* attempt rows; unfinished passes become `.cancelled`.
@@ -560,6 +540,31 @@ public enum SevenSegmentOCR {
                 recognizedTexts: recognizedTexts
             )
         }
+    }
+
+    /// Copy a decode result with a replacement attempt ledger (#771).
+    private static func withAttempts(_ result: OCRResult, _ attempts: [OCRAttemptRecord]) -> OCRResult {
+        OCRResult(
+            extractedText: result.extractedText,
+            confidence: result.confidence,
+            boundingBoxes: result.boundingBoxes,
+            textTypes: result.textTypes,
+            processingTime: result.processingTime,
+            language: result.language,
+            structuredData: result.structuredData,
+            extractionConfidence: result.extractionConfidence,
+            missingRequiredFields: result.missingRequiredFields,
+            adjustedFields: result.adjustedFields,
+            uncategorizedExtractions: result.uncategorizedExtractions,
+            recognizedTexts: result.recognizedTexts,
+            isValid: result.isValid,
+            validationReason: result.validationReason,
+            chosenPanelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            fieldSegments: result.fieldSegments,
+            outcome: result.outcome,
+            attempts: attempts
+        )
     }
 
     /// Pick among untilted/tilted full reads (#721). Same digit sequence → fewer
@@ -8448,27 +8453,7 @@ extension SevenSegmentOCR {
             chosenIndex: chosenIndex,
             attemptDetail: attemptDetail
         )
-        return OCRResult(
-            extractedText: votedResult.extractedText,
-            confidence: votedResult.confidence,
-            boundingBoxes: votedResult.boundingBoxes,
-            textTypes: votedResult.textTypes,
-            processingTime: votedResult.processingTime,
-            language: votedResult.language,
-            structuredData: votedResult.structuredData,
-            extractionConfidence: votedResult.extractionConfidence,
-            missingRequiredFields: votedResult.missingRequiredFields,
-            adjustedFields: votedResult.adjustedFields,
-            uncategorizedExtractions: votedResult.uncategorizedExtractions,
-            recognizedTexts: votedResult.recognizedTexts,
-            isValid: votedResult.isValid,
-            validationReason: votedResult.validationReason,
-            chosenPanelRect: votedResult.chosenPanelRect,
-            deskewDegrees: votedResult.deskewDegrees,
-            fieldSegments: votedResult.fieldSegments,
-            outcome: votedResult.outcome,
-            attempts: attempts
-        )
+        return withAttempts(votedResult, attempts)
     }
 
     /// Build `frame:N` parents + prefixed children; unfinished slots are `.cancelled`.
