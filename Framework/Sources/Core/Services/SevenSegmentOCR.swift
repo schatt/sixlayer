@@ -363,16 +363,59 @@ public enum SevenSegmentOCR {
         chosenIndex: Int?,
         attemptDetail: OCRAttemptDetail
     ) -> [OCRAttemptRecord] {
+        hierarchyAttemptLedger(
+            prefixes: tilts.map(dualPassAttemptId(tilt:)),
+            passResults: passResults,
+            chosenIndex: chosenIndex,
+            winnerNote: "dualPass winner",
+            loserNote: "dualPass loser",
+            attemptDetail: attemptDetail
+        )
+    }
+
+    private static func cancelledOCRResultMergingDualPassAttempts(
+        tilts: [Double],
+        passResults: [OCRResult?],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRResult {
+        let attempts = dualPassAttemptLedger(
+            tilts: tilts,
+            passResults: passResults,
+            chosenIndex: nil,
+            attemptDetail: attemptDetail
+        )
+        return OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
+        )
+    }
+
+    private static func dualPassAttemptId(tilt: Double) -> String {
+        let degrees = Int(tilt.rounded(.down))
+        return "dualPass:\(degrees)"
+    }
+
+    /// Shared parent+children ledger for dualPass / frame hierarchy levels (#771).
+    private static func hierarchyAttemptLedger(
+        prefixes: [String],
+        passResults: [OCRResult?],
+        chosenIndex: Int?,
+        winnerNote: String,
+        loserNote: String,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
         var rows: [OCRAttemptRecord] = []
-        for (index, tilt) in tilts.enumerated() {
-            let prefix = dualPassAttemptId(tilt: tilt)
+        for (index, prefix) in prefixes.enumerated() {
             let chosen = chosenIndex == index
             if let read = passResults[index] {
                 rows.append(
-                    dualPassParentRecord(
+                    hierarchyParentRecord(
                         id: prefix,
                         from: read,
                         chosen: chosen,
+                        decisionNote: chosen ? winnerNote : loserNote,
                         attemptDetail: attemptDetail
                     )
                 )
@@ -390,47 +433,6 @@ public enum SevenSegmentOCR {
             }
         }
         return rows
-    }
-
-    private static func cancelledOCRResultMergingDualPassAttempts(
-        tilts: [Double],
-        passResults: [OCRResult?],
-        attemptDetail: OCRAttemptDetail
-    ) -> OCRResult {
-        let attempts = dualPassAttemptLedger(
-            tilts: tilts,
-            passResults: passResults,
-            chosenIndex: nil,
-            attemptDetail: attemptDetail
-        )
-        var empty = cancelledOCRResult
-        empty = OCRResult(
-            extractedText: "",
-            confidence: 0,
-            outcome: .cancelled,
-            attempts: attempts
-        )
-        return empty
-    }
-
-    private static func dualPassAttemptId(tilt: Double) -> String {
-        let degrees = Int(tilt.rounded(.down))
-        return "dualPass:\(degrees)"
-    }
-
-    private static func dualPassParentRecord(
-        id: String,
-        from result: OCRResult,
-        chosen: Bool,
-        attemptDetail: OCRAttemptDetail
-    ) -> OCRAttemptRecord {
-        hierarchyParentRecord(
-            id: id,
-            from: result,
-            chosen: chosen,
-            decisionNote: chosen ? "dualPass winner" : "dualPass loser",
-            attemptDetail: attemptDetail
-        )
     }
 
     /// Parent row for one hierarchy level (dualPass / frame / …) from a completed decode.
@@ -8462,34 +8464,14 @@ extension SevenSegmentOCR {
         chosenIndex: Int?,
         attemptDetail: OCRAttemptDetail
     ) -> [OCRAttemptRecord] {
-        var rows: [OCRAttemptRecord] = []
-        for (index, read) in passResults.enumerated() {
-            let prefix = "frame:\(index)"
-            let chosen = chosenIndex == index
-            if let read {
-                rows.append(
-                    hierarchyParentRecord(
-                        id: prefix,
-                        from: read,
-                        chosen: chosen,
-                        decisionNote: chosen ? "frame winner" : "frame loser",
-                        attemptDetail: attemptDetail
-                    )
-                )
-                rows.append(contentsOf: prefixAttemptRows(read.attempts, prefix: prefix, attemptDetail: attemptDetail))
-            } else {
-                rows.append(
-                    OCRAttemptRecord(
-                        id: prefix,
-                        text: nil,
-                        confidence: 0,
-                        outcome: .cancelled,
-                        chosen: false
-                    )
-                )
-            }
-        }
-        return rows
+        hierarchyAttemptLedger(
+            prefixes: passResults.indices.map { "frame:\($0)" },
+            passResults: passResults,
+            chosenIndex: chosenIndex,
+            winnerNote: "frame winner",
+            loserNote: "frame loser",
+            attemptDetail: attemptDetail
+        )
     }
 
     private static func cancelledOCRResultMergingFrameAttempts(
