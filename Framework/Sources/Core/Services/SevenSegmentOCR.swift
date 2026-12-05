@@ -2603,9 +2603,9 @@ private extension GrayBuffer {
     /// most digits first (#708).
     ///
     /// Primary selection still uses glass-sized sealed panels so digit-counter
-    /// holes cannot win the frame. Further regions are every other sealed
-    /// pocket the digit reader confirms — the goal is to find sections of
-    /// seven-segment text, not a domain-specific layout.
+    /// holes cannot win the frame. Further regions come from lattice stroke
+    /// clusters that read as digits — the goal is to find sections of
+    /// seven-segment text anywhere in the frame.
     func digitPanelRegions() -> [CGRect] {
         let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
         SevenSegmentOCR.lastDigitPanelAnalysisLongEdge = max(analysis.width, analysis.height)
@@ -2618,11 +2618,8 @@ private extension GrayBuffer {
         // largest pockets, take the one the flat read is surest of.
         let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
         guard candidates.count > 1 else {
-            return analysis.appendingDigitReadingPockets(
-                to: [largest],
-                dark: raw.dark,
-                light: raw.light
-            ).map { mapRect($0, from: analysis) }
+            return analysis.appendingDigitReadingPockets(to: [largest])
+                .map { mapRect($0, from: analysis) }
         }
         func digits(in rect: CGRect) -> Int {
             guard let crop = analysis.panelCrop(rect), let rows = FlatSevenSegment.read(crop) else { return 0 }
@@ -2663,56 +2660,24 @@ private extension GrayBuffer {
             guard !accepted.contains(where: { Self.overlaps($0, entry.rect) }) else { continue }
             accepted.append(entry.rect)
         }
-        return analysis.appendingDigitReadingPockets(
-            to: accepted,
-            dark: raw.dark,
-            light: raw.light
-        ).map { mapRect($0, from: analysis) }
+        return analysis.appendingDigitReadingPockets(to: accepted)
+            .map { mapRect($0, from: analysis) }
     }
 
-    /// Starts from the glass-sized ranking, then appends non-overlapping sealed
-    /// pockets that the digit reader confirms. Acceptance is a confident
-    /// seven-segment read, not a frame-relative area floor (#708).
-    fileprivate func appendingDigitReadingPockets(
-        to glassCandidates: [CGRect],
-        dark: Mask,
-        light: Mask
-    ) -> [CGRect] {
+    /// Starts from the glass-sized ranking, then appends other seven-segment
+    /// clusters the lattice locator confirms on this buffer (#708). Stroke
+    /// clusters are the general multi-region signal — not a second sealed-glass
+    /// size class.
+    fileprivate func appendingDigitReadingPockets(to glassCandidates: [CGRect]) -> [CGRect] {
         var accepted = glassCandidates
-        let extras = sealedPanels(in: dark, glassSizedOnly: false).prefix(24)
-            + sealedPanels(in: light, glassSizedOnly: false).prefix(24)
-        var scored: [(rect: CGRect, digits: Int)] = []
-        for rect in extras {
+        for rect in SevenSegmentLatticeReader.locateDigitRegions(
+            pixels: pixels, width: width, height: height
+        ) {
             guard isLocalFrame(rect) else { continue }
             guard !accepted.contains(where: { Self.overlaps($0, rect) }) else { continue }
-            guard !scored.contains(where: { Self.overlaps($0.rect, rect) }) else { continue }
-            let count = confirmedDigitCount(in: rect)
-            guard count >= 2 else { continue }
-            scored.append((rect, count))
-        }
-        for entry in scored.sorted(by: { $0.digits > $1.digits }) {
-            guard !accepted.contains(where: { Self.overlaps($0, entry.rect) }) else { continue }
-            accepted.append(entry.rect)
+            accepted.append(rect)
         }
         return accepted
-    }
-
-    /// Digit count for a sealed pocket that may be much smaller than the
-    /// analysis frame. Enlarge before flat/lattice so thin strokes are
-    /// readable; same enlarge path decode uses for localized crops (#708).
-    fileprivate func confirmedDigitCount(in rect: CGRect) -> Int {
-        guard var crop = panelCrop(rect) else { return 0 }
-        crop = crop.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
-        if let rows = FlatSevenSegment.read(crop) {
-            let flat = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
-            if flat >= 2 { return flat }
-        }
-        let lattice = SevenSegmentLatticeReader.readRefined(
-            pixels: crop.pixels, width: crop.width, height: crop.height
-        )
-        let digits = lattice.flatMap { $0 }.filter { $0.character.isNumber }.count
-        guard digits >= 2, SevenSegmentLatticeReader.isConfident(lattice) else { return 0 }
-        return digits
     }
 
     /// Local pockets (not the whole frame) the lattice reader reads as a
@@ -2822,50 +2787,27 @@ private extension GrayBuffer {
     /// Every non-ink pocket the mask's ink seals off, largest first, each as a
     /// glass-plus-bezel rect. The first is the old single answer.
     private func sealedPanels(in mask: Mask) -> [CGRect] {
-        sealedPanels(in: mask, glassSizedOnly: true)
-    }
-
-    /// Sealed pockets as glass-plus-bezel rects, largest first.
-    ///
-    /// - `glassSizedOnly: true` — primary-panel gate: frame-relative area floor
-    ///   so digit-counter holes cannot win when no real panel is present.
-    /// - `glassSizedOnly: false` — every sealed pocket above the absolute noise
-    ///   floor. Callers must filter with a digit read (#708); do not use this
-    ///   list alone to choose the primary panel.
-    private func sealedPanels(in mask: Mask, glassSizedOnly: Bool) -> [CGRect] {
         let width = mask.width
         let height = mask.height
         let count = width * height
         guard width > 0, height > 0, mask.bits.count == count else { return [] }
         let pockets = sealedPocketBounds(in: mask)
-        // Counter holes inside an 8 are sealed too. Primary selection requires
-        // a glass-sized pocket. Multi-region search drops only the
-        // frame-relative floor so smaller real displays remain candidates; a
-        // confident digit read is the acceptance gate (#708).
+        // Counter holes inside an 8 are sealed too. Require a glass-sized
+        // pocket that is still clearly smaller than a full-frame photo.
         func glassSized(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
             pocket.area >= max(400, count / 200)
                 && pocket.area * 100 < count * 85
                 && pocket.maxX - pocket.minX + 1 >= 40
                 && pocket.maxY - pocket.minY + 1 >= 40
         }
-        func sealedNoiseFloor(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
-            pocket.area >= 400
-                && pocket.area * 100 < count * 85
-                && pocket.maxX - pocket.minX + 1 >= 40
-                && pocket.maxY - pocket.minY + 1 >= 40
-        }
-        let keep = glassSizedOnly ? glassSized : sealedNoiseFloor
         let ordered = pockets.sorted { $0.area > $1.area }
-        // The largest pocket decides whether there is a primary panel at all:
-        // when it is not glass-sized, smaller pockets are digit counters, not
-        // panels. Multi-region search skips that gate.
-        if glassSizedOnly {
-            guard let largest = ordered.first, glassSized(largest) else { return [] }
-        }
+        // The largest pocket decides whether there is a panel at all: when it
+        // is not glass-sized, smaller pockets are digit counters, not panels.
         // A slow dark skirt stays non-ink, so the pocket bbox includes it
         // (#600). Trim that skirt, pad the bezel, then trim again.
+        guard let largest = ordered.first, glassSized(largest) else { return [] }
         return ordered
-            .filter(keep)
+            .filter(glassSized)
             .map { pocket in
                 let opened = droppingDarkMargin(
                     minX: pocket.minX,
@@ -7121,6 +7063,38 @@ extension SevenSegmentLatticeReader {
             if best.isEmpty || rank(rows) > rank(best) { best = rows }
         }
         return best
+    }
+
+    /// Bounding boxes of stroke clusters that read as seven-segment digits,
+    /// best first. Unlike ``locateAndRead``, keeps every confident cluster so
+    /// a frame with several displays yields several regions (#708).
+    static func locateDigitRegions(pixels: [UInt8], width: Int, height: Int) -> [CGRect] {
+        var scored: [(rect: CGRect, rank: (Int, Int))] = []
+        for box in candidateBoxes(pixels: pixels, width: width, height: height) {
+            let (x0, y0, x1, y1) = box
+            let cropW = x1 - x0
+            let cropH = y1 - y0
+            guard cropW >= 16, cropH >= 16 else { continue }
+            let crop = cropped(pixels, width: width, x0: x0, y0: y0, x1: x1, y1: y1)
+            var forRead = GrayBuffer(pixels: crop, width: cropW, height: cropH)
+            forRead = forRead.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
+            let rows = readRefined(pixels: forRead.pixels, width: forRead.width, height: forRead.height)
+            let digits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+            // Same bar as the fragment gate elsewhere: a confident row, or a
+            // full digit run when confidence is partial.
+            guard digits >= 2, isConfident(rows) || digits >= 4 else { continue }
+            let rect = CGRect(x: x0, y: y0, width: cropW, height: cropH)
+            if scored.contains(where: { overlapRatio(
+                ($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY),
+                (rect.minX, rect.minY, rect.maxX, rect.maxY)
+            ) > 0.5 }) {
+                continue
+            }
+            scored.append((rect, rank(rows)))
+        }
+        return scored
+            .sorted { ($0.rank.0, $0.rank.1) > ($1.rank.0, $1.rank.1) }
+            .map(\.rect)
     }
 
     /// Glyphs that carry information: digits other than 1 (stray stems read
