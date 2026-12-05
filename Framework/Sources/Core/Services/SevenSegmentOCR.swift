@@ -2601,6 +2601,11 @@ private extension GrayBuffer {
     /// pixels. The chosen panel is the one ``digitPanelBounds()`` returns. Any
     /// other digit-reading pocket that does not overlap it follows, most digits
     /// first (#708: a price-per-gallon strip below the main LCD).
+    ///
+    /// Primary selection still uses glass-sized sealed panels so digit-counter
+    /// holes cannot win the frame. Additional regions are every other sealed
+    /// pocket the digit reader is sure of — not a second size class tuned to
+    /// one pump photo.
     func digitPanelRegions() -> [CGRect] {
         let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
         SevenSegmentOCR.lastDigitPanelAnalysisLongEdge = max(analysis.width, analysis.height)
@@ -2612,7 +2617,14 @@ private extension GrayBuffer {
         // The panel is the pocket where seven-segment digits read: of the few
         // largest pockets, take the one the flat read is surest of.
         let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
-        guard candidates.count > 1 else { return [mapRect(largest, from: analysis)] }
+        guard candidates.count > 1 else {
+            return analysis.regionsIncludingAdditional(
+                chosen: largest,
+                glassCandidates: [largest],
+                dark: raw.dark,
+                light: raw.light
+            ).map { mapRect($0, from: analysis) }
+        }
         func digits(in rect: CGRect) -> Int {
             guard let crop = analysis.panelCrop(rect), let rows = FlatSevenSegment.read(crop) else { return 0 }
             return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
@@ -2652,7 +2664,59 @@ private extension GrayBuffer {
             guard !accepted.contains(where: { Self.overlaps($0, entry.rect) }) else { continue }
             accepted.append(entry.rect)
         }
-        return accepted.map { mapRect($0, from: analysis) }
+        return analysis.regionsIncludingAdditional(
+            chosen: found,
+            glassCandidates: accepted,
+            dark: raw.dark,
+            light: raw.light
+        ).map { mapRect($0, from: analysis) }
+    }
+
+    /// Starts from the glass-sized ranking, then appends non-overlapping sealed
+    /// pockets that the digit reader confirms. Gate is a confident read, not a
+    /// frame-relative area floor (#708).
+    fileprivate func regionsIncludingAdditional(
+        chosen: CGRect,
+        glassCandidates: [CGRect],
+        dark: Mask,
+        light: Mask
+    ) -> [CGRect] {
+        var accepted = glassCandidates
+        if accepted.isEmpty { accepted = [chosen] }
+        let extras = sealedPanels(in: dark, glassSizedOnly: false).prefix(24)
+            + sealedPanels(in: light, glassSizedOnly: false).prefix(24)
+        var scored: [(rect: CGRect, digits: Int)] = []
+        for rect in extras {
+            guard isLocalFrame(rect) else { continue }
+            guard !accepted.contains(where: { Self.overlaps($0, rect) }) else { continue }
+            guard !scored.contains(where: { Self.overlaps($0.rect, rect) }) else { continue }
+            let count = additionalPanelDigits(in: rect)
+            guard count >= 2 else { continue }
+            scored.append((rect, count))
+        }
+        for entry in scored.sorted(by: { $0.digits > $1.digits }) {
+            guard !accepted.contains(where: { Self.overlaps($0, entry.rect) }) else { continue }
+            accepted.append(entry.rect)
+        }
+        return accepted
+    }
+
+    /// Digit count for a pocket that may be much smaller than the analysis
+    /// frame. Enlarge before flat/lattice so thin strokes are readable; the
+    /// same enlarge path decode uses for localized crops (#708).
+    fileprivate func additionalPanelDigits(in rect: CGRect) -> Int {
+        guard var crop = panelCrop(rect) else { return 0 }
+        crop = crop.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
+        if let rows = FlatSevenSegment.read(crop) {
+            let flat = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+            if flat >= 2 { return flat }
+        }
+        let lattice = SevenSegmentLatticeReader.readRefined(
+            pixels: crop.pixels, width: crop.width, height: crop.height
+        )
+        let digits = lattice.flatMap { $0 }.filter { $0.character.isNumber }.count
+        guard digits >= 2, SevenSegmentLatticeReader.isConfident(lattice) else { return 0 }
+        return digits
     }
 
     /// Local pockets (not the whole frame) the lattice reader reads as a
@@ -2762,6 +2826,76 @@ private extension GrayBuffer {
     /// Every non-ink pocket the mask's ink seals off, largest first, each as a
     /// glass-plus-bezel rect. The first is the old single answer.
     private func sealedPanels(in mask: Mask) -> [CGRect] {
+        sealedPanels(in: mask, glassSizedOnly: true)
+    }
+
+    /// Sealed pockets as glass-plus-bezel rects, largest first.
+    ///
+    /// - `glassSizedOnly: true` — primary-panel gate: frame-relative area floor
+    ///   so digit-counter holes cannot win when no real panel is present.
+    /// - `glassSizedOnly: false` — every sealed pocket above the absolute noise
+    ///   floor. Callers must filter with a digit read (#708 additional panels);
+    ///   do not use this list to choose the primary panel alone.
+    private func sealedPanels(in mask: Mask, glassSizedOnly: Bool) -> [CGRect] {
+        let width = mask.width
+        let height = mask.height
+        let count = width * height
+        guard width > 0, height > 0, mask.bits.count == count else { return [] }
+        let pockets = sealedPocketBounds(in: mask)
+        // Counter holes inside an 8 are sealed too. Primary selection requires
+        // a glass-sized pocket. Additional-panel search drops only the
+        // frame-relative floor so small real displays can still be candidates;
+        // a confident digit read is the acceptance gate (#708).
+        func glassSized(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
+            pocket.area >= max(400, count / 200)
+                && pocket.area * 100 < count * 85
+                && pocket.maxX - pocket.minX + 1 >= 40
+                && pocket.maxY - pocket.minY + 1 >= 40
+        }
+        func sealedNoiseFloor(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
+            pocket.area >= 400
+                && pocket.area * 100 < count * 85
+                && pocket.maxX - pocket.minX + 1 >= 40
+                && pocket.maxY - pocket.minY + 1 >= 40
+        }
+        let keep = glassSizedOnly ? glassSized : sealedNoiseFloor
+        let ordered = pockets.sorted { $0.area > $1.area }
+        // The largest pocket decides whether there is a primary panel at all:
+        // when it is not glass-sized, smaller pockets are digit counters, not
+        // panels. Additional search skips that gate.
+        if glassSizedOnly {
+            guard let largest = ordered.first, glassSized(largest) else { return [] }
+        }
+        // A slow dark skirt stays non-ink, so the pocket bbox includes it
+        // (#600). Trim that skirt, pad the bezel, then trim again.
+        return ordered
+            .filter(keep)
+            .map { pocket in
+                let opened = droppingDarkMargin(
+                    minX: pocket.minX,
+                    minY: pocket.minY,
+                    maxX: pocket.maxX,
+                    maxY: pocket.maxY
+                )
+                let pad = max(12, min(opened.maxX - opened.minX + 1, opened.maxY - opened.minY + 1) / 16)
+                let x0 = max(0, opened.minX - pad)
+                let y0 = max(0, opened.minY - pad)
+                let x1 = min(width - 1, opened.maxX + pad)
+                let y1 = min(height - 1, opened.maxY + pad)
+                let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
+                return CGRect(
+                    x: fitted.minX,
+                    y: fitted.minY,
+                    width: fitted.maxX - fitted.minX + 1,
+                    height: fitted.maxY - fitted.minY + 1
+                )
+            }
+    }
+
+    /// Flood-fill non-ink components that do not touch the frame border.
+    private func sealedPocketBounds(
+        in mask: Mask
+    ) -> [(area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)] {
         let width = mask.width
         let height = mask.height
         let count = width * height
@@ -2825,42 +2959,7 @@ private extension GrayBuffer {
             }
             pockets.append((component.count, minX, minY, maxX, maxY))
         }
-        // Counter holes inside an 8 are sealed too. Require a glass-sized
-        // pocket that is still clearly smaller than a full-frame photo.
-        func glassSized(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
-            pocket.area >= max(400, count / 200)
-                && pocket.area * 100 < count * 85
-                && pocket.maxX - pocket.minX + 1 >= 40
-                && pocket.maxY - pocket.minY + 1 >= 40
-        }
-        let ordered = pockets.sorted { $0.area > $1.area }
-        // The largest pocket decides whether there is a panel at all: when it
-        // is not glass-sized, smaller pockets are digit counters, not panels.
-        // A slow dark skirt stays non-ink, so the pocket bbox includes it
-        // (#600). Trim that skirt, pad the bezel, then trim again.
-        guard let largest = ordered.first, glassSized(largest) else { return [] }
-        return ordered
-            .filter(glassSized)
-            .map { pocket in
-                let opened = droppingDarkMargin(
-                    minX: pocket.minX,
-                    minY: pocket.minY,
-                    maxX: pocket.maxX,
-                    maxY: pocket.maxY
-                )
-                let pad = max(12, min(opened.maxX - opened.minX + 1, opened.maxY - opened.minY + 1) / 16)
-                let x0 = max(0, opened.minX - pad)
-                let y0 = max(0, opened.minY - pad)
-                let x1 = min(width - 1, opened.maxX + pad)
-                let y1 = min(height - 1, opened.maxY + pad)
-                let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
-                return CGRect(
-                    x: fitted.minX,
-                    y: fitted.minY,
-                    width: fitted.maxX - fitted.minX + 1,
-                    height: fitted.maxY - fitted.minY + 1
-                )
-            }
+        return pockets
     }
 
     /// Drop edges that are darker than three quarters of the interior. The
