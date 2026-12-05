@@ -435,19 +435,20 @@ public enum SevenSegmentOCR {
         )
     }
 
-    /// Joins the chosen panel's rows with each extra digit-panel's rows, top
-    /// to bottom on the frame (#708). Returns `chosen` unchanged when no extra
+    /// Joins the chosen panel's rows with each extra digit-panel's rows (#708).
+    /// The chosen panel stays first (it is the localize pick); extras follow in
+    /// top-to-bottom frame order. Returns `chosen` unchanged when no extra
     /// panel read. Bounding boxes keep each panel's own decode convention.
     static func joinPanels(
         _ chosen: OCRResult,
         chosenPanel: CGRect?,
         additional: [(rect: CGRect, result: OCRResult)]
     ) -> OCRResult {
-        guard let chosenPanel, !additional.isEmpty else { return chosen }
-        let panels = ([(minY: chosenPanel.minY, result: chosen)]
-            + additional.map { (minY: $0.rect.minY, result: $0.result) })
-            .sorted { $0.minY < $1.minY }
+        guard chosenPanel != nil, !additional.isEmpty else { return chosen }
+        let extras = additional
+            .sorted { $0.rect.minY < $1.rect.minY }
             .map(\.result)
+        let panels = [chosen] + extras
         let readPanels = panels.filter { !$0.extractedText.isEmpty }
         let confidences = readPanels.map(\.confidence)
         return OCRResult(
@@ -2666,14 +2667,17 @@ private extension GrayBuffer {
 
     /// Starts from the glass-sized ranking, then appends other seven-segment
     /// clusters the lattice locator confirms on this buffer (#708). Stroke
-    /// clusters are the general multi-region signal — not a second sealed-glass
-    /// size class.
+    /// clusters are the general multi-region signal. Extras must be smaller
+    /// than the chosen primary so half-frame ink blobs cannot join.
     fileprivate func appendingDigitReadingPockets(to glassCandidates: [CGRect]) -> [CGRect] {
         var accepted = glassCandidates
+        guard let primary = glassCandidates.first else { return accepted }
+        let primaryArea = primary.width * primary.height
         for rect in SevenSegmentLatticeReader.locateDigitRegions(
             pixels: pixels, width: width, height: height
         ) {
             guard isLocalFrame(rect) else { continue }
+            guard rect.width * rect.height < primaryArea else { continue }
             guard !accepted.contains(where: { Self.overlaps($0, rect) }) else { continue }
             accepted.append(rect)
         }
@@ -7080,9 +7084,9 @@ extension SevenSegmentLatticeReader {
             forRead = forRead.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
             let rows = readRefined(pixels: forRead.pixels, width: forRead.width, height: forRead.height)
             let digits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
-            // Same bar as the fragment gate elsewhere: a confident row, or a
-            // full digit run when confidence is partial.
-            guard digits >= 2, isConfident(rows) || digits >= 4 else { continue }
+            // Only confident seven-segment reads become regions. Partial junk
+            // runs must not join the multi-region list or pollute decode (#708).
+            guard digits >= 2, isConfident(rows) else { continue }
             let rect = CGRect(x: x0, y: y0, width: cropW, height: cropH)
             if scored.contains(where: { overlapRatio(
                 ($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY),
