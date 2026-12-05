@@ -1516,9 +1516,9 @@ struct OCRSevenSegment576Tests {
         #expect(result.recognizedTexts.isEmpty)
     }
 
-    /// #708: a pump face can carry a second sealed strip (price per gallon)
-    /// below the two-line LCD. The single-panel crop never sees the strip, and
-    /// the whole-frame search is skipped because the crop reads confidently.
+    /// #708: a frame can carry a second sealed seven-segment panel below the
+    /// first. The single-panel crop never sees it, and the whole-frame search
+    /// is skipped because the primary crop reads confidently.
     @Test func localizedDecodeReadsSecondSealedPanelOnFullFrame() {
         let frame = embedPanels(
             [
@@ -1613,8 +1613,10 @@ struct OCRSevenSegment576Tests {
         .path
 
     /// `Development/TestFixtures/private/…/IMG_7641.HEIC` (gitignored local checkout).
-    /// Full pump frame: sale LCD plus three grade price windows (#708).
-    static let ppgGradeWindows7641Photo = developmentDirectory
+    /// One real multi-display frame: a primary two-row panel plus three smaller
+    /// seven-segment windows elsewhere on the subject (#708). Fixture path name
+    /// is historical; the behavior under test is general multi-region SSOCR.
+    static let multiDisplay7641Photo = developmentDirectory
         .appendingPathComponent(
             "TestFixtures/private/seven-segment/pump_display/ppg_grade_windows_7641/IMG_7641.HEIC"
         )
@@ -1654,36 +1656,36 @@ struct OCRSevenSegment576Tests {
         #expect(lines[0] != "3" || !lines[1].contains("83"), "collapsed short run [\(result.extractedText)]")
     }
 
-    /// #708: on a real full pump frame the finder must offer a tight region for
-    /// the sale LCD, not one region that is the whole pump face. Points are
-    /// normalized frame positions measured on the upright 4284x5712 photo.
-    /// Skips when the private fixtures are absent.
+    /// #708: on a real multi-display photo the finder must offer a tight region
+    /// for the primary seven-segment panel, not one region that is the whole
+    /// subject. Points are normalized frame positions measured on the upright
+    /// 4284x5712 photo. Skips when the private fixtures are absent.
     @Test(
-        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.ppgGradeWindows7641Photo))
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.multiDisplay7641Photo))
     )
-    func digitPanelRegionsCoverSaleLcdOnRealPumpFrame() throws {
-        let image = try realPumpFrame7641()
+    func digitPanelRegionsCoverPrimaryDisplayOnMultiDisplayPhoto() throws {
+        let image = try fittedMultiDisplayFrame7641()
         let regions = SevenSegmentOCR.digitPanelRegions(in: image)
         #expect(
             hasTightRegion(regions, in: image, atNormalizedX: 0.452, y: 0.156),
-            "sale LCD not inside a tight region; regions \(regions)"
+            "primary display not inside a tight region; regions \(regions)"
         )
     }
 
-    /// #708: grade price windows are separate sealed pockets from the sale LCD.
-    /// Acceptance requires PPG recovery without a hand ROI, so the finder must
-    /// offer a tight region for each window — gated by a digit read, not by a
-    /// frame-relative area floor that erases small real displays.
+    /// #708: smaller seven-segment windows elsewhere on the same frame must
+    /// also get tight regions. Gate is a digit read, not a frame-relative area
+    /// floor that erases small real displays. Fixture happens to be a pump
+    /// photo; the contract is multi-region SSOCR.
     @Test(
-        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.ppgGradeWindows7641Photo))
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.multiDisplay7641Photo))
     )
-    func digitPanelRegionsCoverGradeWindowsOnRealPumpFrame() throws {
-        let image = try realPumpFrame7641()
+    func digitPanelRegionsCoverSecondaryDisplaysOnMultiDisplayPhoto() throws {
+        let image = try fittedMultiDisplayFrame7641()
         let regions = SevenSegmentOCR.digitPanelRegions(in: image)
         let windows: [(name: String, x: CGFloat, y: CGFloat)] = [
-            ("unleaded window", 0.284, 0.748),
-            ("plus window", 0.471, 0.749),
-            ("premium window", 0.663, 0.751),
+            ("secondary display A", 0.284, 0.748),
+            ("secondary display B", 0.471, 0.749),
+            ("secondary display C", 0.663, 0.751),
         ]
         for window in windows {
             #expect(
@@ -1693,32 +1695,32 @@ struct OCRSevenSegment576Tests {
         }
     }
 
-    /// #708: the localized decode of the real full pump frame must read the
-    /// sale row. The gallons row keeps its glyph floor (`740` of `7.740`): the
+    /// #708: localized decode of the multi-display photo must read the primary
+    /// panel's two rows. Second-row glyph floor keeps `740` of `7.740`: the
     /// leading digit sits under glare and decimals are a separate decoder
-    /// ceiling, so this asserts what the LCD crop reads today, not more.
+    /// ceiling, so this asserts what the primary crop reads today, not more.
     @Test(
-        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.ppgGradeWindows7641Photo))
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.multiDisplay7641Photo))
     )
-    func localizedDecodeReadsSaleLcdOnRealPumpFrame() throws {
-        let image = try realPumpFrame7641()
+    func localizedDecodeReadsPrimaryDisplayOnMultiDisplayPhoto() throws {
+        let image = try fittedMultiDisplayFrame7641()
         let result = SevenSegmentOCR.decode(cgImage: image, localizeDigitPanel: true)
         let lines = result.extractedText
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { String($0.filter { $0.isNumber || $0 == "." }) }
         #expect(lines.count >= 2, "read [\(result.extractedText)]")
         guard lines.count >= 2 else { return }
-        #expect(lines[0].filter(\.isNumber) == "4101", "sale row [\(lines[0])] of [\(result.extractedText)]")
-        #expect(lines[1].filter(\.isNumber).contains("740"), "gallons row [\(lines[1])] of [\(result.extractedText)]")
+        #expect(lines[0].filter(\.isNumber) == "4101", "primary row 0 [\(lines[0])] of [\(result.extractedText)]")
+        #expect(lines[1].filter(\.isNumber).contains("740"), "primary row 1 [\(lines[1])] of [\(result.extractedText)]")
     }
 
     /// TEMPORARY #708 diagnostic: prints how the real build reads IMG_7641 at
     /// several scales and crops. Remove before landing.
     @Test(
-        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.ppgGradeWindows7641Photo))
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.multiDisplay7641Photo))
     )
     func diag708RealFrameReads() throws {
-        let photo = URL(fileURLWithPath: Self.ppgGradeWindows7641Photo)
+        let photo = URL(fileURLWithPath: Self.multiDisplay7641Photo)
         let opened = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         func read(_ label: String, _ image: CGImage?, localize: Bool = false) {
             guard let image else { print("DIAG708 \(label): nil image"); return }
@@ -1735,10 +1737,10 @@ struct OCRSevenSegment576Tests {
         }
         print("DIAG708 opened \(opened.width)x\(opened.height)")
         // Hand crops from the opened (full-resolution) image, as measured on the 768x1024 preview.
-        read("lcd hand crop (full-res)", normalizedCrop(opened, 225.0 / 768, 95.0 / 1024, 470.0 / 768, 225.0 / 1024))
-        read("unleaded hand crop (full-res)", normalizedCrop(opened, 184.0 / 768, 750.0 / 1024, 250.0 / 768, 786.0 / 1024))
-        read("plus hand crop (full-res)", normalizedCrop(opened, 330.0 / 768, 750.0 / 1024, 394.0 / 768, 786.0 / 1024))
-        read("premium hand crop (full-res)", normalizedCrop(opened, 476.0 / 768, 750.0 / 1024, 540.0 / 768, 786.0 / 1024))
+        read("primary hand crop (full-res)", normalizedCrop(opened, 225.0 / 768, 95.0 / 1024, 470.0 / 768, 225.0 / 1024))
+        read("secondary A hand crop (full-res)", normalizedCrop(opened, 184.0 / 768, 750.0 / 1024, 250.0 / 768, 786.0 / 1024))
+        read("secondary B hand crop (full-res)", normalizedCrop(opened, 330.0 / 768, 750.0 / 1024, 394.0 / 768, 786.0 / 1024))
+        read("secondary C hand crop (full-res)", normalizedCrop(opened, 476.0 / 768, 750.0 / 1024, 540.0 / 768, 786.0 / 1024))
         for box in [(1200, 1600)] {
             guard let fitted = fitIntoBox(opened, width: box.0, height: box.1) else { continue }
             let regions = SevenSegmentOCR.digitPanelRegions(in: fitted)
@@ -1750,9 +1752,9 @@ struct OCRSevenSegment576Tests {
         }
     }
 
-    /// IMG_7641 through the production opener, fitted like CarManager's frame.
-    private func realPumpFrame7641() throws -> CGImage {
-        let photo = URL(fileURLWithPath: Self.ppgGradeWindows7641Photo)
+    /// IMG_7641 through the production opener, fitted to a common camera frame.
+    private func fittedMultiDisplayFrame7641() throws -> CGImage {
+        let photo = URL(fileURLWithPath: Self.multiDisplay7641Photo)
         let opened = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         return try #require(fitIntoBox(opened, width: 1200, height: 1600))
     }
