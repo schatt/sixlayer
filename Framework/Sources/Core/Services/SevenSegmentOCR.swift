@@ -601,7 +601,7 @@ public enum SevenSegmentOCR {
         panelLocator: DisplayOCRPanelLocator?,
         attemptDetail: OCRAttemptDetail = .summary
     ) -> OCRResult {
-        _ = attemptDetail
+        let passStarted = ContinuousClock.now
         if Task.isCancelled { return cancelledOCRResult }
         guard var gray = GrayBuffer.read(cgImage) else {
             return OCRResult(
@@ -682,11 +682,11 @@ public enum SevenSegmentOCR {
                     )
                 }
             }
-            if Task.isCancelled { return cancelledOCRResult }
+            if Task.isCancelled { return cancelledWithAttempts(locateAttempts) }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
-        if Task.isCancelled { return cancelledOCRResult }
+        if Task.isCancelled { return cancelledWithAttempts(locateAttempts) }
         gray = gray.trimmingUniformMargin()
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
@@ -694,12 +694,17 @@ public enum SevenSegmentOCR {
             gray,
             maximumDegrees: deskewMaximumDegrees
         )
-        if Task.isCancelled { return cancelledOCRResult }
         var attempts: [OCRAttemptRecord] = locateAttempts + deskewAttempts
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
         let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
         let maskResult = result(fragments)
-        var maskAttempt = attemptEntry(id: "mask", from: maskResult, elapsed: ContinuousClock.now - maskStarted)
+        var maskAttempt = attemptEntry(
+            id: "mask",
+            from: maskResult,
+            elapsed: ContinuousClock.now - maskStarted,
+            attemptDetail: attemptDetail
+        )
         // The mask reader can lose or merge digits on glare, shading and
         // scratches and still report full confidence (IMG_7493 → `8818`), and
         // when it is unsure its short fragments can each look confident. The
@@ -717,7 +722,12 @@ public enum SevenSegmentOCR {
                 }
                 let flatFragments = sure.map { recognizedGroups($0, in: gray) }
                 let flatResult = result(flatFragments)
-                flatAttempt = attemptEntry(id: "flat", from: flatResult, elapsed: ContinuousClock.now - flatStarted)
+                flatAttempt = attemptEntry(
+                    id: "flat",
+                    from: flatResult,
+                    elapsed: ContinuousClock.now - flatStarted,
+                    attemptDetail: attemptDetail
+                )
                 let flatSure = sureDigits(flatFragments)
                 let maskSure = sureDigits(fragments)
                 // Flat wins on more sure digits. An unknown-cell `_` in the mask
@@ -738,16 +748,20 @@ public enum SevenSegmentOCR {
                 )
             }
         }
-        if Task.isCancelled { return cancelledOCRResult }
+        attempts.append(maskAttempt)
+        if let flatAttempt { attempts.append(flatAttempt) }
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
         let legacy = result(fragments)
         // Photographed panels: italic digits, segment gaps, reflections and
         // uneven light defeat the fixed-pixel path above. The lattice reader
         // measures everything from the panel itself (#576 real photos).
         let latticeStarted = ContinuousClock.now
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
-        if Task.isCancelled { return cancelledOCRResult }
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
         let cropLatticeResult = result(rows.map { [latticeFragment($0, in: gray)] })
-        var lattice = cropLatticeResult
+        // Keep `lattice` as the crop read for the ledger; `latticeForPick` is
+        // what arbitration sees after an optional whole-frame search win.
+        var latticeForPick = cropLatticeResult
         // The panel finder above can pick the wrong region of a real photo
         // (a payment screen, an ad). When the crop does not read cleanly,
         // search the whole frame for the region that reads best. Those
@@ -762,67 +776,76 @@ public enum SevenSegmentOCR {
         var frameSearchAttempt: OCRAttemptRecord?
         var latticeCameFromFrameSearch = false
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
-            if Task.isCancelled { return cancelledOCRResult }
+            if Task.isCancelled { return cancelledWithAttempts(attempts) }
             let searchStarted = ContinuousClock.now
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
             )
-            if Task.isCancelled { return cancelledOCRResult }
+            if Task.isCancelled { return cancelledWithAttempts(attempts) }
             let searchResult = result(located.map { [latticeFragment($0, in: frame)] })
             let searchWon = SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows)
             if searchWon {
                 rows = located
-                lattice = searchResult
-                frameSearchLattice = lattice
+                latticeForPick = searchResult
+                frameSearchLattice = searchResult
                 latticeCameFromFrameSearch = true
             }
             frameSearchAttempt = attemptEntry(
                 id: "lattice:frameSearch",
                 from: searchResult,
                 elapsed: ContinuousClock.now - searchStarted,
-                chosen: searchWon
+                chosen: searchWon,
+                attemptDetail: attemptDetail
             )
         }
         let latticeElapsed = ContinuousClock.now - latticeStarted
+        // Always record the crop lattice so a winning frame search does not
+        // erase the crop's losing text/confidence (#771 / Greptile).
         var latticeAttempt = attemptEntry(
             id: "lattice",
-            from: lattice,
+            from: cropLatticeResult,
             elapsed: latticeElapsed,
-            chosen: false
+            chosen: false,
+            attemptDetail: attemptDetail
         )
-        if Task.isCancelled { return cancelledOCRResult }
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
         // FrameSpace already remaps crop boxes to the photo (#735), so keep
         // legacy arbitration after a search. Only pin the panel to the whole
         // frame when the searched lattice is the read that wins (#724).
         let picked = chooseLegacyOrLattice(
             fragments: fragments,
             legacy: legacy,
-            lattice: lattice,
+            lattice: latticeForPick,
             latticeRows: rows
         )
         if let frameSearchLattice,
            picked.boundingBoxes == frameSearchLattice.boundingBoxes {
             chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
         }
-        // Mark one chosen among mask / flat / lattice (#771).
-        let latticeWon = picked.boundingBoxes == lattice.boundingBoxes
-            && picked.extractedText == lattice.extractedText
-        if latticeWon {
+        // Mark one chosen among mask / flat / lattice (+ frameSearch when it
+        // supplied the winning lattice read) (#771).
+        let latticeWon = picked.boundingBoxes == latticeForPick.boundingBoxes
+            && picked.extractedText == latticeForPick.extractedText
+        if latticeWon, latticeCameFromFrameSearch {
+            // Crop lattice lost to search; strategy winner is frameSearch.
+            frameSearchAttempt = frameSearchAttempt.map { withChosen($0, true) }
+        } else if latticeWon {
             latticeAttempt = withChosen(latticeAttempt, true)
         } else if legacySourceIsFlat, let flat = flatAttempt {
+            // Replace the provisional flat row appended earlier.
+            if let index = attempts.firstIndex(where: { $0.id == "flat" }) {
+                attempts[index] = withChosen(flat, true)
+            }
             flatAttempt = withChosen(flat, true)
         } else {
+            if let index = attempts.firstIndex(where: { $0.id == "mask" }) {
+                attempts[index] = withChosen(maskAttempt, true)
+            }
             maskAttempt = withChosen(maskAttempt, true)
         }
-        attempts.append(maskAttempt)
-        if let flatAttempt { attempts.append(flatAttempt) }
+        // mask/flat already appended before lattice; append lattice (+ search).
         attempts.append(latticeAttempt)
-        if let frameSearchAttempt {
-            // If frame search replaced the crop lattice, the `lattice` row is
-            // that search result; keep frameSearch chosen bit aligned.
-            let searchChosen = latticeCameFromFrameSearch && latticeWon
-            attempts.append(withChosen(frameSearchAttempt, searchChosen))
-        }
+        if let frameSearchAttempt { attempts.append(frameSearchAttempt) }
         let chosenPanelRect = chosenPanelPixels.map {
             DisplayOCRNormalizedBox(
                 pixelRect: $0,
@@ -830,12 +853,13 @@ public enum SevenSegmentOCR {
                 imageHeight: frame.height
             )
         }
+        let elapsed = durationTimeInterval(ContinuousClock.now - passStarted)
         return OCRResult(
             extractedText: picked.extractedText,
             confidence: picked.confidence,
             boundingBoxes: picked.boundingBoxes,
             textTypes: picked.textTypes,
-            processingTime: picked.processingTime,
+            processingTime: elapsed,
             language: picked.language,
             structuredData: picked.structuredData,
             extractionConfidence: picked.extractionConfidence,
@@ -899,16 +923,34 @@ public enum SevenSegmentOCR {
         id: String,
         from result: OCRResult,
         elapsed: Duration,
-        chosen: Bool = false
+        chosen: Bool = false,
+        attemptDetail: OCRAttemptDetail = .summary
     ) -> OCRAttemptRecord {
         let text = result.extractedText
-        return OCRAttemptRecord(
+        return attemptRecord(
             id: id,
             text: text.isEmpty ? nil : text,
             confidence: result.confidence,
             duration: durationTimeInterval(elapsed),
             outcome: text.isEmpty ? .noText : .success,
-            chosen: chosen
+            chosen: chosen,
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts,
+            attemptDetail: attemptDetail
+        )
+    }
+
+    /// Cancelled result that keeps any completed attempt rows (#771).
+    private static func cancelledWithAttempts(_ attempts: [OCRAttemptRecord]) -> OCRResult {
+        OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
         )
     }
 
@@ -8422,6 +8464,8 @@ extension SevenSegmentOCR {
             return OCRResult(extractedText: "", confidence: 0, outcome: .inputFailed)
         }
         let indexed = Array(images.enumerated())
+        // Frame-level fan-out owns the worker budget. Nested dual-pass runs
+        // serially so `.cores(N)` does not become N×deskew workers (#771).
         let passResults = await OCRAttemptRunner.mapBounded(
             indexed,
             limit: concurrencyLimit
@@ -8431,7 +8475,7 @@ extension SevenSegmentOCR {
                 cgImage: pair.element,
                 deskewMaximumDegrees: deskewMaximumDegrees,
                 localizeDigitPanel: localizeDigitPanel,
-                concurrencyLimit: concurrencyLimit,
+                concurrencyLimit: .cores(1),
                 attemptDetail: attemptDetail
             )
         }
