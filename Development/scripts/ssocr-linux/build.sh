@@ -11,8 +11,10 @@ repo=${1:?repo root}
 work="$here/work"
 python3 "$here/prepare.py" "$repo" "$work"
 mkdir -p "$work/harness" "$work/suite"
-cp "$here/harness_main.swift" "$work/harness/main.swift"
-swiftc -O "$here/Stubs.swift" "$work/SevenSegmentOCR.swift" "$work/harness/main.swift" -o "$work/decode"
+# Keep harness_main.swift's name — @main + file named main.swift conflicts.
+swiftc -O -parse-as-library \
+  "$here/Stubs.swift" "$work/SevenSegmentOCR.swift" "$here/harness_main.swift" \
+  -o "$work/decode"
 swiftc -O "$here/Stubs.swift" "$here/TestShim.swift" "$work/SevenSegmentOCR.swift" "$work/Tests.swift" "$work/main.swift" -o "$work/suite/run"
 echo "decode: $work/decode <gray.pgm> [localize 0|1] [deskew degrees]"
 echo "suite:  $work/suite/run   (QUIET=1 for failures only)"
