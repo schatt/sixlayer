@@ -90,6 +90,29 @@ struct OCRSevenSegment576Tests {
         #expect(ids.allSatisfy { !$0.hasPrefix("dualPass:") })
     }
 
+    /// `.detailed` strategy rows carry boxes / recognized texts from the read (#771).
+    @Test func decodeDetailedAttemptDetail_copiesStrategyBoxes() async {
+        let image = panel(["31.25"])
+        let result = await SevenSegmentOCR.decode(
+            cgImage: image,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: false,
+            attemptDetail: .detailed
+        )
+        #expect(result.extractedText == "31.25")
+        let lattice = try #require(result.attempts.first { $0.id == "lattice" })
+        #expect(!lattice.boundingBoxes.isEmpty || !lattice.recognizedTexts.isEmpty)
+        #expect(result.processingTime > 0)
+        let dual = await SevenSegmentOCR.decode(
+            cgImage: image,
+            deskewMaximumDegrees: 3,
+            localizeDigitPanel: false,
+            attemptDetail: .summary
+        )
+        let parents = dual.attempts.filter { $0.id.hasPrefix("dualPass:") && !$0.id.contains("/") }
+        #expect(parents.allSatisfy { ($0.duration ?? 0) > 0 })
+    }
+
     /// Dual full-read (#721) emits both passes on the attempt ledger (#771).
     @Test func decodeExposesDualPassAttemptRowsWhenDeskewLimitPositive() async {
         let result = await decode(panel(["31.25"]), maximum: 3)
