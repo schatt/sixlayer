@@ -159,9 +159,9 @@ public enum SevenSegmentOCR {
     public static let digitPanelAnalysisMaxSide = 1600
 
     /// A localized panel crop shorter than this (long edge, pixels) is enlarged
-    /// before it is read (#708). A panel that fills a quarter of a 1200 px frame
-    /// is only ~350 px wide, and its glyph strokes are too thin for the mask and
-    /// lattice readers; the same crop at 2-4x reads cleanly.
+    /// before it is read (#708). A panel that is only a fraction of a wide frame
+    /// can leave glyph strokes too thin for the mask and lattice readers; the
+    /// same crop at 2-4x reads cleanly.
     static let smallPanelTargetLongEdge = 900
 
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
@@ -201,8 +201,8 @@ public enum SevenSegmentOCR {
     }
 
     /// Every region the finder offers as a digit panel, chosen panel first, in
-    /// the frame's pixels. A pump face with a sale LCD and separate price
-    /// windows should yield one region per display (#708).
+    /// the frame's pixels. A frame with several seven-segment displays should
+    /// yield one region per display (#708).
     public static func digitPanelRegions(in cgImage: CGImage) -> [CGRect] {
         guard let gray = GrayBuffer.read(cgImage) else { return [] }
         return gray.digitPanelRegions()
@@ -297,8 +297,8 @@ public enum SevenSegmentOCR {
         )
     }
 
-    /// `isExtraPanel` marks a crop that is itself a localized panel (#708): it
-    /// is enlarged like the chosen panel when small, without a second search.
+    /// `isExtraPanel` marks a crop that is already one localized digit region
+    /// (#708): enlarge when small, without a second search.
     private static func decode(
         cgImage: CGImage,
         deskewMaximumDegrees: Double,
@@ -312,7 +312,7 @@ public enum SevenSegmentOCR {
         let frame = gray
         /// Panel used for decode, in original-frame pixels (#677).
         var chosenPanelPixels: CGRect?
-        /// Other digit-reading panels on the frame, decoded after the chosen
+        /// Other digit-reading regions on the frame, decoded after the chosen
         /// one (#708). Empty when the panel came from the trained locator.
         var additionalPanelPixels: [CGRect] = []
         if localizeDigitPanel {
@@ -435,8 +435,8 @@ public enum SevenSegmentOCR {
         )
     }
 
-    /// Joins the chosen panel's rows with each extra panel's rows, top to
-    /// bottom on the frame (#708). Returns `chosen` unchanged when no extra
+    /// Joins the chosen panel's rows with each extra digit-panel's rows, top
+    /// to bottom on the frame (#708). Returns `chosen` unchanged when no extra
     /// panel read. Bounding boxes keep each panel's own decode convention.
     static func joinPanels(
         _ chosen: OCRResult,
@@ -2597,15 +2597,15 @@ private extension GrayBuffer {
         digitPanelRegions().first
     }
 
-    /// Sealed pockets that read digits, chosen panel first, in this buffer's
-    /// pixels. The chosen panel is the one ``digitPanelBounds()`` returns. Any
-    /// other digit-reading pocket that does not overlap it follows, most digits
-    /// first (#708: a price-per-gallon strip below the main LCD).
+    /// Sealed pockets that read seven-segment digits, chosen panel first, in
+    /// this buffer's pixels. The chosen panel is the one ``digitPanelBounds()``
+    /// returns. Any other digit-reading pocket that does not overlap it follows,
+    /// most digits first (#708).
     ///
     /// Primary selection still uses glass-sized sealed panels so digit-counter
-    /// holes cannot win the frame. Additional regions are every other sealed
-    /// pocket the digit reader is sure of — not a second size class tuned to
-    /// one pump photo.
+    /// holes cannot win the frame. Further regions are every other sealed
+    /// pocket the digit reader confirms — the goal is to find sections of
+    /// seven-segment text, not a domain-specific layout.
     func digitPanelRegions() -> [CGRect] {
         let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
         SevenSegmentOCR.lastDigitPanelAnalysisLongEdge = max(analysis.width, analysis.height)
@@ -2613,14 +2613,13 @@ private extension GrayBuffer {
         let darkPanels = analysis.sealedPanels(in: raw.dark)
         let lightPanels = analysis.sealedPanels(in: raw.light)
         guard let largest = Self.largerPanel(darkPanels.first, lightPanels.first) else { return [] }
-        // The largest sealed pocket can be the whole pump face or a banner.
+        // The largest sealed pocket can be the whole subject or a banner.
         // The panel is the pocket where seven-segment digits read: of the few
         // largest pockets, take the one the flat read is surest of.
         let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
         guard candidates.count > 1 else {
-            return analysis.regionsIncludingAdditional(
-                chosen: largest,
-                glassCandidates: [largest],
+            return analysis.appendingDigitReadingPockets(
+                to: [largest],
                 dark: raw.dark,
                 light: raw.light
             ).map { mapRect($0, from: analysis) }
@@ -2646,10 +2645,10 @@ private extension GrayBuffer {
             }
         }
         if readable.isEmpty, largestDigits < 2 {
-            // The flat read found no digits in any pocket (glare, reflections
-            // on a real LCD). Ask the lattice reader which local pockets read
-            // as a price row or more, instead of falling back to the largest
-            // pocket, which can be the whole pump face (#708).
+            // The flat read found no digits in any pocket (glare, reflections).
+            // Ask the lattice reader which local pockets read as a full digit
+            // row or more, instead of falling back to the largest pocket, which
+            // can be the whole subject (#708).
             let latticeReadable = analysis.latticeReadablePanels(in: candidates)
             if let first = latticeReadable.first {
                 found = first.rect
@@ -2664,25 +2663,22 @@ private extension GrayBuffer {
             guard !accepted.contains(where: { Self.overlaps($0, entry.rect) }) else { continue }
             accepted.append(entry.rect)
         }
-        return analysis.regionsIncludingAdditional(
-            chosen: found,
-            glassCandidates: accepted,
+        return analysis.appendingDigitReadingPockets(
+            to: accepted,
             dark: raw.dark,
             light: raw.light
         ).map { mapRect($0, from: analysis) }
     }
 
     /// Starts from the glass-sized ranking, then appends non-overlapping sealed
-    /// pockets that the digit reader confirms. Gate is a confident read, not a
-    /// frame-relative area floor (#708).
-    fileprivate func regionsIncludingAdditional(
-        chosen: CGRect,
-        glassCandidates: [CGRect],
+    /// pockets that the digit reader confirms. Acceptance is a confident
+    /// seven-segment read, not a frame-relative area floor (#708).
+    fileprivate func appendingDigitReadingPockets(
+        to glassCandidates: [CGRect],
         dark: Mask,
         light: Mask
     ) -> [CGRect] {
         var accepted = glassCandidates
-        if accepted.isEmpty { accepted = [chosen] }
         let extras = sealedPanels(in: dark, glassSizedOnly: false).prefix(24)
             + sealedPanels(in: light, glassSizedOnly: false).prefix(24)
         var scored: [(rect: CGRect, digits: Int)] = []
@@ -2690,7 +2686,7 @@ private extension GrayBuffer {
             guard isLocalFrame(rect) else { continue }
             guard !accepted.contains(where: { Self.overlaps($0, rect) }) else { continue }
             guard !scored.contains(where: { Self.overlaps($0.rect, rect) }) else { continue }
-            let count = additionalPanelDigits(in: rect)
+            let count = confirmedDigitCount(in: rect)
             guard count >= 2 else { continue }
             scored.append((rect, count))
         }
@@ -2701,10 +2697,10 @@ private extension GrayBuffer {
         return accepted
     }
 
-    /// Digit count for a pocket that may be much smaller than the analysis
-    /// frame. Enlarge before flat/lattice so thin strokes are readable; the
-    /// same enlarge path decode uses for localized crops (#708).
-    fileprivate func additionalPanelDigits(in rect: CGRect) -> Int {
+    /// Digit count for a sealed pocket that may be much smaller than the
+    /// analysis frame. Enlarge before flat/lattice so thin strokes are
+    /// readable; same enlarge path decode uses for localized crops (#708).
+    fileprivate func confirmedDigitCount(in rect: CGRect) -> Int {
         guard var crop = panelCrop(rect) else { return 0 }
         crop = crop.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
         if let rows = FlatSevenSegment.read(crop) {
@@ -2834,8 +2830,8 @@ private extension GrayBuffer {
     /// - `glassSizedOnly: true` — primary-panel gate: frame-relative area floor
     ///   so digit-counter holes cannot win when no real panel is present.
     /// - `glassSizedOnly: false` — every sealed pocket above the absolute noise
-    ///   floor. Callers must filter with a digit read (#708 additional panels);
-    ///   do not use this list to choose the primary panel alone.
+    ///   floor. Callers must filter with a digit read (#708); do not use this
+    ///   list alone to choose the primary panel.
     private func sealedPanels(in mask: Mask, glassSizedOnly: Bool) -> [CGRect] {
         let width = mask.width
         let height = mask.height
@@ -2843,9 +2839,9 @@ private extension GrayBuffer {
         guard width > 0, height > 0, mask.bits.count == count else { return [] }
         let pockets = sealedPocketBounds(in: mask)
         // Counter holes inside an 8 are sealed too. Primary selection requires
-        // a glass-sized pocket. Additional-panel search drops only the
-        // frame-relative floor so small real displays can still be candidates;
-        // a confident digit read is the acceptance gate (#708).
+        // a glass-sized pocket. Multi-region search drops only the
+        // frame-relative floor so smaller real displays remain candidates; a
+        // confident digit read is the acceptance gate (#708).
         func glassSized(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
             pocket.area >= max(400, count / 200)
                 && pocket.area * 100 < count * 85
@@ -2862,7 +2858,7 @@ private extension GrayBuffer {
         let ordered = pockets.sorted { $0.area > $1.area }
         // The largest pocket decides whether there is a primary panel at all:
         // when it is not glass-sized, smaller pockets are digit counters, not
-        // panels. Additional search skips that gate.
+        // panels. Multi-region search skips that gate.
         if glassSizedOnly {
             guard let largest = ordered.first, glassSized(largest) else { return [] }
         }
