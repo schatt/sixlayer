@@ -1670,9 +1670,10 @@ struct OCRSevenSegment576Tests {
         )
     }
 
-    /// #708, best effort: the grade price windows are small and a nice-to-have.
-    /// When the finder can offer a tight region for each, it should. The sale
-    /// LCD test above is the requirement.
+    /// #708: grade price windows are separate sealed pockets from the sale LCD.
+    /// Acceptance requires PPG recovery without a hand ROI, so the finder must
+    /// offer a tight region for each window — gated by a digit read, not by a
+    /// frame-relative area floor that erases small real displays.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.ppgGradeWindows7641Photo))
     )
