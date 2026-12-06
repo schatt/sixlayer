@@ -1,0 +1,222 @@
+//
+//  CoreMLStepSequence773Tests.swift
+//  SixLayerFrameworkUnitTests
+//
+//  Deliberate-red coverage for the #773 `.step` runtime shell.
+//
+
+import CoreGraphics
+import Testing
+@testable import SixLayerFramework
+
+@Suite("CoreML step sequence shell (#773)")
+struct CoreMLStepSequence773Tests {
+
+    @Test func stepIsAFlatPeerModeAndContextCarriesItsSequence() throws {
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "read",
+                    name: "Read",
+                    supply: .runner { _ in
+                        .text("12.34", confidence: 0.9)
+                    },
+                    outputType: .ocrText,
+                    outputRole: .decodeSlot(.segmentText)
+                )
+            ]
+        )
+
+        #expect(OCRProcessingMode.step.rawValue == "step")
+        #expect(OCRProcessingMode.step.displayName == "Core ML steps")
+        #expect(OCRProcessingMode.allCases.contains(.step))
+        #expect(OCRContext(processingMode: .step, stepSequence: sequence).stepSequence?.steps.count == 1)
+    }
+
+    @Test func invalidSequenceDefinitionsFailClosed() async throws {
+        let image = try testImage()
+
+        await #expect(throws: CoreMLStepSequenceError.emptySequence) {
+            try await CoreMLStepSequence(steps: []).execute(image: image)
+        }
+
+        let duplicate = CoreMLStep(
+            id: "same",
+            name: "Same",
+            supply: .runner { _ in .text("x", confidence: 1) },
+            outputType: .ocrText,
+            outputRole: .feedForward
+        )
+        await #expect(throws: CoreMLStepSequenceError.duplicateStepID("same")) {
+            try await CoreMLStepSequence(steps: [duplicate, duplicate]).execute(image: image)
+        }
+
+        let forwardReference = CoreMLStep(
+            id: "first",
+            name: "First",
+            supply: .runner { _ in .text("x", confidence: 1) },
+            outputType: .ocrText,
+            inputs: ["later"],
+            outputRole: .feedForward
+        )
+        await #expect(throws: CoreMLStepSequenceError.inputNotAvailable(stepID: "first", inputID: "later")) {
+            try await CoreMLStepSequence(steps: [forwardReference]).execute(image: image)
+        }
+    }
+
+    @Test func orderedRunnersReceivePriorArtifactsAndMergeAFullResult() async throws {
+        let trace = StepTrace()
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "panel",
+                    name: "Panel",
+                    supply: .runner { _ in
+                        await trace.record("panel")
+                        return .panelRect(DisplayOCRNormalizedBox(x: 0.1, y: 0.2, width: 0.7, height: 0.4))
+                    },
+                    outputType: .panelRect,
+                    outputRole: .feedForward
+                ),
+                CoreMLStep(
+                    id: "read",
+                    name: "Read",
+                    supply: .runner { input in
+                        await trace.record("read")
+                        #expect(input.artifacts["panel"]?.type == .panelRect)
+                        return .ocrResult(
+                            OCRResult(
+                                extractedText: "12.34",
+                                confidence: 0.92,
+                                structuredData: ["total": "12.34"],
+                                extractionConfidence: 0.88
+                            )
+                        )
+                    },
+                    outputType: .ocrResult,
+                    inputs: ["panel"],
+                    outputRole: .ocrResultMerge
+                )
+            ]
+        )
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(await trace.values == ["panel", "read"])
+        #expect(result.extractedText == "12.34")
+        #expect(result.structuredData == ["total": "12.34"])
+        #expect(result.attempts.map(\.id) == ["step:panel", "step:read"])
+        #expect(result.attempts.last?.chosen == true)
+    }
+
+    @Test func laterDecodeSlotWinsAndEveryContributorKeepsProvenance() async throws {
+        let sequence = CoreMLStepSequence(
+            steps: [
+                textStep(id: "first", value: "111"),
+                textStep(id: "second", value: "222")
+            ],
+            whenIncomplete: .fail
+        )
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(result.extractedText == "222")
+        #expect(result.attempts.map(\.id) == ["step:first", "step:second"])
+        #expect(result.attempts.allSatisfy(\.chosen))
+    }
+
+    @Test func explicitFillModeIsVisibleAndDoesNotBecomeAStepOnlyWin() async throws {
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "features",
+                    name: "Features",
+                    supply: .runner { _ in .text("internal", confidence: 0.7) },
+                    outputType: .ocrText,
+                    outputRole: .feedForward
+                )
+            ],
+            whenIncomplete: .fillFromMode(.ssocr)
+        )
+
+        let result = try await sequence.execute(image: testImage()) { mode, _ in
+            #expect(mode == .ssocr)
+            return OCRResult(extractedText: "77.40", confidence: 0.8)
+        }
+
+        #expect(result.extractedText == "77.40")
+        #expect(result.attempts.map(\.id) == ["step:features", "fill:ssocr"])
+        #expect(result.attempts.first?.chosen == false)
+        #expect(result.attempts.last?.chosen == true)
+    }
+
+    @Test func cancellationAfterARunnerStopsSchedulingLaterSteps() async throws {
+        let trace = StepTrace()
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "cancel",
+                    name: "Cancel",
+                    supply: .runner { _ in
+                        await trace.record("cancel")
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        return .text("unused", confidence: 1)
+                    },
+                    outputType: .ocrText,
+                    outputRole: .feedForward
+                ),
+                CoreMLStep(
+                    id: "must-not-run",
+                    name: "Must not run",
+                    supply: .runner { _ in
+                        await trace.record("must-not-run")
+                        return .text("wrong", confidence: 1)
+                    },
+                    outputType: .ocrText,
+                    outputRole: .decodeSlot(.segmentText)
+                )
+            ]
+        )
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(result.outcome == .cancelled)
+        #expect(await trace.values == ["cancel"])
+        #expect(result.attempts.map(\.id) == ["step:cancel"])
+        #expect(result.attempts.first?.outcome == .cancelled)
+    }
+
+    private func textStep(id: String, value: String) -> CoreMLStep {
+        CoreMLStep(
+            id: id,
+            name: id.capitalized,
+            supply: .runner { _ in .text(value, confidence: 0.8) },
+            outputType: .ocrText,
+            outputRole: .decodeSlot(.segmentText)
+        )
+    }
+
+    private func testImage() throws -> CGImage {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: 2,
+                height: 2,
+                bitsPerComponent: 8,
+                bytesPerRow: 8,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        return try #require(context.makeImage())
+    }
+}
+
+private actor StepTrace {
+    private(set) var values: [String] = []
+
+    func record(_ value: String) {
+        values.append(value)
+    }
+}
