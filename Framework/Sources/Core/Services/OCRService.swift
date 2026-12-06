@@ -1237,7 +1237,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     ) {
         // Configure recognition level
         switch strategy.processingMode {
-        case .fast, .standard, .accurate, .neural, .ssocr:
+        case .fast, .standard, .accurate, .neural, .ssocr, .step:
             switch strategy.processingMode.serviceVisionRecognition {
             case .fast:
                 request.recognitionLevel = .fast
