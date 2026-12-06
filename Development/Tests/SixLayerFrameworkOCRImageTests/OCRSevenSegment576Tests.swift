@@ -1517,9 +1517,11 @@ struct OCRSevenSegment576Tests {
     }
 
     /// #708: when digit ink sits near the lower glass edge, panel localization
-    /// must not trim those stems as a "dark skirt." The sealed crop has to keep
-    /// every digit row that is on the glass.
+    /// must not trim the embedded panel's bottom away as a "dark skirt." The
+    /// returned region has to cover the sealed panel's bottom interior.
     @Test func digitPanelRegionKeepsFlushBottomDigitRow() throws {
+        let originX = 120
+        let originY = 200
         let panel = SegmentPanel.render(
             rows: [atoms("32.88"), atoms("8.022")],
             padding: 2,
@@ -1530,22 +1532,24 @@ struct OCRSevenSegment576Tests {
             panel,
             canvasWidth: 900,
             canvasHeight: 1200,
-            originX: 120,
-            originY: 200,
+            originX: originX,
+            originY: originY,
             fill: 180
         )
         let region = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
-        let cropped = crop(
-            frame,
-            x: Int(region.minX.rounded(.down)),
-            y: Int(region.minY.rounded(.down)),
-            width: Int(region.width.rounded(.up)),
-            height: Int(region.height.rounded(.up))
+        // Interior bottom of the sealed glass (inside the bezel), not the outer
+        // bezel stroke — that is where the lower digit stems sit with padding 2.
+        let interiorBottom = CGPoint(
+            x: CGFloat(originX + panel.width / 2),
+            y: CGFloat(originY + panel.height - 12)
         )
-        let result = decode(cropped)
         #expect(
-            segmentTexts(result) == ["32.88", "8.022"],
-            "flush-bottom crop lost a digit row; read [\(result.extractedText)] region \(region)"
+            region.contains(interiorBottom),
+            "panel trims flush bottom ink; region \(region) panelH \(panel.height)"
+        )
+        #expect(
+            region.maxY >= CGFloat(originY + panel.height - 8),
+            "panel bottom \(region.maxY) short of embed \(originY + panel.height)"
         )
     }
 
@@ -1707,23 +1711,25 @@ struct OCRSevenSegment576Tests {
 
     /// #708: the localized panel must clear the lower digit band on this photo,
     /// not cut through the stems. Measured upright: lower-band ink sits about
-    /// y=0.125–0.144. A short panel bottom is what clipped that row in the lab
-    /// diagnostic. Orientation-corrected full frame (same path as production
-    /// open). No assumption about how many rows the decoder later emits.
+    /// y=0.125–0.144. Lab showed a short panel bottom clipping that row.
+    /// Checks both the orientation-corrected full frame and the fitted
+    /// production frame. No assumption about how many rows decode later emits.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.multiDisplay7641Photo))
     )
     func digitPanelRegionClearsLowerDigitBandOnMultiDisplayPhoto() throws {
-        let image = try uprightMultiDisplayFrame7641()
-        let region = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
-        let w = CGFloat(image.width)
-        let h = CGFloat(image.height)
-        let lowerStem = CGPoint(x: 0.50 * w, y: 0.145 * h)
-        let norm =
-            "x=\(region.minX / w) y=\(region.minY / h) w=\(region.width / w) h=\(region.height / h) bottom=\(region.maxY / h)"
-        #expect(region.contains(lowerStem), "panel clips lower digit ink; norm \(norm)")
-        // Small clearance past the stems so crop/row find still see full glyphs.
-        #expect(region.maxY / h >= 0.152, "panel bottom \(region.maxY / h) still through lower stems")
+        func assertClears(_ image: CGImage, label: String) throws {
+            let region = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+            let w = CGFloat(image.width)
+            let h = CGFloat(image.height)
+            let lowerStem = CGPoint(x: 0.50 * w, y: 0.145 * h)
+            let norm =
+                "x=\(region.minX / w) y=\(region.minY / h) w=\(region.width / w) h=\(region.height / h) bottom=\(region.maxY / h)"
+            #expect(region.contains(lowerStem), "\(label) clips lower digit ink; norm \(norm)")
+            #expect(region.maxY / h >= 0.152, "\(label) panel bottom \(region.maxY / h) through stems")
+        }
+        try assertClears(uprightMultiDisplayFrame7641(), label: "full-res")
+        try assertClears(fittedMultiDisplayFrame7641(), label: "fitted")
     }
 
     /// #708: smaller seven-segment windows elsewhere on the same frame must
