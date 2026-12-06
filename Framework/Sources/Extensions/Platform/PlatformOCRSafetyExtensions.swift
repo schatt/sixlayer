@@ -226,7 +226,7 @@ struct SafeVisionOCRView: View {
         strategy: OCRStrategy
     ) {
         switch strategy.processingMode {
-        case .fast, .standard, .accurate, .neural, .ssocr:
+        case .fast, .standard, .accurate, .neural, .ssocr, .step:
             switch strategy.processingMode.safetyVisionRecognition {
             case .fast:
                 request.recognitionLevel = .fast
