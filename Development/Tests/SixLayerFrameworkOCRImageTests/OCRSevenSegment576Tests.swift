@@ -1522,9 +1522,9 @@ struct OCRSevenSegment576Tests {
     @Test func digitPanelRegionKeepsFlushBottomDigitRow() throws {
         let panel = SegmentPanel.render(
             rows: [atoms("32.88"), atoms("8.022")],
+            padding: 2,
             bezelLevel: 40,
-            bezelWidth: 8,
-            padding: 2
+            bezelWidth: 8
         )
         let frame = embed(
             panel,
@@ -1719,17 +1719,11 @@ struct OCRSevenSegment576Tests {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)
         let lowerStem = CGPoint(x: 0.50 * w, y: 0.145 * h)
-        #expect(
-            region.contains(lowerStem),
-            "panel clips lower digit ink; norm "
-                + "x=\(region.minX / w) y=\(region.minY / h) "
-                + "w=\(region.width / w) h=\(region.height / h) bottom=\(region.maxY / h)"
-        )
+        let norm =
+            "x=\(region.minX / w) y=\(region.minY / h) w=\(region.width / w) h=\(region.height / h) bottom=\(region.maxY / h)"
+        #expect(region.contains(lowerStem), "panel clips lower digit ink; norm \(norm)")
         // Small clearance past the stems so crop/row find still see full glyphs.
-        #expect(
-            region.maxY / h >= 0.152,
-            "panel bottom \(region.maxY / h) still through lower stems"
-        )
+        #expect(region.maxY / h >= 0.152, "panel bottom \(region.maxY / h) still through lower stems")
     }
 
     /// #708: smaller seven-segment windows elsewhere on the same frame must
