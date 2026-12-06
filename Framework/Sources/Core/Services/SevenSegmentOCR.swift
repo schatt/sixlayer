@@ -2907,6 +2907,10 @@ private extension GrayBuffer {
     /// Drop edges that are darker than three quarters of the interior. The
     /// bezel pad can pull that skirt back in, so callers run this again
     /// after padding.
+    ///
+    /// Only **uniform** dark edges are trimmed (slow skirts / chrome). A dark
+    /// edge with high horizontal variance is digit ink sitting on the glass
+    /// lip — keep it (#708). Same for columns.
     private func droppingDarkMargin(
         minX: Int,
         minY: Int,
@@ -2941,10 +2945,24 @@ private extension GrayBuffer {
             }
             return sum / span
         }
-        while bottom - top > 40, rowMean(top) < limit {
+        func rowVariance(_ y: Int) -> Int {
+            let span = rowRight - rowLeft + 1
+            guard span > 1 else { return 0 }
+            let mean = rowMean(y)
+            var sumSq = 0
+            for x in rowLeft...rowRight {
+                let d = Int(pixels[y * width + x]) - mean
+                sumSq += d * d
+            }
+            return sumSq / span
+        }
+        // Digit stems on the glass edge vary along x; a dark skirt does not.
+        // Threshold is loose — skirts from #600 stay near-flat.
+        let skirtVarianceCap = 180
+        while bottom - top > 40, rowMean(top) < limit, rowVariance(top) < skirtVarianceCap {
             top += 1
         }
-        while bottom - top > 40, rowMean(bottom) < limit {
+        while bottom - top > 40, rowMean(bottom) < limit, rowVariance(bottom) < skirtVarianceCap {
             bottom -= 1
         }
         func columnMean(_ x: Int) -> Int {
@@ -2955,10 +2973,21 @@ private extension GrayBuffer {
             }
             return sum / span
         }
-        while right - left > 40, columnMean(left) < limit {
+        func columnVariance(_ x: Int) -> Int {
+            let span = bottom - top + 1
+            guard span > 1 else { return 0 }
+            let mean = columnMean(x)
+            var sumSq = 0
+            for y in top...bottom {
+                let d = Int(pixels[y * width + x]) - mean
+                sumSq += d * d
+            }
+            return sumSq / span
+        }
+        while right - left > 40, columnMean(left) < limit, columnVariance(left) < skirtVarianceCap {
             left += 1
         }
-        while right - left > 40, columnMean(right) < limit {
+        while right - left > 40, columnMean(right) < limit, columnVariance(right) < skirtVarianceCap {
             right -= 1
         }
         return (left, top, right, bottom)
