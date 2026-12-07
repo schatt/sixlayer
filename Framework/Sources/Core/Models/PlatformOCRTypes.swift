@@ -691,6 +691,13 @@ public struct OCRResult: Sendable {
 
     /// Within-call attempt ledger for lab/host observability (#771).
     public let attempts: [OCRAttemptRecord]
+
+    /// Final artifacts assigned to named ``CoreMLStepOutputRole/decodeSlot(_:)`` destinations.
+    /// Unknown/custom slots remain available here even when ``OCRResult`` has no dedicated field.
+    public let stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact]
+
+    /// Contributor id for every final step slot, such as `step:read` or `fill:ssocr`.
+    public let stepSlotProvenance: [CoreMLDecodeSlotID: String]
     
     public init(
         extractedText: String,
@@ -711,7 +718,9 @@ public struct OCRResult: Sendable {
         deskewDegrees: Int? = nil,
         fieldSegments: [String: OCRFieldSegment] = [:],
         outcome: OCRResultOutcome? = nil,
-        attempts: [OCRAttemptRecord] = []
+        attempts: [OCRAttemptRecord] = [],
+        stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact] = [:],
+        stepSlotProvenance: [CoreMLDecodeSlotID: String] = [:]
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -730,6 +739,8 @@ public struct OCRResult: Sendable {
         self.fieldSegments = fieldSegments
         self.outcome = outcome ?? .inferred(fromExtractedText: extractedText)
         self.attempts = attempts
+        self.stepArtifacts = stepArtifacts
+        self.stepSlotProvenance = stepSlotProvenance
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
