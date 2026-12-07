@@ -10,6 +10,7 @@ import Foundation
 
 #if canImport(CoreML)
 import CoreML
+import CoreVideo
 #endif
 
 /// Stable identifier for an artifact shape shared by sequence steps.
@@ -155,6 +156,7 @@ public struct CoreMLStep: @unchecked Sendable {
 
 /// Invalid build/run state for a step sequence.
 public enum CoreMLStepSequenceError: Error, Equatable, Sendable {
+    case missingSequence
     case emptySequence
     case emptyStepID
     case emptyStepName(stepID: String)
@@ -190,8 +192,605 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         image: CGImage,
         fillFromMode: CoreMLStepFillRunner? = nil
     ) async throws -> OCRResult {
-        _ = image
-        _ = fillFromMode
-        return OCRResult(extractedText: "", confidence: 0)
+        try validate()
+        let runners = try normalizeRunners()
+        var artifacts: [String: CoreMLStepArtifact] = [:]
+        var accumulator = CoreMLStepAccumulator()
+        var attempts: [OCRAttemptRecord] = []
+
+        for (step, runner) in zip(steps, runners) {
+            if Task.isCancelled {
+                return accumulator.result(outcome: .cancelled, attempts: attempts)
+            }
+
+            let started = ContinuousClock.now
+            do {
+                let artifact = try await runner(
+                    CoreMLStepInput(image: image, artifacts: artifacts)
+                )
+                let duration = started.duration(to: .now).timeInterval
+                if Task.isCancelled {
+                    attempts.append(
+                        artifact.attempt(
+                            id: "step:\(step.id)",
+                            duration: duration,
+                            outcome: .cancelled,
+                            chosen: false
+                        )
+                    )
+                    return accumulator.result(outcome: .cancelled, attempts: attempts)
+                }
+                guard artifact.type == step.outputType else {
+                    throw CoreMLStepSequenceError.outputTypeMismatch(
+                        stepID: step.id,
+                        expected: step.outputType,
+                        actual: artifact.type
+                    )
+                }
+
+                artifacts[step.id] = artifact
+                let chosen = step.outputRole != .feedForward
+                accumulator.apply(artifact, role: step.outputRole, contributor: "step:\(step.id)")
+                attempts.append(
+                    artifact.attempt(
+                        id: "step:\(step.id)",
+                        duration: duration,
+                        outcome: artifact.attemptOutcome,
+                        chosen: chosen
+                    )
+                )
+            } catch is CancellationError {
+                attempts.append(
+                    OCRAttemptRecord(
+                        id: "step:\(step.id)",
+                        text: nil,
+                        confidence: 0,
+                        duration: started.duration(to: .now).timeInterval,
+                        outcome: .cancelled
+                    )
+                )
+                return accumulator.result(outcome: .cancelled, attempts: attempts)
+            } catch {
+                attempts.append(
+                    OCRAttemptRecord(
+                        id: "step:\(step.id)",
+                        text: nil,
+                        confidence: 0,
+                        duration: started.duration(to: .now).timeInterval,
+                        outcome: .failed(reason: String(describing: error)),
+                        decisionNote: "Required step failed"
+                    )
+                )
+                return accumulator.result(outcome: .inputFailed, attempts: attempts)
+            }
+        }
+
+        guard !accumulator.isIncomplete else {
+            switch whenIncomplete {
+            case .fail:
+                throw CoreMLStepSequenceError.incomplete
+            case .none:
+                return accumulator.result(attempts: attempts)
+            case .fillFromMode(let mode):
+                guard mode != .step, let fillFromMode else {
+                    throw CoreMLStepSequenceError.invalidFillMode
+                }
+                let fillResult = try await fillFromMode(mode, image)
+                let fillID = "fill:\(mode.rawValue)"
+                let contributed = accumulator.fillMissing(from: fillResult, contributor: fillID)
+                attempts.append(
+                    OCRAttemptRecord(
+                        id: fillID,
+                        text: fillResult.extractedText.nilIfEmpty,
+                        confidence: fillResult.confidence,
+                        outcome: fillResult.outcome.attemptOutcome,
+                        chosen: contributed,
+                        decisionNote: "Filled slots not produced by Core ML steps",
+                        boundingBoxes: fillResult.boundingBoxes,
+                        structuredData: fillResult.structuredData,
+                        panelRect: fillResult.chosenPanelRect,
+                        deskewDegrees: fillResult.deskewDegrees,
+                        fieldSegments: fillResult.fieldSegments,
+                        recognizedTexts: fillResult.recognizedTexts
+                    )
+                )
+                return accumulator.result(attempts: attempts)
+            }
+        }
+
+        return accumulator.result(attempts: attempts)
+    }
+
+    private func validate() throws {
+        guard !steps.isEmpty else {
+            throw CoreMLStepSequenceError.emptySequence
+        }
+        let knownTypes = Self.builtInArtifactTypes.union(artifactTypes)
+        var availableIDs: Set<String> = []
+        for step in steps {
+            guard !step.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw CoreMLStepSequenceError.emptyStepID
+            }
+            guard !step.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw CoreMLStepSequenceError.emptyStepName(stepID: step.id)
+            }
+            guard availableIDs.insert(step.id).inserted else {
+                throw CoreMLStepSequenceError.duplicateStepID(step.id)
+            }
+            guard knownTypes.contains(step.outputType) else {
+                throw CoreMLStepSequenceError.unknownArtifactType(step.outputType)
+            }
+            for inputID in step.inputs where !availableIDs.contains(inputID) {
+                throw CoreMLStepSequenceError.inputNotAvailable(
+                    stepID: step.id,
+                    inputID: inputID
+                )
+            }
+            switch step.supply {
+            case .runner:
+                break
+            case .url:
+                guard step.kind != nil else {
+                    throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
+                }
+            #if canImport(CoreML)
+            case .model:
+                guard step.kind != nil else {
+                    throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
+                }
+            #endif
+            }
+        }
+    }
+
+    private func normalizeRunners() throws -> [CoreMLStepRunner] {
+        try steps.map { step in
+            switch step.supply {
+            case .runner(let runner):
+                return runner
+            case .url(let url):
+                #if canImport(CoreML)
+                guard url.isFileURL, let model = Self.loadModel(at: url) else {
+                    throw CoreMLStepSequenceError.modelLoadFailed(stepID: step.id)
+                }
+                return try Self.modelRunner(for: step, model: model)
+                #else
+                throw CoreMLStepSequenceError.modelLoadFailed(stepID: step.id)
+                #endif
+            #if canImport(CoreML)
+            case .model(let model):
+                return try Self.modelRunner(for: step, model: model)
+            #endif
+            }
+        }
+    }
+
+    private static let builtInArtifactTypes: Set<CoreMLArtifactTypeID> = [
+        .panelRect,
+        .ocrText,
+        .recognizedTexts,
+        .structuredData,
+        .ocrResult
+    ]
+
+    #if canImport(CoreML)
+    private static func loadModel(at url: URL) -> MLModel? {
+        if url.pathExtension == "mlmodelc" {
+            return try? MLModel(contentsOf: url)
+        }
+        guard let compiledURL = try? MLModel.compileModel(at: url) else {
+            return nil
+        }
+        return try? MLModel(contentsOf: compiledURL)
+    }
+
+    private static func modelRunner(
+        for step: CoreMLStep,
+        model: MLModel
+    ) throws -> CoreMLStepRunner {
+        guard let kind = step.kind else {
+            throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
+        }
+        guard kind == .text || kind == .fullOCR else {
+            throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+        }
+        let outputType = step.outputType
+        return { input in
+            try input.checkCancellation()
+            let prediction = try prediction(model: model, image: input.image)
+            let text = prediction.stringValue(
+                preferredNames: ["extractedText", "text", "recognizedText"]
+            )
+            let confidence = prediction.floatValue(
+                preferredNames: ["confidence", "score", "probability"]
+            ) ?? 0
+
+            switch kind {
+            case .text:
+                guard outputType == .ocrText, let text else {
+                    throw CoreMLStepSequenceError.outputTypeMismatch(
+                        stepID: step.id,
+                        expected: outputType,
+                        actual: text == nil ? .ocrResult : .ocrText
+                    )
+                }
+                return .text(text, confidence: confidence)
+            case .fullOCR:
+                guard outputType == .ocrResult, let text else {
+                    throw CoreMLStepSequenceError.outputTypeMismatch(
+                        stepID: step.id,
+                        expected: outputType,
+                        actual: text == nil ? .ocrText : .ocrResult
+                    )
+                }
+                return .ocrResult(OCRResult(extractedText: text, confidence: confidence))
+            default:
+                throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+            }
+        }
+    }
+
+    private static func prediction(
+        model: MLModel,
+        image: CGImage
+    ) throws -> MLFeatureProvider {
+        guard let imageInput = model.modelDescription.inputDescriptionsByName.first(
+            where: { $0.value.type == .image }
+        ) else {
+            throw CoreMLStepSequenceError.modelLoadFailed(stepID: "image-input")
+        }
+        let constraint = imageInput.value.imageConstraint
+        let width = constraint?.pixelsWide ?? image.width
+        let height = constraint?.pixelsHigh ?? image.height
+        guard let pixelBuffer = image.pixelBuffer(width: width, height: height) else {
+            throw CoreMLStepSequenceError.modelLoadFailed(stepID: "image-input")
+        }
+        let provider = try MLDictionaryFeatureProvider(
+            dictionary: [imageInput.key: MLFeatureValue(pixelBuffer: pixelBuffer)]
+        )
+        return try model.prediction(from: provider)
+    }
+    #endif
+}
+
+private struct CoreMLStepAccumulator {
+    private var mergedResult: OCRResult?
+    private var slots: [CoreMLDecodeSlotID: CoreMLStepArtifact] = [:]
+    private var slotProvenance: [CoreMLDecodeSlotID: String] = [:]
+
+    var isIncomplete: Bool {
+        mergedResult == nil && slots.isEmpty
+    }
+
+    mutating func apply(
+        _ artifact: CoreMLStepArtifact,
+        role: CoreMLStepOutputRole,
+        contributor: String
+    ) {
+        switch role {
+        case .feedForward:
+            break
+        case .decodeSlot(let slot):
+            slots[slot] = artifact
+            slotProvenance[slot] = contributor
+        case .ocrResultMerge:
+            if case .ocrResult(let result) = artifact {
+                mergedResult = mergedResult.map { $0.merging(result) } ?? result
+            }
+        }
+    }
+
+    mutating func fillMissing(from fill: OCRResult, contributor: String) -> Bool {
+        var contributed = false
+        let current = materializedResult()
+        var overlay = fill
+
+        if !current.extractedText.isEmpty {
+            overlay = overlay.replacing(extractedText: "")
+        } else if !fill.extractedText.isEmpty {
+            slotProvenance[.segmentText] = contributor
+            contributed = true
+        }
+        if current.chosenPanelRect != nil {
+            overlay = overlay.replacing(chosenPanelRect: nil, replacePanelRect: true)
+        } else if fill.chosenPanelRect != nil {
+            slotProvenance[.panelRegion] = contributor
+            contributed = true
+        }
+        if !current.structuredData.isEmpty {
+            overlay = overlay.replacing(structuredData: [:])
+        } else if !fill.structuredData.isEmpty {
+            contributed = true
+        }
+        if !current.recognizedTexts.isEmpty {
+            overlay = overlay.replacing(recognizedTexts: [])
+        } else if !fill.recognizedTexts.isEmpty {
+            slotProvenance[.printedLabels] = contributor
+            contributed = true
+        }
+        if contributed {
+            mergedResult = current.merging(overlay)
+        }
+        return contributed
+    }
+
+    func result(
+        outcome: OCRResultOutcome? = nil,
+        attempts: [OCRAttemptRecord]
+    ) -> OCRResult {
+        materializedResult().replacing(
+            outcome: outcome,
+            attempts: attempts,
+            stepArtifacts: slots,
+            stepSlotProvenance: slotProvenance
+        )
+    }
+
+    private func materializedResult() -> OCRResult {
+        var result = mergedResult ?? OCRResult(extractedText: "", confidence: 0)
+        for (slot, artifact) in slots {
+            switch (slot, artifact) {
+            case (.segmentText, .text(let text, let confidence)):
+                result = result.replacing(extractedText: text, confidence: confidence)
+            case (.panelRegion, .panelRect(let rect)):
+                result = result.replacing(chosenPanelRect: rect, replacePanelRect: true)
+            case (.printedLabels, .recognizedTexts(let texts)):
+                result = result.replacing(recognizedTexts: texts)
+            case (.fullResult, .ocrResult(let fullResult)):
+                result = result.merging(fullResult)
+            default:
+                break
+            }
+        }
+        return result
     }
 }
+
+private extension CoreMLStepArtifact {
+    var attemptOutcome: OCRAttemptOutcome {
+        switch self {
+        case .text(let text, _):
+            return text.isEmpty ? .noText : .success
+        case .recognizedTexts(let values):
+            return values.isEmpty ? .noText : .success
+        case .ocrResult(let result):
+            return result.outcome.attemptOutcome
+        case .panelRect, .structuredData, .custom:
+            return .success
+        }
+    }
+
+    func attempt(
+        id: String,
+        duration: TimeInterval,
+        outcome: OCRAttemptOutcome,
+        chosen: Bool
+    ) -> OCRAttemptRecord {
+        switch self {
+        case .panelRect(let rect):
+            return OCRAttemptRecord(
+                id: id,
+                text: nil,
+                confidence: 1,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                panelRect: rect
+            )
+        case .text(let text, let confidence):
+            return OCRAttemptRecord(
+                id: id,
+                text: text.nilIfEmpty,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen
+            )
+        case .recognizedTexts(let texts):
+            return OCRAttemptRecord(
+                id: id,
+                text: texts.map(\.text).joined(separator: "\n").nilIfEmpty,
+                confidence: texts.map(\.confidence).average,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                recognizedTexts: texts
+            )
+        case .structuredData(let data, let confidence):
+            return OCRAttemptRecord(
+                id: id,
+                text: nil,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                structuredData: data
+            )
+        case .ocrResult(let result):
+            return OCRAttemptRecord(
+                id: id,
+                text: result.extractedText.nilIfEmpty,
+                confidence: result.confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                boundingBoxes: result.boundingBoxes,
+                structuredData: result.structuredData,
+                panelRect: result.chosenPanelRect,
+                deskewDegrees: result.deskewDegrees,
+                fieldSegments: result.fieldSegments,
+                recognizedTexts: result.recognizedTexts
+            )
+        case .custom:
+            return OCRAttemptRecord(
+                id: id,
+                text: nil,
+                confidence: 0,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen
+            )
+        }
+    }
+}
+
+private extension OCRResultOutcome {
+    var attemptOutcome: OCRAttemptOutcome {
+        switch self {
+        case .success:
+            return .success
+        case .noText:
+            return .noText
+        case .inputFailed:
+            return .inputFailed
+        case .cancelled:
+            return .cancelled
+        }
+    }
+}
+
+private extension OCRResult {
+    func merging(_ newer: OCRResult) -> OCRResult {
+        OCRResult(
+            extractedText: newer.extractedText.nilIfEmpty ?? extractedText,
+            confidence: newer.extractedText.isEmpty ? confidence : newer.confidence,
+            boundingBoxes: newer.boundingBoxes.isEmpty ? boundingBoxes : newer.boundingBoxes,
+            textTypes: textTypes.merging(newer.textTypes) { _, value in value },
+            processingTime: processingTime + newer.processingTime,
+            language: newer.language ?? language,
+            structuredData: structuredData.merging(newer.structuredData) { _, value in value },
+            extractionConfidence: max(extractionConfidence, newer.extractionConfidence),
+            missingRequiredFields: newer.missingRequiredFields.isEmpty
+                ? missingRequiredFields
+                : newer.missingRequiredFields,
+            adjustedFields: adjustedFields.merging(newer.adjustedFields) { _, value in value },
+            uncategorizedExtractions: uncategorizedExtractions + newer.uncategorizedExtractions,
+            recognizedTexts: recognizedTexts + newer.recognizedTexts,
+            isValid: isValid || newer.isValid,
+            validationReason: newer.validationReason ?? validationReason,
+            chosenPanelRect: newer.chosenPanelRect ?? chosenPanelRect,
+            deskewDegrees: newer.deskewDegrees ?? deskewDegrees,
+            fieldSegments: fieldSegments.merging(newer.fieldSegments) { _, value in value },
+            outcome: newer.outcome == .success ? .success : outcome,
+            attempts: attempts + newer.attempts,
+            stepArtifacts: stepArtifacts.merging(newer.stepArtifacts) { _, value in value },
+            stepSlotProvenance: stepSlotProvenance.merging(newer.stepSlotProvenance) { _, value in value }
+        )
+    }
+
+    func replacing(
+        extractedText: String? = nil,
+        confidence: Float? = nil,
+        structuredData: [String: String]? = nil,
+        recognizedTexts: [OCRRecognizedText]? = nil,
+        chosenPanelRect: DisplayOCRNormalizedBox? = nil,
+        replacePanelRect: Bool = false,
+        outcome: OCRResultOutcome? = nil,
+        attempts: [OCRAttemptRecord]? = nil,
+        stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact]? = nil,
+        stepSlotProvenance: [CoreMLDecodeSlotID: String]? = nil
+    ) -> OCRResult {
+        OCRResult(
+            extractedText: extractedText ?? self.extractedText,
+            confidence: confidence ?? self.confidence,
+            boundingBoxes: boundingBoxes,
+            textTypes: textTypes,
+            processingTime: processingTime,
+            language: language,
+            structuredData: structuredData ?? self.structuredData,
+            extractionConfidence: extractionConfidence,
+            missingRequiredFields: missingRequiredFields,
+            adjustedFields: adjustedFields,
+            uncategorizedExtractions: uncategorizedExtractions,
+            recognizedTexts: recognizedTexts ?? self.recognizedTexts,
+            isValid: isValid,
+            validationReason: validationReason,
+            chosenPanelRect: replacePanelRect ? chosenPanelRect : (chosenPanelRect ?? self.chosenPanelRect),
+            deskewDegrees: deskewDegrees,
+            fieldSegments: fieldSegments,
+            outcome: outcome ?? self.outcome,
+            attempts: attempts ?? self.attempts,
+            stepArtifacts: stepArtifacts ?? self.stepArtifacts,
+            stepSlotProvenance: stepSlotProvenance ?? self.stepSlotProvenance
+        )
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
+    }
+}
+
+private extension Array where Element == Float {
+    var average: Float {
+        isEmpty ? 0 : reduce(0, +) / Float(count)
+    }
+}
+
+private extension Duration {
+    var timeInterval: TimeInterval {
+        let components = self.components
+        return TimeInterval(components.seconds)
+            + TimeInterval(components.attoseconds) / 1_000_000_000_000_000_000
+    }
+}
+
+#if canImport(CoreML)
+private extension MLFeatureProvider {
+    func stringValue(preferredNames: [String]) -> String? {
+        let names = preferredNames + featureNames.sorted()
+        return names.lazy
+            .compactMap { featureValue(for: $0) }
+            .first(where: { $0.type == .string })?
+            .stringValue
+    }
+
+    func floatValue(preferredNames: [String]) -> Float? {
+        let names = preferredNames + featureNames.sorted()
+        guard let value = names.lazy.compactMap({ featureValue(for: $0) }).first(
+            where: { $0.type == .double || $0.type == .int64 }
+        ) else {
+            return nil
+        }
+        return value.type == .double ? Float(value.doubleValue) : Float(value.int64Value)
+    }
+}
+
+private extension CGImage {
+    func pixelBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true
+        ]
+        guard CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            attributes as CFDictionary,
+            &buffer
+        ) == kCVReturnSuccess, let buffer else {
+            return nil
+        }
+
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer),
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else {
+            return nil
+        }
+        context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return buffer
+    }
+}
+#endif
