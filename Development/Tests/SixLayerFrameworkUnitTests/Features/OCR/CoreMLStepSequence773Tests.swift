@@ -122,7 +122,7 @@ struct CoreMLStepSequence773Tests {
 
         #expect(result.extractedText == "222")
         #expect(result.attempts.map(\.id) == ["step:first", "step:second"])
-        #expect(result.attempts.allSatisfy(\.chosen))
+        #expect(result.attempts.map(\.chosen) == [true, true])
     }
 
     @Test func explicitFillModeIsVisibleAndDoesNotBecomeAStepOnlyWin() async throws {
