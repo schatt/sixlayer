@@ -270,37 +270,38 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             }
         }
 
-        guard !accumulator.isIncomplete else {
-            switch whenIncomplete {
-            case .fail:
+        switch whenIncomplete {
+        case .fail:
+            if accumulator.isIncomplete {
                 throw CoreMLStepSequenceError.incomplete
-            case .none:
-                return accumulator.result(attempts: attempts)
-            case .fillFromMode(let mode):
-                guard mode != .step, let fillFromMode else {
-                    throw CoreMLStepSequenceError.invalidFillMode
-                }
-                let fillResult = try await fillFromMode(mode, image)
-                let fillID = "fill:\(mode.rawValue)"
-                let contributed = accumulator.fillMissing(from: fillResult, contributor: fillID)
-                attempts.append(
-                    OCRAttemptRecord(
-                        id: fillID,
-                        text: fillResult.extractedText.nilIfEmpty,
-                        confidence: fillResult.confidence,
-                        outcome: fillResult.outcome.attemptOutcome,
-                        chosen: contributed,
-                        decisionNote: "Filled slots not produced by Core ML steps",
-                        boundingBoxes: fillResult.boundingBoxes,
-                        structuredData: fillResult.structuredData,
-                        panelRect: fillResult.chosenPanelRect,
-                        deskewDegrees: fillResult.deskewDegrees,
-                        fieldSegments: fillResult.fieldSegments,
-                        recognizedTexts: fillResult.recognizedTexts
-                    )
-                )
-                return accumulator.result(attempts: attempts)
             }
+        case .none:
+            break
+        case .fillFromMode(let mode):
+            guard mode != .step, let fillFromMode else {
+                throw CoreMLStepSequenceError.invalidFillMode
+            }
+            let fillResult = try await fillFromMode(mode, image)
+            let fillID = "fill:\(mode.rawValue)"
+            let contributed = accumulator.fillMissing(from: fillResult, contributor: fillID)
+            attempts.append(
+                OCRAttemptRecord(
+                    id: fillID,
+                    text: fillResult.extractedText.nilIfEmpty,
+                    confidence: fillResult.confidence,
+                    outcome: fillResult.outcome.attemptOutcome,
+                    chosen: contributed,
+                    decisionNote: contributed
+                        ? "Filled slots not produced by Core ML steps"
+                        : "Peer mode had no unfilled slot to contribute",
+                    boundingBoxes: fillResult.boundingBoxes,
+                    structuredData: fillResult.structuredData,
+                    panelRect: fillResult.chosenPanelRect,
+                    deskewDegrees: fillResult.deskewDegrees,
+                    fieldSegments: fillResult.fieldSegments,
+                    recognizedTexts: fillResult.recognizedTexts
+                )
+            )
         }
 
         return accumulator.result(attempts: attempts)
