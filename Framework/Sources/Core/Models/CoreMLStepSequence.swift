@@ -548,9 +548,8 @@ private struct CoreMLStepAccumulator {
         case .feedForward:
             break
         case .decodeSlot(let slot):
-            if slots[slot] == nil {
-                slotOrder.append(slot)
-            }
+            slotOrder.removeAll { $0 == slot }
+            slotOrder.append(slot)
             slots[slot] = artifact
             slotProvenance[slot] = contributor
         case .ocrResultMerge:
