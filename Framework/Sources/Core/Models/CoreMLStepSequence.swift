@@ -336,7 +336,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             throw CoreMLStepSequenceError.emptySequence
         }
         let knownTypes = Self.builtInArtifactTypes.union(artifactTypes)
-        var availableIDs: Set<String> = []
+        var availableTypes: [String: CoreMLArtifactTypeID] = [:]
         for step in steps {
             guard !step.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw CoreMLStepSequenceError.emptyStepID
@@ -344,7 +344,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             guard !step.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw CoreMLStepSequenceError.emptyStepName(stepID: step.id)
             }
-            guard !availableIDs.contains(step.id) else {
+            guard availableTypes[step.id] == nil else {
                 throw CoreMLStepSequenceError.duplicateStepID(step.id)
             }
             guard knownTypes.contains(step.outputType) else {
@@ -358,26 +358,39 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                         inputID: input.stepID
                     )
                 }
-                guard availableIDs.contains(input.stepID) else {
+                guard knownTypes.contains(input.type) else {
+                    throw CoreMLStepSequenceError.unknownArtifactType(input.type)
+                }
+                guard let actualType = availableTypes[input.stepID] else {
                     throw CoreMLStepSequenceError.inputNotAvailable(
                         stepID: step.id,
                         inputID: input.stepID
                     )
                 }
+                guard input.type == actualType else {
+                    throw CoreMLStepSequenceError.inputTypeMismatch(
+                        stepID: step.id,
+                        inputID: input.stepID,
+                        expected: input.type,
+                        actual: actualType
+                    )
+                }
             }
-            availableIDs.insert(step.id)
+            availableTypes[step.id] = step.outputType
             switch step.supply {
             case .runner:
                 break
             case .url:
-                guard step.kind != nil else {
+                guard let kind = step.kind else {
                     throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
                 }
+                try Self.validateModelKind(kind, outputType: step.outputType, stepID: step.id)
             #if canImport(CoreML)
             case .model:
-                guard step.kind != nil else {
+                guard let kind = step.kind else {
                     throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
                 }
+                try Self.validateModelKind(kind, outputType: step.outputType, stepID: step.id)
             #endif
             }
         }
@@ -413,6 +426,30 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         .ocrResult
     ]
 
+    private static func validateModelKind(
+        _ kind: CoreMLStepKindID,
+        outputType: CoreMLArtifactTypeID,
+        stepID: String
+    ) throws {
+        let expectedType: CoreMLArtifactTypeID
+        switch kind {
+        case .text:
+            expectedType = .ocrText
+        case .fullOCR:
+            expectedType = .ocrResult
+        default:
+            throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+        }
+        guard outputType == expectedType else {
+            throw CoreMLStepSequenceError.modelKindOutputTypeMismatch(
+                stepID: stepID,
+                kind: kind,
+                expected: expectedType,
+                actual: outputType
+            )
+        }
+    }
+
     #if canImport(CoreML)
     private static func loadModel(at url: URL) -> MLModel? {
         if url.pathExtension == "mlmodelc" {
@@ -431,9 +468,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         guard let kind = step.kind else {
             throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
         }
-        guard kind == .text || kind == .fullOCR else {
-            throw CoreMLStepSequenceError.unsupportedModelKind(kind)
-        }
+        try validateModelKind(kind, outputType: step.outputType, stepID: step.id)
         let outputType = step.outputType
         let model = SendableMLModel(model)
         return { input in
