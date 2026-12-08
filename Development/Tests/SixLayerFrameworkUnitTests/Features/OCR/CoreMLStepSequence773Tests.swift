@@ -63,6 +63,30 @@ struct CoreMLStepSequence773Tests {
         await #expect(throws: CoreMLStepSequenceError.inputNotAvailable(stepID: "first", inputID: "later")) {
             try await CoreMLStepSequence(steps: [forwardReference]).execute(image: image)
         }
+
+        let selfReference = CoreMLStep(
+            id: "self",
+            name: "Self",
+            supply: .runner { _ in .text("x", confidence: 1) },
+            outputType: .ocrText,
+            inputs: ["self"],
+            outputRole: .feedForward
+        )
+        await #expect(throws: CoreMLStepSequenceError.inputNotAvailable(stepID: "self", inputID: "self")) {
+            try await CoreMLStepSequence(steps: [selfReference]).execute(image: image)
+        }
+
+        let consumer = CoreMLStep(
+            id: "consumer",
+            name: "Consumer",
+            supply: .runner { _ in .text("x", confidence: 1) },
+            outputType: .ocrText,
+            inputs: ["same", "same"],
+            outputRole: .decodeSlot(.segmentText)
+        )
+        await #expect(throws: CoreMLStepSequenceError.duplicateInputID(stepID: "consumer", inputID: "same")) {
+            try await CoreMLStepSequence(steps: [duplicate, consumer]).execute(image: image)
+        }
     }
 
     @Test func orderedRunnersReceivePriorArtifactsAndMergeAFullResult() async throws {
