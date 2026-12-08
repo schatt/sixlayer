@@ -161,6 +161,7 @@ public enum CoreMLStepSequenceError: Error, Equatable, Sendable {
     case emptyStepID
     case emptyStepName(stepID: String)
     case duplicateStepID(String)
+    case duplicateInputID(stepID: String, inputID: String)
     case inputNotAvailable(stepID: String, inputID: String)
     case unknownArtifactType(CoreMLArtifactTypeID)
     case outputTypeMismatch(stepID: String, expected: CoreMLArtifactTypeID, actual: CoreMLArtifactTypeID)
@@ -205,11 +206,11 @@ public struct CoreMLStepSequence: @unchecked Sendable {
 
             let started = ContinuousClock.now
             do {
-                let declaredInputs = Dictionary(
-                    uniqueKeysWithValues: step.inputs.compactMap { inputID in
-                        artifacts[inputID].map { (inputID, $0) }
-                    }
-                )
+                let declaredInputs = step.inputs.reduce(
+                    into: [String: CoreMLStepArtifact]()
+                ) { inputs, inputID in
+                    inputs[inputID] = artifacts[inputID]
+                }
                 let artifact = try await runner(
                     CoreMLStepInput(image: image, artifacts: declaredInputs)
                 )
