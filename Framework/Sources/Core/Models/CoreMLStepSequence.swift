@@ -532,6 +532,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
 private struct CoreMLStepAccumulator {
     private var mergedResult: OCRResult?
     private var slots: [CoreMLDecodeSlotID: CoreMLStepArtifact] = [:]
+    private var slotOrder: [CoreMLDecodeSlotID] = []
     private var slotProvenance: [CoreMLDecodeSlotID: String] = [:]
 
     var isIncomplete: Bool {
@@ -547,6 +548,9 @@ private struct CoreMLStepAccumulator {
         case .feedForward:
             break
         case .decodeSlot(let slot):
+            if slots[slot] == nil {
+                slotOrder.append(slot)
+            }
             slots[slot] = artifact
             slotProvenance[slot] = contributor
         case .ocrResultMerge:
@@ -594,8 +598,9 @@ private struct CoreMLStepAccumulator {
         outcome: OCRResultOutcome? = nil,
         attempts: [OCRAttemptRecord]
     ) -> OCRResult {
-        materializedResult().replacing(
-            outcome: outcome,
+        let materialized = materializedResult()
+        return materialized.replacing(
+            outcome: outcome ?? materialized.sequenceOutcome,
             attempts: attempts,
             stepArtifacts: slots,
             stepSlotProvenance: slotProvenance
@@ -604,7 +609,8 @@ private struct CoreMLStepAccumulator {
 
     private func materializedResult() -> OCRResult {
         var result = mergedResult ?? OCRResult(extractedText: "", confidence: 0)
-        for (slot, artifact) in slots {
+        for slot in slotOrder {
+            guard let artifact = slots[slot] else { continue }
             switch (slot, artifact) {
             case (.segmentText, .text(let text, let confidence)):
                 result = result.replacing(extractedText: text, confidence: confidence)
@@ -614,6 +620,10 @@ private struct CoreMLStepAccumulator {
                 result = result.replacing(recognizedTexts: texts)
             case (.fullResult, .ocrResult(let fullResult)):
                 result = result.merging(fullResult)
+            case (_, .structuredData(let data, _)):
+                result = result.replacing(
+                    structuredData: result.structuredData.merging(data) { _, newer in newer }
+                )
             default:
                 break
             }
@@ -726,6 +736,19 @@ private extension OCRResultOutcome {
 }
 
 private extension OCRResult {
+    var sequenceOutcome: OCRResultOutcome {
+        switch outcome {
+        case .inputFailed, .cancelled:
+            return outcome
+        case .success, .noText:
+            let hasContent = !extractedText.isEmpty
+                || !structuredData.isEmpty
+                || !recognizedTexts.isEmpty
+                || !fieldSegments.isEmpty
+            return hasContent ? .success : .noText
+        }
+    }
+
     func merging(_ newer: OCRResult) -> OCRResult {
         OCRResult(
             extractedText: newer.extractedText.nilIfEmpty ?? extractedText,
