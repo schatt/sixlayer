@@ -85,6 +85,35 @@ built-in kind and its fixed output mapping: `.text` → `.ocrText` or
 before SixLayer reads model bytes. Use a runner for any other model schema;
 client-registered model adapters are tracked separately.
 
+Structured-data artifacts can fill an app-named decode slot and materialize
+directly into `OCRResult.structuredData`. This is useful for pump fields or
+other non-Display-OCR schemas without adding framework-specific stage enums:
+
+```swift
+let pumpFields = CoreMLDecodeSlotID(rawValue: "pumpFields")
+
+let fieldsStep = CoreMLStep(
+    id: "fields",
+    name: "Pump fields",
+    supply: .runner { input in
+        .structuredData(
+            ["quantity": "10.000", "unitPrice": "3.499", "total": "34.99"],
+            confidence: 0.91
+        )
+    },
+    outputType: .structuredData,
+    inputs: [.init("read", type: .ocrText)],
+    outputRole: .decodeSlot(pumpFields)
+)
+```
+
+Structured fields from several slots merge in sequence execution order. If
+contributors write the same field—or a later step rewrites an earlier slot—the
+later step wins and `stepSlotProvenance` names that slot's latest contributor.
+A composed result containing text, structured fields, recognized labels, or
+field segments reports `.success`; explicit failed and cancelled outcomes are
+never upgraded.
+
 ## Current ssocr behavior as visible steps
 
 This copy/paste example localizes the panel and then runs the existing
