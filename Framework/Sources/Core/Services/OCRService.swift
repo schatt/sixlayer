@@ -178,6 +178,9 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         context: OCRContext,
         strategy: OCRStrategy
     ) async throws -> OCRResult {
+        if strategy.processingMode == .step {
+            return try await processStepSequence(image, context: context)
+        }
         if strategy.processingMode == .ssocr {
             guard let cgImage = getCGImage(from: image) else {
                 throw OCRError.invalidImage
@@ -207,6 +210,9 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     ) async throws -> OCRResult {
         // Optional EXIF GPS → capture region for decimal locale (#631). Never required.
         let context = await contextEnrichedFromCaptureGPS(context, image: image)
+        if context.processingMode == .step {
+            return try await processStepSequence(image, context: context)
+        }
         if context.processingMode == .ssocr {
             return try await processSevenSegmentStructured(image, context: context)
         }
@@ -255,6 +261,36 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             missingRequiredFields: missingFields,
             adjustedFields: adjustedFields,
             uncategorizedExtractions: uncategorized
+        )
+    }
+
+    private func processStepSequence(
+        _ image: PlatformImage,
+        context: OCRContext
+    ) async throws -> OCRResult {
+        guard let sequence = context.stepSequence else {
+            throw CoreMLStepSequenceError.missingSequence
+        }
+        guard let cgImage = getCGImage(from: image) else {
+            throw OCRError.invalidImage
+        }
+        return try await sequence.execute(
+            image: cgImage,
+            fillFromMode: { [self] mode, _ in
+                guard mode != .step else {
+                    throw CoreMLStepSequenceError.invalidFillMode
+                }
+                return try await processImage(
+                    image,
+                    context: context,
+                    strategy: OCRStrategy(
+                        supportedTextTypes: context.visionStrategySupportedTextTypes,
+                        supportedLanguages: [context.language],
+                        processingMode: mode
+                    )
+                )
+            },
+            attemptDetail: context.attemptDetail
         )
     }
 
@@ -1237,7 +1273,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     ) {
         // Configure recognition level
         switch strategy.processingMode {
-        case .fast, .standard, .accurate, .neural, .ssocr:
+        case .fast, .standard, .accurate, .neural, .ssocr, .step:
             switch strategy.processingMode.serviceVisionRecognition {
             case .fast:
                 request.recognitionLevel = .fast

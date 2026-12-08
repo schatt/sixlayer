@@ -326,6 +326,10 @@ public struct OCRContext: Sendable {
     /// classical finder (#609).
     public let panelLocator: DisplayOCRPanelLocator?
 
+    /// Client-defined steps for ``OCRProcessingMode/step``. Required for that mode
+    /// and ignored by every other processing mode.
+    public let stepSequence: CoreMLStepSequence?
+
     /// Explicit locale for OCR decimal / grouping parse (#631). Wins over capture region.
     public let decimalLocale: Locale?
 
@@ -361,6 +365,7 @@ public struct OCRContext: Sendable {
         segmentDeskewMaximumDegrees: Double = 3,
         suppliedLabelFragments: [OCRRecognizedText] = [],
         panelLocator: DisplayOCRPanelLocator? = nil,
+        stepSequence: CoreMLStepSequence? = nil,
         decimalLocale: Locale? = nil,
         captureRegionCode: String? = nil,
         attemptDetail: OCRAttemptDetail = .summary,
@@ -386,6 +391,7 @@ public struct OCRContext: Sendable {
         self.segmentDeskewMaximumDegrees = segmentDeskewMaximumDegrees
         self.suppliedLabelFragments = suppliedLabelFragments
         self.panelLocator = panelLocator
+        self.stepSequence = stepSequence
         self.decimalLocale = decimalLocale
         self.captureRegionCode = captureRegionCode
         self.attemptDetail = attemptDetail
@@ -420,6 +426,7 @@ public struct OCRContext: Sendable {
             segmentDeskewMaximumDegrees: segmentDeskewMaximumDegrees,
             suppliedLabelFragments: suppliedLabelFragments,
             panelLocator: panelLocator,
+            stepSequence: stepSequence,
             decimalLocale: decimalLocale,
             captureRegionCode: captureRegionCode,
             attemptDetail: attemptDetail,
@@ -684,6 +691,13 @@ public struct OCRResult: Sendable {
 
     /// Within-call attempt ledger for lab/host observability (#771).
     public let attempts: [OCRAttemptRecord]
+
+    /// Final artifacts assigned to named ``CoreMLStepOutputRole/decodeSlot(_:)`` destinations.
+    /// Unknown/custom slots remain available here even when ``OCRResult`` has no dedicated field.
+    public let stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact]
+
+    /// Contributor id for every final step slot, such as `step:read` or `fill:ssocr`.
+    public let stepSlotProvenance: [CoreMLDecodeSlotID: String]
     
     public init(
         extractedText: String,
@@ -704,7 +718,9 @@ public struct OCRResult: Sendable {
         deskewDegrees: Int? = nil,
         fieldSegments: [String: OCRFieldSegment] = [:],
         outcome: OCRResultOutcome? = nil,
-        attempts: [OCRAttemptRecord] = []
+        attempts: [OCRAttemptRecord] = [],
+        stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact] = [:],
+        stepSlotProvenance: [CoreMLDecodeSlotID: String] = [:]
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -723,6 +739,8 @@ public struct OCRResult: Sendable {
         self.fieldSegments = fieldSegments
         self.outcome = outcome ?? .inferred(fromExtractedText: extractedText)
         self.attempts = attempts
+        self.stepArtifacts = stepArtifacts
+        self.stepSlotProvenance = stepSlotProvenance
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
@@ -903,6 +921,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
     case accurate = "accurate"
     case neural = "neural"
     case ssocr = "ssocr"
+    case step = "step"
     
     public var displayName: String {
         switch self {
@@ -911,6 +930,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
         case .accurate: return "Accurate"
         case .neural: return "Neural Engine"
         case .ssocr: return "Seven-segment"
+        case .step: return "Core ML steps"
         }
     }
 
@@ -921,7 +941,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
             return .fast
         case .standard, .accurate, .neural:
             return .accurate
-        case .ssocr:
+        case .ssocr, .step:
             return nil
         }
     }
@@ -933,7 +953,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
             return .accurate
         case .fast, .standard, .accurate:
             return .fast
-        case .ssocr:
+        case .ssocr, .step:
             return nil
         }
     }
@@ -943,7 +963,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
         switch self {
         case .fast:
             return .fast
-        case .standard, .accurate, .neural, .ssocr:
+        case .standard, .accurate, .neural, .ssocr, .step:
             return .accurate
         }
     }
