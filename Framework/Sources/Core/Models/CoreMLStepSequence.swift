@@ -214,13 +214,15 @@ public struct CoreMLStepSequence: @unchecked Sendable {
     /// Execute after normalizing every model or client supply to a runner.
     public func execute(
         image: CGImage,
-        fillFromMode: CoreMLStepFillRunner? = nil
+        fillFromMode: CoreMLStepFillRunner? = nil,
+        attemptDetail: OCRAttemptDetail = .summary
     ) async throws -> OCRResult {
         try validate()
         let runners = try normalizeRunners()
         var artifacts: [String: CoreMLStepArtifact] = [:]
         var accumulator = CoreMLStepAccumulator()
         var attempts: [OCRAttemptRecord] = []
+        _ = attemptDetail
 
         for (step, runner) in zip(steps, runners) {
             if Task.isCancelled {
