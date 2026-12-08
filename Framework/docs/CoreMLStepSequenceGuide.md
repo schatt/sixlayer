@@ -23,6 +23,68 @@ Missing, empty, duplicated, forward-referencing, and type-mismatched sequences
 fail closed. A runner should call `input.checkCancellation()` during long work.
 SixLayer also stops before scheduling the next step after cancellation.
 
+## Typed inter-step I/O
+
+Every input edge names both the prior step and the artifact type the consumer
+expects:
+
+```swift
+inputs: [
+    CoreMLStepInputReference("detect", type: .structuredData)
+]
+```
+
+Validation runs before any model loads or runners execute. The referenced step
+must appear earlier in the array, its declared `outputType` must exactly match
+the input reference's `type`, and both types must be in the sequence's catalog.
+At run time, `input.artifacts` remains keyed by prior step ID, so a runner can
+retrieve only the dependencies it declared.
+
+The built-in catalog contains `.panelRect`, `.ocrText`, `.recognizedTexts`,
+`.structuredData`, and `.ocrResult`. A non-Display-OCR recipe can declare and
+reuse its own named type:
+
+```swift
+let featureVector = CoreMLArtifactTypeID(rawValue: "app.feature-vector.v1")
+
+let sequence = CoreMLStepSequence(
+    steps: [
+        CoreMLStep(
+            id: "extract",
+            name: "Extract features",
+            supply: .runner { input in
+                try input.checkCancellation()
+                return .custom(type: featureVector, value: appFeatures(input.image))
+            },
+            outputType: featureVector,
+            outputRole: .feedForward
+        ),
+        CoreMLStep(
+            id: "classify",
+            name: "Classify features",
+            supply: .runner { input in
+                guard case .custom(let type, _)? = input.artifacts["extract"],
+                      type == featureVector else {
+                    throw AppPipelineError.missingFeatures
+                }
+                return .structuredData(["class": "example"], confidence: 0.9)
+            },
+            outputType: .structuredData,
+            inputs: [.init("extract", type: featureVector)],
+            outputRole: .decodeSlot(.color)
+        )
+    ],
+    artifactTypes: [featureVector],
+    whenIncomplete: .none
+)
+```
+
+Custom types are runner-only in this release. Model supplies must use a known
+built-in kind and its fixed output mapping: `.text` → `.ocrText` or
+`.fullOCR` → `.ocrResult`. Unknown kinds and incompatible kind/output pairs fail
+before SixLayer reads model bytes. Use a runner for any other model schema;
+client-registered model adapters are tracked separately.
+
 ## Current ssocr behavior as visible steps
 
 This copy/paste example localizes the panel and then runs the existing
@@ -83,7 +145,7 @@ let ssocrSequence = CoreMLStepSequence(
                 )
             },
             outputType: .ocrResult,
-            inputs: ["panel"],
+            inputs: [.init("panel", type: .panelRect)],
             outputRole: .ocrResultMerge
         )
     ],
@@ -113,7 +175,7 @@ let modelReadStep = CoreMLStep(
     supply: .url(readModelURL),       // client-owned URL; no framework filename
     kind: .text,
     outputType: .ocrText,
-    inputs: ["panel"],
+    inputs: [.init("panel", type: .panelRect)],
     outputRole: .decodeSlot(.segmentText)
 )
 ```
@@ -127,7 +189,7 @@ let modelReadStep = CoreMLStep(
     supply: .model(loadedReadModel),  // MLModel retained by the client
     kind: .text,
     outputType: .ocrText,
-    inputs: ["panel"],
+    inputs: [.init("panel", type: .panelRect)],
     outputRole: .decodeSlot(.segmentText)
 )
 ```
@@ -174,7 +236,7 @@ let multiStepSequence = CoreMLStepSequence(
             supply: .model(loadedReadModel),
             kind: .text,
             outputType: .ocrText,
-            inputs: ["panel"],
+            inputs: [.init("panel", type: .panelRect)],
             outputRole: .decodeSlot(.segmentText)
         ),
         CoreMLStep(
