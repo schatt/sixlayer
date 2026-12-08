@@ -222,7 +222,6 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         var artifacts: [String: CoreMLStepArtifact] = [:]
         var accumulator = CoreMLStepAccumulator()
         var attempts: [OCRAttemptRecord] = []
-        _ = attemptDetail
 
         for (step, runner) in zip(steps, runners) {
             if Task.isCancelled {
@@ -246,7 +245,8 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                             id: "step:\(step.id)",
                             duration: duration,
                             outcome: .cancelled,
-                            chosen: false
+                            chosen: false,
+                            attemptDetail: attemptDetail
                         )
                     )
                     return accumulator.result(outcome: .cancelled, attempts: attempts)
@@ -267,7 +267,8 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                         id: "step:\(step.id)",
                         duration: duration,
                         outcome: artifact.attemptOutcome,
-                        chosen: chosen
+                        chosen: chosen,
+                        attemptDetail: attemptDetail
                     )
                 )
             } catch is CancellationError {
@@ -307,30 +308,91 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             guard mode != .step, let fillFromMode else {
                 throw CoreMLStepSequenceError.invalidFillMode
             }
+            if Task.isCancelled {
+                return accumulator.result(outcome: .cancelled, attempts: attempts)
+            }
             let fillResult = try await fillFromMode(mode, image)
             let fillID = "fill:\(mode.rawValue)"
-            let contributed = accumulator.fillMissing(from: fillResult, contributor: fillID)
+            let fillCancelled = Task.isCancelled || fillResult.outcome == .cancelled
+            let contributed: Bool
+            if fillCancelled {
+                contributed = false
+            } else {
+                contributed = accumulator.fillMissing(from: fillResult, contributor: fillID)
+            }
             attempts.append(
-                OCRAttemptRecord(
+                Self.attemptRecord(
                     id: fillID,
                     text: fillResult.extractedText.nilIfEmpty,
                     confidence: fillResult.confidence,
-                    outcome: fillResult.outcome.attemptOutcome,
+                    outcome: fillCancelled ? .cancelled : fillResult.outcome.attemptOutcome,
                     chosen: contributed,
-                    decisionNote: contributed
-                        ? "Filled slots not produced by Core ML steps"
-                        : "Peer mode had no unfilled slot to contribute",
+                    decisionNote: fillCancelled
+                        ? "Fill cancelled"
+                        : (contributed
+                            ? "Filled slots not produced by Core ML steps"
+                            : "Peer mode had no unfilled slot to contribute"),
                     boundingBoxes: fillResult.boundingBoxes,
                     structuredData: fillResult.structuredData,
                     panelRect: fillResult.chosenPanelRect,
                     deskewDegrees: fillResult.deskewDegrees,
                     fieldSegments: fillResult.fieldSegments,
-                    recognizedTexts: fillResult.recognizedTexts
+                    recognizedTexts: fillResult.recognizedTexts,
+                    attemptDetail: attemptDetail
                 )
             )
+            if fillCancelled {
+                return accumulator.result(outcome: .cancelled, attempts: attempts)
+            }
         }
 
         return accumulator.result(attempts: attempts)
+    }
+
+    private static func attemptRecord(
+        id: String,
+        text: String?,
+        confidence: Float,
+        duration: TimeInterval? = nil,
+        outcome: OCRAttemptOutcome,
+        chosen: Bool,
+        decisionNote: String?,
+        boundingBoxes: [CGRect],
+        structuredData: [String: String],
+        panelRect: DisplayOCRNormalizedBox?,
+        deskewDegrees: Int?,
+        fieldSegments: [String: OCRFieldSegment],
+        recognizedTexts: [OCRRecognizedText],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRAttemptRecord {
+        switch attemptDetail {
+        case .summary:
+            return OCRAttemptRecord(
+                id: id,
+                text: text,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                decisionNote: decisionNote
+            )
+        case .detailed:
+            return OCRAttemptRecord(
+                id: id,
+                text: text,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                decisionNote: decisionNote,
+                boundingBoxes: boundingBoxes,
+                structuredData: structuredData,
+                panelRect: panelRect,
+                deskewDegrees: deskewDegrees,
+                fieldSegments: fieldSegments,
+                recognizedTexts: recognizedTexts
+            )
+        }
     }
 
     private func validate() throws {
@@ -567,7 +629,12 @@ private struct CoreMLStepAccumulator {
         var overlay = fill
 
         if !current.extractedText.isEmpty {
-            overlay = overlay.replacing(extractedText: "")
+            // Keep step text and its geometry; do not adopt peer boxes for other slots.
+            overlay = overlay.replacing(
+                extractedText: "",
+                boundingBoxes: [],
+                fieldSegments: [:]
+            )
         } else if !fill.extractedText.isEmpty {
             slotProvenance[.segmentText] = contributor
             contributed = true
@@ -651,11 +718,13 @@ private extension CoreMLStepArtifact {
         id: String,
         duration: TimeInterval,
         outcome: OCRAttemptOutcome,
-        chosen: Bool
+        chosen: Bool,
+        attemptDetail: OCRAttemptDetail
     ) -> OCRAttemptRecord {
+        let detailed: OCRAttemptRecord
         switch self {
         case .panelRect(let rect):
-            return OCRAttemptRecord(
+            detailed = OCRAttemptRecord(
                 id: id,
                 text: nil,
                 confidence: 1,
@@ -665,7 +734,7 @@ private extension CoreMLStepArtifact {
                 panelRect: rect
             )
         case .text(let text, let confidence):
-            return OCRAttemptRecord(
+            detailed = OCRAttemptRecord(
                 id: id,
                 text: text.nilIfEmpty,
                 confidence: confidence,
@@ -674,7 +743,7 @@ private extension CoreMLStepArtifact {
                 chosen: chosen
             )
         case .recognizedTexts(let texts):
-            return OCRAttemptRecord(
+            detailed = OCRAttemptRecord(
                 id: id,
                 text: texts.map(\.text).joined(separator: "\n").nilIfEmpty,
                 confidence: texts.map(\.confidence).average,
@@ -684,7 +753,7 @@ private extension CoreMLStepArtifact {
                 recognizedTexts: texts
             )
         case .structuredData(let data, let confidence):
-            return OCRAttemptRecord(
+            detailed = OCRAttemptRecord(
                 id: id,
                 text: nil,
                 confidence: confidence,
@@ -694,7 +763,7 @@ private extension CoreMLStepArtifact {
                 structuredData: data
             )
         case .ocrResult(let result):
-            return OCRAttemptRecord(
+            detailed = OCRAttemptRecord(
                 id: id,
                 text: result.extractedText.nilIfEmpty,
                 confidence: result.confidence,
@@ -709,13 +778,28 @@ private extension CoreMLStepArtifact {
                 recognizedTexts: result.recognizedTexts
             )
         case .custom:
-            return OCRAttemptRecord(
+            detailed = OCRAttemptRecord(
                 id: id,
                 text: nil,
                 confidence: 0,
                 duration: duration,
                 outcome: outcome,
                 chosen: chosen
+            )
+        }
+        switch attemptDetail {
+        case .detailed:
+            return detailed
+        case .summary:
+            return OCRAttemptRecord(
+                id: detailed.id,
+                text: detailed.text,
+                confidence: detailed.confidence,
+                duration: detailed.duration,
+                outcome: detailed.outcome,
+                chosen: detailed.chosen,
+                decisionNote: detailed.decisionNote,
+                metrics: detailed.metrics
             )
         }
     }
@@ -771,20 +855,38 @@ private extension OCRResult {
             chosenPanelRect: newer.chosenPanelRect ?? chosenPanelRect,
             deskewDegrees: newer.deskewDegrees ?? deskewDegrees,
             fieldSegments: fieldSegments.merging(newer.fieldSegments) { _, value in value },
-            outcome: newer.outcome == .success ? .success : outcome,
+            outcome: Self.mergedOutcome(outcome, newer.outcome),
             attempts: attempts + newer.attempts,
             stepArtifacts: stepArtifacts.merging(newer.stepArtifacts) { _, value in value },
             stepSlotProvenance: stepSlotProvenance.merging(newer.stepSlotProvenance) { _, value in value }
         )
     }
 
+    private static func mergedOutcome(
+        _ older: OCRResultOutcome,
+        _ newer: OCRResultOutcome
+    ) -> OCRResultOutcome {
+        switch (older, newer) {
+        case (.cancelled, _), (_, .cancelled):
+            return .cancelled
+        case (.inputFailed, _), (_, .inputFailed):
+            return .inputFailed
+        case (.success, _), (_, .success):
+            return .success
+        default:
+            return .noText
+        }
+    }
+
     func replacing(
         extractedText: String? = nil,
         confidence: Float? = nil,
+        boundingBoxes: [CGRect]? = nil,
         structuredData: [String: String]? = nil,
         recognizedTexts: [OCRRecognizedText]? = nil,
         chosenPanelRect: DisplayOCRNormalizedBox? = nil,
         replacePanelRect: Bool = false,
+        fieldSegments: [String: OCRFieldSegment]? = nil,
         outcome: OCRResultOutcome? = nil,
         attempts: [OCRAttemptRecord]? = nil,
         stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact]? = nil,
@@ -793,7 +895,7 @@ private extension OCRResult {
         OCRResult(
             extractedText: extractedText ?? self.extractedText,
             confidence: confidence ?? self.confidence,
-            boundingBoxes: boundingBoxes,
+            boundingBoxes: boundingBoxes ?? self.boundingBoxes,
             textTypes: textTypes,
             processingTime: processingTime,
             language: language,
@@ -807,7 +909,7 @@ private extension OCRResult {
             validationReason: validationReason,
             chosenPanelRect: replacePanelRect ? chosenPanelRect : (chosenPanelRect ?? self.chosenPanelRect),
             deskewDegrees: deskewDegrees,
-            fieldSegments: fieldSegments,
+            fieldSegments: fieldSegments ?? self.fieldSegments,
             outcome: outcome ?? self.outcome,
             attempts: attempts ?? self.attempts,
             stepArtifacts: stepArtifacts ?? self.stepArtifacts,
