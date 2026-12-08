@@ -395,9 +395,10 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             throw CoreMLStepSequenceError.unsupportedModelKind(kind)
         }
         let outputType = step.outputType
+        let model = SendableMLModel(model)
         return { input in
             try input.checkCancellation()
-            let prediction = try prediction(model: model, image: input.image)
+            let prediction = try prediction(model: model.value, image: input.image)
             let text = prediction.stringValue(
                 preferredNames: ["extractedText", "text", "recognizedText"]
             )
@@ -741,19 +742,27 @@ private extension MLFeatureProvider {
     func stringValue(preferredNames: [String]) -> String? {
         let names = preferredNames + featureNames.sorted()
         return names.lazy
-            .compactMap { featureValue(for: $0) }
+            .compactMap { self.featureValue(for: $0) }
             .first(where: { $0.type == .string })?
             .stringValue
     }
 
     func floatValue(preferredNames: [String]) -> Float? {
         let names = preferredNames + featureNames.sorted()
-        guard let value = names.lazy.compactMap({ featureValue(for: $0) }).first(
+        guard let value = names.lazy.compactMap({ self.featureValue(for: $0) }).first(
             where: { $0.type == .double || $0.type == .int64 }
         ) else {
             return nil
         }
         return value.type == .double ? Float(value.doubleValue) : Float(value.int64Value)
+    }
+}
+
+private final class SendableMLModel: @unchecked Sendable {
+    let value: MLModel
+
+    init(_ value: MLModel) {
+        self.value = value
     }
 }
 
