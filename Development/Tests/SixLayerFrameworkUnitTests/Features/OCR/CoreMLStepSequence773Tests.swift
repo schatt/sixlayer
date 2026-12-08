@@ -152,6 +152,32 @@ struct CoreMLStepSequence773Tests {
         #expect(result.attempts.last?.chosen == true)
     }
 
+    @Test func explicitFillCompletesPartialSlotsWithoutReplacingStepOutput() async throws {
+        let panel = DisplayOCRNormalizedBox(x: 0.1, y: 0.2, width: 0.7, height: 0.4)
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "panel",
+                    name: "Panel",
+                    supply: .runner { _ in .panelRect(panel) },
+                    outputType: .panelRect,
+                    outputRole: .decodeSlot(.panelRegion)
+                )
+            ],
+            whenIncomplete: .fillFromMode(.ssocr)
+        )
+
+        let result = try await sequence.execute(image: testImage()) { _, _ in
+            OCRResult(extractedText: "77.40", confidence: 0.8)
+        }
+
+        #expect(result.extractedText == "77.40")
+        #expect(result.chosenPanelRect == panel)
+        #expect(result.stepSlotProvenance[.panelRegion] == "step:panel")
+        #expect(result.stepSlotProvenance[.segmentText] == "fill:ssocr")
+        #expect(result.attempts.map { $0.id } == ["step:panel", "fill:ssocr"])
+    }
+
     @Test func cancellationAfterARunnerStopsSchedulingLaterSteps() async throws {
         let trace = StepTrace()
         let sequence = CoreMLStepSequence(
