@@ -321,18 +321,28 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             guard !step.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw CoreMLStepSequenceError.emptyStepName(stepID: step.id)
             }
-            guard availableIDs.insert(step.id).inserted else {
+            guard !availableIDs.contains(step.id) else {
                 throw CoreMLStepSequenceError.duplicateStepID(step.id)
             }
             guard knownTypes.contains(step.outputType) else {
                 throw CoreMLStepSequenceError.unknownArtifactType(step.outputType)
             }
-            for inputID in step.inputs where !availableIDs.contains(inputID) {
-                throw CoreMLStepSequenceError.inputNotAvailable(
-                    stepID: step.id,
-                    inputID: inputID
-                )
+            var declaredInputIDs: Set<String> = []
+            for inputID in step.inputs {
+                guard declaredInputIDs.insert(inputID).inserted else {
+                    throw CoreMLStepSequenceError.duplicateInputID(
+                        stepID: step.id,
+                        inputID: inputID
+                    )
+                }
+                guard availableIDs.contains(inputID) else {
+                    throw CoreMLStepSequenceError.inputNotAvailable(
+                        stepID: step.id,
+                        inputID: inputID
+                    )
+                }
             }
+            availableIDs.insert(step.id)
             switch step.supply {
             case .runner:
                 break
