@@ -274,20 +274,24 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         guard let cgImage = getCGImage(from: image) else {
             throw OCRError.invalidImage
         }
-        return try await sequence.execute(image: cgImage) { [self] mode, _ in
-            guard mode != .step else {
-                throw CoreMLStepSequenceError.invalidFillMode
-            }
-            return try await processImage(
-                image,
-                context: context,
-                strategy: OCRStrategy(
-                    supportedTextTypes: context.visionStrategySupportedTextTypes,
-                    supportedLanguages: [context.language],
-                    processingMode: mode
+        return try await sequence.execute(
+            image: cgImage,
+            fillFromMode: { [self] mode, _ in
+                guard mode != .step else {
+                    throw CoreMLStepSequenceError.invalidFillMode
+                }
+                return try await processImage(
+                    image,
+                    context: context,
+                    strategy: OCRStrategy(
+                        supportedTextTypes: context.visionStrategySupportedTextTypes,
+                        supportedLanguages: [context.language],
+                        processingMode: mode
+                    )
                 )
-            )
-        }
+            },
+            attemptDetail: context.attemptDetail
+        )
     }
 
     private func processSevenSegmentStructured(
