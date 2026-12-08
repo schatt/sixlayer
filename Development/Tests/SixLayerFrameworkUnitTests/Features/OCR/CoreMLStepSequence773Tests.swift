@@ -459,7 +459,11 @@ struct CoreMLStepSequence773Tests {
             ]
         )
         let context = OCRContext(processingMode: .step, stepSequence: sequence)
-        let strategy = OCRStrategy(processingMode: .step)
+        let strategy = OCRStrategy(
+            supportedTextTypes: [.general],
+            supportedLanguages: [.english],
+            processingMode: .step
+        )
 
         let result = try await OCRService().processImage(
             PlatformImage(cgImage: testImage()),
