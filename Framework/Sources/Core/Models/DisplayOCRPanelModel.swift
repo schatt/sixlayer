@@ -33,6 +33,11 @@ public enum DisplayOCRPanelModelLoadOutcome: Sendable {
     case failed(DisplayOCRPanelModelLoadError)
 }
 
+/// Why a locator-backed Core ML step could not produce its declared panel artifact.
+public enum DisplayOCRPanelStepError: Error, Equatable, Sendable {
+    case panelNotFound
+}
+
 /// mtime + size of a model source file. Cache key so a retrain to the same
 /// path is not served from a stale compiled model (#724).
 struct DisplayOCRModelSourceFingerprint: Equatable, Sendable {
@@ -55,6 +60,29 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
 
     public func panelRegion(in image: CGImage) -> CGRect? {
         region(image)
+    }
+
+    /// Runner supply for using this locator in a client-defined Core ML step sequence.
+    public var coreMLStepSupply: CoreMLStepSupply {
+        let locator = self
+        return .runner { input in
+            try input.checkCancellation()
+            guard locator.panelRegion(in: input.image) != nil else {
+                throw DisplayOCRPanelStepError.panelNotFound
+            }
+            return .panelRect(DisplayOCRNormalizedBox(x: 0, y: 0, width: 1, height: 1))
+        }
+    }
+
+    /// A panel-slot step backed by this locator.
+    public func coreMLStep(id: String, name: String) -> CoreMLStep {
+        CoreMLStep(
+            id: id,
+            name: name,
+            supply: coreMLStepSupply,
+            outputType: .panelRect,
+            outputRole: .decodeSlot(.panelRegion)
+        )
     }
 
     /// Minimum fraction of a region that must lie inside the frame (#724 pixels).
