@@ -28,6 +28,17 @@ public struct CoreMLArtifactTypeID: RawRepresentable, Hashable, Sendable {
     public static let ocrResult = Self(rawValue: "ocrResult")
 }
 
+/// A typed edge from one prior step's output to a consuming step.
+public struct CoreMLStepInputReference: Hashable, Sendable {
+    public let stepID: String
+    public let type: CoreMLArtifactTypeID
+
+    public init(_ stepID: String, type: CoreMLArtifactTypeID) {
+        self.stepID = stepID
+        self.type = type
+    }
+}
+
 /// Named destination in the accumulating OCR result.
 public struct CoreMLDecodeSlotID: RawRepresentable, Hashable, Sendable {
     public let rawValue: String
@@ -132,7 +143,7 @@ public struct CoreMLStep: @unchecked Sendable {
     public let supply: CoreMLStepSupply
     public let kind: CoreMLStepKindID?
     public let outputType: CoreMLArtifactTypeID
-    public let inputs: [String]
+    public let inputs: [CoreMLStepInputReference]
     public let outputRole: CoreMLStepOutputRole
 
     public init(
@@ -141,7 +152,7 @@ public struct CoreMLStep: @unchecked Sendable {
         supply: CoreMLStepSupply,
         kind: CoreMLStepKindID? = nil,
         outputType: CoreMLArtifactTypeID,
-        inputs: [String] = [],
+        inputs: [CoreMLStepInputReference] = [],
         outputRole: CoreMLStepOutputRole
     ) {
         self.id = id
@@ -164,9 +175,21 @@ public enum CoreMLStepSequenceError: Error, Equatable, Sendable {
     case duplicateInputID(stepID: String, inputID: String)
     case inputNotAvailable(stepID: String, inputID: String)
     case unknownArtifactType(CoreMLArtifactTypeID)
+    case inputTypeMismatch(
+        stepID: String,
+        inputID: String,
+        expected: CoreMLArtifactTypeID,
+        actual: CoreMLArtifactTypeID
+    )
     case outputTypeMismatch(stepID: String, expected: CoreMLArtifactTypeID, actual: CoreMLArtifactTypeID)
     case modelKindRequired(stepID: String)
     case unsupportedModelKind(CoreMLStepKindID)
+    case modelKindOutputTypeMismatch(
+        stepID: String,
+        kind: CoreMLStepKindID,
+        expected: CoreMLArtifactTypeID,
+        actual: CoreMLArtifactTypeID
+    )
     case modelLoadFailed(stepID: String)
     case incomplete
     case invalidFillMode
@@ -208,8 +231,8 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             do {
                 let declaredInputs = step.inputs.reduce(
                     into: [String: CoreMLStepArtifact]()
-                ) { inputs, inputID in
-                    inputs[inputID] = artifacts[inputID]
+                ) { inputs, reference in
+                    inputs[reference.stepID] = artifacts[reference.stepID]
                 }
                 let artifact = try await runner(
                     CoreMLStepInput(image: image, artifacts: declaredInputs)
@@ -328,17 +351,17 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                 throw CoreMLStepSequenceError.unknownArtifactType(step.outputType)
             }
             var declaredInputIDs: Set<String> = []
-            for inputID in step.inputs {
-                guard declaredInputIDs.insert(inputID).inserted else {
+            for input in step.inputs {
+                guard declaredInputIDs.insert(input.stepID).inserted else {
                     throw CoreMLStepSequenceError.duplicateInputID(
                         stepID: step.id,
-                        inputID: inputID
+                        inputID: input.stepID
                     )
                 }
-                guard availableIDs.contains(inputID) else {
+                guard availableIDs.contains(input.stepID) else {
                     throw CoreMLStepSequenceError.inputNotAvailable(
                         stepID: step.id,
-                        inputID: inputID
+                        inputID: input.stepID
                     )
                 }
             }
