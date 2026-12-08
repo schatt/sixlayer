@@ -123,6 +123,7 @@ struct CoreMLStepSequence773Tests {
         #expect(result.extractedText == "222")
         #expect(result.attempts.map(\.id) == ["step:first", "step:second"])
         #expect(result.attempts.map(\.chosen) == [true, true])
+        #expect(result.stepSlotProvenance[.segmentText] == "step:second")
     }
 
     @Test func explicitFillModeIsVisibleAndDoesNotBecomeAStepOnlyWin() async throws {
@@ -193,6 +194,57 @@ struct CoreMLStepSequence773Tests {
         #expect(await trace.values == ["cancel"])
         #expect(result.attempts.map(\.id) == ["step:cancel"])
         #expect(result.attempts.first?.outcome == .cancelled)
+    }
+
+    @Test func modelURLSupplyFailsClosedWhenItCannotNormalizeToARunner() async throws {
+        let missingURL = URL(
+            fileURLWithPath: "/tmp/sixlayer-missing-step-model-\(UUID().uuidString).mlmodel"
+        )
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "read",
+                    name: "Read",
+                    supply: .url(missingURL),
+                    kind: .text,
+                    outputType: .ocrText,
+                    outputRole: .decodeSlot(.segmentText)
+                )
+            ]
+        )
+
+        await #expect(throws: CoreMLStepSequenceError.modelLoadFailed(stepID: "read")) {
+            try await sequence.execute(image: testImage())
+        }
+    }
+
+    @Test func ocrServiceRequiresASequenceForStepMode() async throws {
+        let image = PlatformImage(cgImage: try testImage())
+        let context = OCRContext(processingMode: .step)
+        let strategy = OCRStrategy(processingMode: .step)
+
+        await #expect(throws: CoreMLStepSequenceError.missingSequence) {
+            try await OCRService().processImage(image, context: context, strategy: strategy)
+        }
+    }
+
+    @Test func ocrServiceRunsTheContextSequenceForStepMode() async throws {
+        let sequence = CoreMLStepSequence(
+            steps: [textStep(id: "read", value: "54.32")]
+        )
+        let image = PlatformImage(cgImage: try testImage())
+        let context = OCRContext(processingMode: .step, stepSequence: sequence)
+        let strategy = OCRStrategy(processingMode: .step)
+
+        let result = try await OCRService().processImage(
+            image,
+            context: context,
+            strategy: strategy
+        )
+
+        #expect(result.extractedText == "54.32")
+        #expect(result.attempts.map(\.id) == ["step:read"])
+        #expect(result.stepSlotProvenance[.segmentText] == "step:read")
     }
 
     private func textStep(id: String, value: String) -> CoreMLStep {
