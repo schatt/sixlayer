@@ -35,27 +35,29 @@ enum AppOCRStepError: Error {
     case panelCropFailed
 }
 
+let panelStep = CoreMLStep(
+    id: "panel",
+    name: "Locate digit panel",
+    supply: .runner { input in
+        try input.checkCancellation()
+        guard let rect = SevenSegmentOCR.digitPanelRegion(in: input.image) else {
+            throw AppOCRStepError.panelNotFound
+        }
+        return .panelRect(
+            DisplayOCRNormalizedBox(
+                pixelRect: rect,
+                imageWidth: input.image.width,
+                imageHeight: input.image.height
+            )
+        )
+    },
+    outputType: .panelRect,
+    outputRole: .decodeSlot(.panelRegion)
+)
+
 let ssocrSequence = CoreMLStepSequence(
     steps: [
-        CoreMLStep(
-            id: "panel",
-            name: "Locate digit panel",
-            supply: .runner { input in
-                try input.checkCancellation()
-                guard let rect = SevenSegmentOCR.digitPanelRegion(in: input.image) else {
-                    throw AppOCRStepError.panelNotFound
-                }
-                return .panelRect(
-                    DisplayOCRNormalizedBox(
-                        pixelRect: rect,
-                        imageWidth: input.image.width,
-                        imageHeight: input.image.height
-                    )
-                )
-            },
-            outputType: .panelRect,
-            outputRole: .decodeSlot(.panelRegion)
-        ),
+        panelStep,
         CoreMLStep(
             id: "read",
             name: "Read seven-segment digits",
@@ -65,10 +67,10 @@ let ssocrSequence = CoreMLStepSequence(
                     throw AppOCRStepError.panelArtifactMissing
                 }
                 let cropRect = CGRect(
-                    x: panel.x * Double(input.image.width),
-                    y: panel.y * Double(input.image.height),
-                    width: panel.width * Double(input.image.width),
-                    height: panel.height * Double(input.image.height)
+                    x: CGFloat(panel.x) * CGFloat(input.image.width),
+                    y: CGFloat(panel.y) * CGFloat(input.image.height),
+                    width: CGFloat(panel.width) * CGFloat(input.image.width),
+                    height: CGFloat(panel.height) * CGFloat(input.image.height)
                 ).integral
                 guard let crop = input.image.cropping(to: cropRect) else {
                     throw AppOCRStepError.panelCropFailed
@@ -165,7 +167,7 @@ artifact. Add independent contributors in the same way:
 ```swift
 let multiStepSequence = CoreMLStepSequence(
     steps: [
-        panelStep, // the runner-backed "panel" step from the ssocr example
+        panelStep, // copy the complete runner-backed definition above
         CoreMLStep(
             id: "read",
             name: "Read panel",
