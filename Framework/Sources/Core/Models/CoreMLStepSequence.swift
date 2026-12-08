@@ -205,8 +205,13 @@ public struct CoreMLStepSequence: @unchecked Sendable {
 
             let started = ContinuousClock.now
             do {
+                let declaredInputs = Dictionary(
+                    uniqueKeysWithValues: step.inputs.compactMap { inputID in
+                        artifacts[inputID].map { (inputID, $0) }
+                    }
+                )
                 let artifact = try await runner(
-                    CoreMLStepInput(image: image, artifacts: artifacts)
+                    CoreMLStepInput(image: image, artifacts: declaredInputs)
                 )
                 let duration = started.duration(to: .now).timeInterval
                 if Task.isCancelled {
@@ -398,7 +403,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         let model = SendableMLModel(model)
         return { input in
             try input.checkCancellation()
-            let prediction = try prediction(model: model.value, image: input.image)
+            let prediction = try prediction(model: model.value, image: input.modelImage)
             let text = prediction.stringValue(
                 preferredNames: ["extractedText", "text", "recognizedText"]
             )
@@ -720,6 +725,26 @@ private extension OCRResult {
 private extension String {
     var nilIfEmpty: String? {
         isEmpty ? nil : self
+    }
+}
+
+private extension CoreMLStepInput {
+    var modelImage: CGImage {
+        guard let panel = artifacts.values.lazy.compactMap({ artifact -> DisplayOCRNormalizedBox? in
+            guard case .panelRect(let value) = artifact else { return nil }
+            return value
+        }).first else {
+            return image
+        }
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        let rect = CGRect(
+            x: CGFloat(panel.x) * width,
+            y: CGFloat(panel.y) * height,
+            width: CGFloat(panel.width) * width,
+            height: CGFloat(panel.height) * height
+        ).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        return image.cropping(to: rect) ?? image
     }
 }
 
