@@ -6,6 +6,7 @@
 //
 
 import CoreGraphics
+import Foundation
 import Testing
 @testable import SixLayerFramework
 
@@ -221,7 +222,11 @@ struct CoreMLStepSequence773Tests {
     @Test func ocrServiceRequiresASequenceForStepMode() async throws {
         let image = PlatformImage(cgImage: try testImage())
         let context = OCRContext(processingMode: .step)
-        let strategy = OCRStrategy(processingMode: .step)
+        let strategy = OCRStrategy(
+            supportedTextTypes: [.general],
+            supportedLanguages: [.english],
+            processingMode: .step
+        )
 
         await #expect(throws: CoreMLStepSequenceError.missingSequence) {
             try await OCRService().processImage(image, context: context, strategy: strategy)
@@ -234,7 +239,11 @@ struct CoreMLStepSequence773Tests {
         )
         let image = PlatformImage(cgImage: try testImage())
         let context = OCRContext(processingMode: .step, stepSequence: sequence)
-        let strategy = OCRStrategy(processingMode: .step)
+        let strategy = OCRStrategy(
+            supportedTextTypes: [.general],
+            supportedLanguages: [.english],
+            processingMode: .step
+        )
 
         let result = try await OCRService().processImage(
             image,
@@ -243,7 +252,7 @@ struct CoreMLStepSequence773Tests {
         )
 
         #expect(result.extractedText == "54.32")
-        #expect(result.attempts.map(\.id) == ["step:read"])
+        #expect(result.attempts.map { $0.id } == ["step:read"])
         #expect(result.stepSlotProvenance[.segmentText] == "step:read")
     }
 
