@@ -67,10 +67,22 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         let locator = self
         return .runner { input in
             try input.checkCancellation()
-            guard locator.panelRegion(in: input.image) != nil else {
+            guard let located = locator.panelRegion(in: input.image),
+                  let panel = DisplayOCRPanelLocator.usableRegion(
+                    located,
+                    imageWidth: input.image.width,
+                    imageHeight: input.image.height
+                  )
+            else {
                 throw DisplayOCRPanelStepError.panelNotFound
             }
-            return .panelRect(DisplayOCRNormalizedBox(x: 0, y: 0, width: 1, height: 1))
+            return .panelRect(
+                DisplayOCRNormalizedBox(
+                    pixelRect: panel,
+                    imageWidth: input.image.width,
+                    imageHeight: input.image.height
+                )
+            )
         }
     }
 
