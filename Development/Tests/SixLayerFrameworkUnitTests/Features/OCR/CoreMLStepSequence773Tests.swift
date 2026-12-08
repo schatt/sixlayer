@@ -375,6 +375,105 @@ struct CoreMLStepSequence773Tests {
         #expect(result.stepSlotProvenance[.color] == "step:step-7")
     }
 
+    @Test func ocrServiceMaterializesACompleteMultiSlotPumpRecipe() async throws {
+        let panel = DisplayOCRNormalizedBox(x: 0.1, y: 0.2, width: 0.7, height: 0.4)
+        let pumpFields = CoreMLDecodeSlotID(rawValue: "pumpFields")
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "panel",
+                    name: "Panel",
+                    supply: .runner { _ in .panelRect(panel) },
+                    outputType: .panelRect,
+                    outputRole: .decodeSlot(.panelRegion)
+                ),
+                CoreMLStep(
+                    id: "read",
+                    name: "Read",
+                    supply: .runner { input in
+                        #expect(input.artifacts["panel"]?.type == .panelRect)
+                        return .text("10.000 3.499 34.99", confidence: 0.94)
+                    },
+                    outputType: .ocrText,
+                    inputs: [.init("panel", type: .panelRect)],
+                    outputRole: .decodeSlot(.segmentText)
+                ),
+                CoreMLStep(
+                    id: "fields",
+                    name: "Pump fields",
+                    supply: .runner { input in
+                        #expect(input.artifacts["read"]?.type == .ocrText)
+                        return .structuredData(
+                            [
+                                "quantity": "10.000",
+                                "unitPrice": "3.499",
+                                "total": "34.99"
+                            ],
+                            confidence: 0.91
+                        )
+                    },
+                    outputType: .structuredData,
+                    inputs: [.init("read", type: .ocrText)],
+                    outputRole: .decodeSlot(pumpFields)
+                )
+            ]
+        )
+        let context = OCRContext(processingMode: .step, stepSequence: sequence)
+        let image = PlatformImage(cgImage: try testImage())
+
+        let result = try await OCRService().processStructuredExtraction(image, context: context)
+
+        #expect(result.extractedText == "10.000 3.499 34.99")
+        #expect(
+            result.structuredData == [
+                "quantity": "10.000",
+                "unitPrice": "3.499",
+                "total": "34.99"
+            ]
+        )
+        #expect(result.chosenPanelRect == panel)
+        #expect(result.stepSlotProvenance[.panelRegion] == "step:panel")
+        #expect(result.stepSlotProvenance[.segmentText] == "step:read")
+        #expect(result.stepSlotProvenance[pumpFields] == "step:fields")
+        #expect(result.outcome == .success)
+    }
+
+    @Test func fullResultStepAndPeerModesRemainSelectable() async throws {
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "full",
+                    name: "Full pump OCR",
+                    supply: .runner { _ in
+                        .ocrResult(
+                            OCRResult(
+                                extractedText: "34.99",
+                                confidence: 0.96,
+                                structuredData: ["total": "34.99"]
+                            )
+                        )
+                    },
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                )
+            ]
+        )
+        let context = OCRContext(processingMode: .step, stepSequence: sequence)
+        let strategy = OCRStrategy(processingMode: .step)
+
+        let result = try await OCRService().processImage(
+            PlatformImage(cgImage: testImage()),
+            context: context,
+            strategy: strategy
+        )
+
+        #expect(result.extractedText == "34.99")
+        #expect(result.structuredData == ["total": "34.99"])
+        #expect([.fast, .standard, .accurate, .neural, .ssocr, .step].allSatisfy {
+            OCRProcessingMode.allCases.contains($0)
+        })
+    }
+
     @Test func ocrServiceRequiresASequenceForStepMode() async throws {
         let image = PlatformImage(cgImage: try testImage())
         let context = OCRContext(processingMode: .step)
