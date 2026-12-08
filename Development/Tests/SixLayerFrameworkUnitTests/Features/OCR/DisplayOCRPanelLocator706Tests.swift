@@ -287,6 +287,44 @@ struct DisplayOCRPanelLocator706Tests {
         #expect(DisplayOCRPanelLocator.coreML(modelAt: corrupt) == nil)
     }
 
+    @Test func locatorStepWritesNormalizedSharedPanelSlotWithProvenance() async throws {
+        let locator = DisplayOCRPanelLocator { _ in
+            CGRect(x: 20, y: 10, width: 100, height: 40)
+        }
+        let sequence = CoreMLStepSequence(
+            steps: [locator.coreMLStep(id: "panel", name: "Panel")]
+        )
+
+        let result = try await sequence.execute(image: testImage(width: 200, height: 100))
+
+        #expect(
+            result.chosenPanelRect
+                == DisplayOCRNormalizedBox(x: 0.1, y: 0.1, width: 0.5, height: 0.4)
+        )
+        #expect(result.stepArtifacts[.panelRegion]?.type == .panelRect)
+        #expect(result.stepSlotProvenance[.panelRegion] == "step:panel")
+        #expect(result.attempts.map(\.id) == ["step:panel"])
+        #expect(result.attempts.first?.chosen == true)
+    }
+
+    @Test func locatorStepReportsMissingPanelAsExplicitFailure() async throws {
+        let locator = DisplayOCRPanelLocator { _ in nil }
+        let sequence = CoreMLStepSequence(
+            steps: [locator.coreMLStep(id: "panel", name: "Panel")]
+        )
+
+        let result = try await sequence.execute(image: testImage(width: 20, height: 10))
+
+        #expect(result.outcome == .inputFailed)
+        #expect(result.chosenPanelRect == nil)
+        #expect(result.attempts.map(\.id) == ["step:panel"])
+        guard case .failed(let reason) = result.attempts.first?.outcome else {
+            Issue.record("missing panel must be an explicit failed step")
+            return
+        }
+        #expect(reason.contains("panelNotFound"))
+    }
+
     #if canImport(CoreML) && canImport(Vision) && !os(watchOS)
     @Test func compiledCacheMissesAfterSourceFingerprintChanges() throws {
         DisplayOCRPanelLocator.resetCompiledModelCacheForTesting()
@@ -326,4 +364,20 @@ struct DisplayOCRPanelLocator706Tests {
         #expect(DisplayOCRPanelLocator.coreML(modelAt: url) == nil)
     }
     #endif
+
+    private func testImage(width: Int, height: Int) throws -> CGImage {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        return try #require(context.makeImage())
+    }
 }
