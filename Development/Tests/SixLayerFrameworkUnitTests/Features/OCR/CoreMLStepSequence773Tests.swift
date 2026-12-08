@@ -269,6 +269,61 @@ struct CoreMLStepSequence773Tests {
         }
     }
 
+    @Test func unknownModelKindFailsClosedBeforeLoadingModelBytes() async throws {
+        let unknownKind = CoreMLStepKindID(rawValue: "client-invented-without-adapter")
+        let missingURL = URL(
+            fileURLWithPath: "/tmp/sixlayer-missing-step-model-\(UUID().uuidString).mlmodel"
+        )
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "unknown",
+                    name: "Unknown adapter",
+                    supply: .url(missingURL),
+                    kind: unknownKind,
+                    outputType: .ocrText,
+                    outputRole: .decodeSlot(.segmentText)
+                )
+            ]
+        )
+
+        await #expect(throws: CoreMLStepSequenceError.unsupportedModelKind(unknownKind)) {
+            try await sequence.execute(image: testImage())
+        }
+    }
+
+    @Test func sevenStepTypedArtifactChainExecutesInArrayOrder() async throws {
+        let trace = StepTrace()
+        let steps = (1...7).map { index in
+            let id = "step-\(index)"
+            let priorID = index == 1 ? nil : "step-\(index - 1)"
+            return CoreMLStep(
+                id: id,
+                name: "Step \(index)",
+                supply: .runner { input in
+                    await trace.record(id)
+                    if let priorID {
+                        #expect(input.artifacts.keys.sorted() == [priorID])
+                        #expect(input.artifacts[priorID]?.type == .structuredData)
+                    } else {
+                        #expect(input.artifacts.isEmpty)
+                    }
+                    return .structuredData(["index": "\(index)"], confidence: 1)
+                },
+                outputType: .structuredData,
+                inputs: priorID.map { [$0] } ?? [],
+                outputRole: index == 7 ? .decodeSlot(.color) : .feedForward
+            )
+        }
+        let sequence = CoreMLStepSequence(steps: steps, whenIncomplete: .none)
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(await trace.values == (1...7).map { "step-\($0)" })
+        #expect(result.attempts.map(\.id) == (1...7).map { "step:step-\($0)" })
+        #expect(result.stepSlotProvenance[.color] == "step:step-7")
+    }
+
     @Test func ocrServiceRequiresASequenceForStepMode() async throws {
         let image = PlatformImage(cgImage: try testImage())
         let context = OCRContext(processingMode: .step)
