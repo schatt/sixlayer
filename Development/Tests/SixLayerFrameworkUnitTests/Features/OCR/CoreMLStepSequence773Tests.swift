@@ -57,7 +57,7 @@ struct CoreMLStepSequence773Tests {
             name: "First",
             supply: .runner { _ in .text("x", confidence: 1) },
             outputType: .ocrText,
-            inputs: ["later"],
+            inputs: [.init("later", type: .ocrText)],
             outputRole: .feedForward
         )
         await #expect(throws: CoreMLStepSequenceError.inputNotAvailable(stepID: "first", inputID: "later")) {
@@ -69,7 +69,7 @@ struct CoreMLStepSequence773Tests {
             name: "Self",
             supply: .runner { _ in .text("x", confidence: 1) },
             outputType: .ocrText,
-            inputs: ["self"],
+            inputs: [.init("self", type: .ocrText)],
             outputRole: .feedForward
         )
         await #expect(throws: CoreMLStepSequenceError.inputNotAvailable(stepID: "self", inputID: "self")) {
@@ -81,11 +81,33 @@ struct CoreMLStepSequence773Tests {
             name: "Consumer",
             supply: .runner { _ in .text("x", confidence: 1) },
             outputType: .ocrText,
-            inputs: ["same", "same"],
+            inputs: [
+                .init("same", type: .ocrText),
+                .init("same", type: .ocrText)
+            ],
             outputRole: .decodeSlot(.segmentText)
         )
         await #expect(throws: CoreMLStepSequenceError.duplicateInputID(stepID: "consumer", inputID: "same")) {
             try await CoreMLStepSequence(steps: [duplicate, consumer]).execute(image: image)
+        }
+
+        let wrongInputType = CoreMLStep(
+            id: "wrong-type",
+            name: "Wrong type",
+            supply: .runner { _ in .text("x", confidence: 1) },
+            outputType: .ocrText,
+            inputs: [.init("same", type: .structuredData)],
+            outputRole: .decodeSlot(.segmentText)
+        )
+        await #expect(
+            throws: CoreMLStepSequenceError.inputTypeMismatch(
+                stepID: "wrong-type",
+                inputID: "same",
+                expected: .structuredData,
+                actual: .ocrText
+            )
+        ) {
+            try await CoreMLStepSequence(steps: [duplicate, wrongInputType]).execute(image: image)
         }
     }
 
@@ -119,7 +141,7 @@ struct CoreMLStepSequence773Tests {
                         )
                     },
                     outputType: .ocrResult,
-                    inputs: ["panel"],
+                    inputs: [.init("panel", type: .panelRect)],
                     outputRole: .ocrResultMerge
                 )
             ]
@@ -292,6 +314,35 @@ struct CoreMLStepSequence773Tests {
         }
     }
 
+    @Test func builtInModelKindRejectsAnIncompatibleCatalogOutputBeforeLoading() async throws {
+        let missingURL = URL(
+            fileURLWithPath: "/tmp/sixlayer-missing-step-model-\(UUID().uuidString).mlmodel"
+        )
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "wrong-output",
+                    name: "Wrong output",
+                    supply: .url(missingURL),
+                    kind: .text,
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                )
+            ]
+        )
+
+        await #expect(
+            throws: CoreMLStepSequenceError.modelKindOutputTypeMismatch(
+                stepID: "wrong-output",
+                kind: .text,
+                expected: .ocrText,
+                actual: .ocrResult
+            )
+        ) {
+            try await sequence.execute(image: testImage())
+        }
+    }
+
     @Test func sevenStepTypedArtifactChainExecutesInArrayOrder() async throws {
         let trace = StepTrace()
         let steps = (1...7).map { index in
@@ -311,7 +362,7 @@ struct CoreMLStepSequence773Tests {
                     return .structuredData(["index": "\(index)"], confidence: 1)
                 },
                 outputType: .structuredData,
-                inputs: priorID.map { [$0] } ?? [],
+                inputs: priorID.map { [.init($0, type: .structuredData)] } ?? [],
                 outputRole: index == 7 ? .decodeSlot(.color) : .feedForward
             )
         }
