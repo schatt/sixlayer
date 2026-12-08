@@ -532,6 +532,158 @@ struct CoreMLStepSequence773Tests {
         #expect(result.stepSlotProvenance[.segmentText] == "step:read")
     }
 
+    @Test func ocrResultMergePreservesExplicitFailureOutcomes() async throws {
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "failed-read",
+                    name: "Failed read",
+                    supply: .runner { _ in
+                        .ocrResult(
+                            OCRResult(
+                                extractedText: "",
+                                confidence: 0,
+                                outcome: .inputFailed
+                            )
+                        )
+                    },
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                ),
+                CoreMLStep(
+                    id: "later-success",
+                    name: "Later success",
+                    supply: .runner { _ in
+                        .ocrResult(
+                            OCRResult(extractedText: "12.34", confidence: 0.9)
+                        )
+                    },
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                )
+            ]
+        )
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(result.outcome == .inputFailed)
+        #expect(result.extractedText == "12.34")
+    }
+
+    @Test func cancellationDuringFillKeepsCancelledOutcome() async throws {
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "panel",
+                    name: "Panel",
+                    supply: .runner { _ in
+                        .panelRect(
+                            DisplayOCRNormalizedBox(x: 0.1, y: 0.1, width: 0.5, height: 0.4)
+                        )
+                    },
+                    outputType: .panelRect,
+                    outputRole: .decodeSlot(.panelRegion)
+                )
+            ],
+            whenIncomplete: .fillFromMode(.ssocr)
+        )
+
+        let result = try await sequence.execute(image: testImage()) { _, _ in
+            OCRResult(extractedText: "", confidence: 0, outcome: .cancelled)
+        }
+
+        #expect(result.outcome == .cancelled)
+        #expect(result.attempts.map(\.id).contains("fill:ssocr"))
+    }
+
+    @Test func fillMissingDoesNotReplaceKeptTextBoundingBoxes() async throws {
+        let stepBoxes = [CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.1)]
+        let fillBoxes = [CGRect(x: 0.8, y: 0.8, width: 0.1, height: 0.1)]
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "read",
+                    name: "Read",
+                    supply: .runner { _ in
+                        .ocrResult(
+                            OCRResult(
+                                extractedText: "10.000",
+                                confidence: 0.9,
+                                boundingBoxes: stepBoxes
+                            )
+                        )
+                    },
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                )
+            ],
+            whenIncomplete: .fillFromMode(.ssocr)
+        )
+
+        let result = try await sequence.execute(image: testImage()) { _, _ in
+            OCRResult(
+                extractedText: "peer",
+                confidence: 0.5,
+                boundingBoxes: fillBoxes,
+                recognizedTexts: [
+                    OCRRecognizedText(
+                        text: "TOTAL",
+                        boundingBox: CGRect(x: 0, y: 0, width: 0.2, height: 0.1),
+                        confidence: 0.7
+                    )
+                ]
+            )
+        }
+
+        #expect(result.extractedText == "10.000")
+        #expect(result.boundingBoxes == stepBoxes)
+        #expect(result.recognizedTexts.map(\.text) == ["TOTAL"])
+        #expect(result.stepSlotProvenance[.printedLabels] == "fill:ssocr")
+    }
+
+    @Test func summaryAttemptDetailOmitsHeavyStepAttemptFields() async throws {
+        let boxes = [CGRect(x: 0.2, y: 0.3, width: 0.4, height: 0.1)]
+        let sequence = CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: "read",
+                    name: "Read",
+                    supply: .runner { _ in
+                        .ocrResult(
+                            OCRResult(
+                                extractedText: "34.99",
+                                confidence: 0.95,
+                                boundingBoxes: boxes,
+                                structuredData: ["total": "34.99"],
+                                recognizedTexts: [
+                                    OCRRecognizedText(
+                                        text: "TOTAL",
+                                        boundingBox: CGRect(x: 0, y: 0, width: 0.1, height: 0.1),
+                                        confidence: 0.8
+                                    )
+                                ]
+                            )
+                        )
+                    },
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                )
+            ]
+        )
+
+        let result = try await sequence.execute(
+            image: testImage(),
+            attemptDetail: .summary
+        )
+
+        #expect(result.extractedText == "34.99")
+        #expect(result.attempts.count == 1)
+        #expect(result.attempts[0].boundingBoxes.isEmpty)
+        #expect(result.attempts[0].structuredData.isEmpty)
+        #expect(result.attempts[0].recognizedTexts.isEmpty)
+        #expect(result.attempts[0].text == "34.99")
+    }
+
     private func textStep(id: String, value: String) -> CoreMLStep {
         CoreMLStep(
             id: id,
