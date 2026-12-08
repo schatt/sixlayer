@@ -478,6 +478,23 @@ struct CoreMLStepSequence773Tests {
         })
     }
 
+    @Test func laterStructuredSlotWriteWinsAcrossInterleavedSlots() async throws {
+        let firstSlot = CoreMLDecodeSlotID(rawValue: "first")
+        let secondSlot = CoreMLDecodeSlotID(rawValue: "second")
+        let sequence = CoreMLStepSequence(
+            steps: [
+                structuredStep(id: "first-1", value: "first", slot: firstSlot),
+                structuredStep(id: "second", value: "second", slot: secondSlot),
+                structuredStep(id: "first-2", value: "latest", slot: firstSlot)
+            ]
+        )
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(result.structuredData["shared"] == "latest")
+        #expect(result.stepSlotProvenance[firstSlot] == "step:first-2")
+    }
+
     @Test func ocrServiceRequiresASequenceForStepMode() async throws {
         let image = PlatformImage(cgImage: try testImage())
         let context = OCRContext(processingMode: .step)
@@ -522,6 +539,22 @@ struct CoreMLStepSequence773Tests {
             supply: .runner { _ in .text(value, confidence: 0.8) },
             outputType: .ocrText,
             outputRole: .decodeSlot(.segmentText)
+        )
+    }
+
+    private func structuredStep(
+        id: String,
+        value: String,
+        slot: CoreMLDecodeSlotID
+    ) -> CoreMLStep {
+        CoreMLStep(
+            id: id,
+            name: id.capitalized,
+            supply: .runner { _ in
+                .structuredData(["shared": value], confidence: 1)
+            },
+            outputType: .structuredData,
+            outputRole: .decodeSlot(slot)
         )
     }
 
