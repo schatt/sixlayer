@@ -159,7 +159,9 @@ struct CoreMLStepSequence773Tests {
                     name: "Cancel",
                     supply: .runner { _ in
                         await trace.record("cancel")
-                        withUnsafeCurrentTask { $0?.cancel() }
+                        while !Task.isCancelled {
+                            await Task.yield()
+                        }
                         return .text("unused", confidence: 1)
                     },
                     outputType: .ocrText,
@@ -178,7 +180,14 @@ struct CoreMLStepSequence773Tests {
             ]
         )
 
-        let result = try await sequence.execute(image: testImage())
+        let task = Task {
+            try await sequence.execute(image: testImage())
+        }
+        while await trace.values.isEmpty {
+            await Task.yield()
+        }
+        task.cancel()
+        let result = try await task.value
 
         #expect(result.outcome == .cancelled)
         #expect(await trace.values == ["cancel"])
