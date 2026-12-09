@@ -6,8 +6,6 @@
 //  shared Codable CoreML recipe schema. Does not ship Codable recipe types or
 //  a loader — on-disk manifests remain client-owned until adoption is justified.
 //
-//  Deliberately incorrect stub for TDD red (#792); corrected in green.
-//
 
 import Foundation
 
@@ -32,18 +30,18 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
         case skipUnknown
     }
 
-    /// WRONG for red: treat a single client as enough justification.
+    /// Shared schema is justified only when multiple clients need compatible persistence.
     public static func isSharedSchemaJustified(
         clientsNeedingCompatiblePersistence: Int
     ) -> Bool {
-        clientsNeedingCompatiblePersistence >= 1
+        clientsNeedingCompatiblePersistence >= minimumCompatiblePersistenceClientCount
     }
 
-    /// WRONG for red: skip unknowns instead of failing closed.
-    public static let unknownKindPolicy: UnknownIdentifierPolicy = .skipUnknown
+    /// Match runtime fail-closed behavior for unknown model kinds.
+    public static let unknownKindPolicy: UnknownIdentifierPolicy = .failClosed
 
-    /// WRONG for red: skip unknowns instead of failing closed.
-    public static let unknownArtifactTypePolicy: UnknownIdentifierPolicy = .skipUnknown
+    /// Match runtime fail-closed behavior for unknown artifact types.
+    public static let unknownArtifactTypePolicy: UnknownIdentifierPolicy = .failClosed
 
     public enum PersistableSupplyProbe: String, Sendable, Equatable {
         case modelURL
@@ -51,22 +49,22 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
         case runner
     }
 
-    /// WRONG for red: claim every supply can be persisted.
+    /// Runners and in-memory `MLModel` values cannot appear in a shared on-disk schema.
     public static func canPersistSupply(_ supply: PersistableSupplyProbe) -> Bool {
-        true
+        supply == .modelURL
     }
 
-    /// WRONG for red: accept any non-negative version.
+    /// Readers reject schema versions outside the supported range.
     public static func acceptsSchemaVersion(
         fileVersion: Int,
         readerSupports: ClosedRange<Int>
     ) -> Bool {
-        fileVersion >= 0
+        readerSupports.contains(fileVersion)
     }
 
-    /// WRONG for red: never require migration.
+    /// Crossing schema versions requires an explicit migration path (no silent reinterpretation).
     public static func requiresExplicitMigration(from: Int, to: Int) -> Bool {
-        false
+        from != to
     }
 
     public enum ModelPathError: Error, Equatable, Sendable {
@@ -75,18 +73,27 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
         case escapedRecipeRoot
     }
 
-    /// WRONG for red: resolve with URL appending and allow escapes / absolute paths.
+    /// Resolve a recipe-relative model path; reject absolute paths and `..` escapes.
     public static func resolveModelURL(
         relativePath: String,
         recipeBaseDirectory: URL
     ) throws -> URL {
         let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        guard !trimmed.isEmpty else {
             throw ModelPathError.emptyPath
         }
-        if trimmed.hasPrefix("/") {
-            return URL(fileURLWithPath: trimmed)
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            throw ModelPathError.absolutePathNotAllowed
         }
-        return recipeBaseDirectory.appendingPathComponent(trimmed)
+
+        let base = recipeBaseDirectory.standardizedFileURL
+        let candidate = base.appendingPathComponent(trimmed).standardizedFileURL
+        let basePath = base.path
+        let candidatePath = candidate.path
+        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+        guard candidatePath == basePath || candidatePath.hasPrefix(prefix) else {
+            throw ModelPathError.escapedRecipeRoot
+        }
+        return candidate
     }
 }
