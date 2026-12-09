@@ -273,7 +273,13 @@ struct CoreMLStepModelAdapterRegistry789Tests {
                 resolveModel: { _ in .probe }
             )
         }
-        await gate.waitUntilEntered()
+        let entered = await gate.waitUntilEntered(timeoutNanoseconds: 2_000_000_000)
+        #expect(entered, "Registered adapter must run so cancellation can be observed inside it")
+        guard entered else {
+            task.cancel()
+            _ = try? await task.value
+            return
+        }
         task.cancel()
         await gate.allowAdapterToProceed()
         let result = try await task.value
@@ -305,10 +311,15 @@ private actor CancellationGate {
         entered = true
     }
 
-    func waitUntilEntered() async {
+    func waitUntilEntered(timeoutNanoseconds: UInt64) async -> Bool {
+        let deadline = ContinuousClock.now + .nanoseconds(Int64(timeoutNanoseconds))
         while !entered {
+            if ContinuousClock.now >= deadline {
+                return false
+            }
             await Task.yield()
         }
+        return true
     }
 
     func allowAdapterToProceed() {
