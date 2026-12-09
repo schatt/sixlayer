@@ -27,6 +27,41 @@ Missing, empty, duplicated, forward-referencing, and type-mismatched sequences
 fail closed. A runner should call `input.checkCancellation()` during long work.
 SixLayer also stops before scheduling the next step after cancellation.
 
+## Execution model (evaluated #794)
+
+V1 stays an **ordered linear** sequence. Array order is both the dependency
+topo-order clients must supply and the runtime schedule. Steps with no mutual
+inputs still run one-at-a-time in that order so attempt IDs, slot provenance,
+cancellation (“stop before the next step”), and fill-after-incomplete stay
+deterministic.
+
+### Measured recipes checked
+
+From the #773 guide and `CoreMLStepSequence773Tests` / `CoreMLStepSequence794Tests`:
+
+| Recipe shape | Graph need? |
+| --- | --- |
+| N=1 full / text / structured result | Chain of length 1 |
+| Panel → digit / field reader | Strict chain (crop depends on panel) |
+| Multi-slot writers (later write wins) | Ordered merge; independent *slots* still share one schedule |
+| Custom artifact → consumer | Chain |
+| Incomplete + `.fillFromMode` | Post-sequence fill, not a mid-graph branch |
+| Client A/B model swap | Two separate sequences, not conditional edges |
+
+No measured client recipe required DAG scheduling, mid-graph conditionals, or
+framework-owned parallel steps. “Independent” contributors in the multi-step
+template (for example printed labels beside a panel reader) remain expressible
+as later array entries; clients who want true concurrency own that outside
+`.step`.
+
+### Recommendation
+
+**Do not pursue** framework DAG / parallel / branching APIs now. Revisit only
+when a measured recipe cannot meet latency or topology constraints with ordered
+linear steps plus client-chosen alternate sequences. If that revisit happens,
+preserve deterministic artifacts, cooperative cancellation, resource limits, and
+honest provenance before any concurrent schedule lands.
+
 ## Typed inter-step I/O
 
 Every input edge names both the prior step and the artifact type the consumer
