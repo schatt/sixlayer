@@ -1377,6 +1377,57 @@ struct OCRSevenSegment576Tests {
         #expect(elapsed < .seconds(30), "elapsed \(elapsed)")
     }
 
+    /// TEMPORARY #708 diagnostic: identifies whether scenario 1 fails before
+    /// or after the localized primary panel is decoded.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
+    )
+    func scenario1PrimaryPanelDecodeDiagnostic() throws {
+        let photo = URL(fileURLWithPath: Self.scenario1Photo)
+        let upright = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: upright)
+        let normalizedRegions = regions.map {
+            DisplayOCRNormalizedBox(
+                pixelRect: $0,
+                imageWidth: upright.width,
+                imageHeight: upright.height
+            )
+        }
+        let regionList = normalizedRegions.enumerated().map { index, box in
+            String(
+                format: "%d:(x:%.6f,y:%.6f,w:%.6f,h:%.6f)",
+                index,
+                box.x,
+                box.y,
+                box.width,
+                box.height
+            )
+        }.joined(separator: ", ")
+        let primaryText = regions.first
+            .flatMap { upright.cropping(to: $0.integral) }
+            .map {
+                SevenSegmentOCR.decode(
+                    cgImage: $0,
+                    deskewMaximumDegrees: 0,
+                    localizeDigitPanel: false
+                ).extractedText
+            } ?? "<missing primary crop>"
+        let full = SevenSegmentOCR.decode(
+            cgImage: upright,
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: true
+        )
+        let diagnostic = "primary-alone [\(primaryText)]; "
+            + "regions(count: \(regions.count)) [\(regionList)]; "
+            + "full [\(full.extractedText)]; "
+            + "chosenPanelRect \(String(describing: full.chosenPanelRect))"
+        print("DIAG708 scenario1 \(diagnostic)")
+        #expect(
+            primaryText.contains("32.88") && primaryText.contains("8.022"),
+            "\(diagnostic)"
+        )
+    }
+
     /// Library photos are multi-megapixel. Panel localization must analyze a
     /// capped long edge and map the rect back (#650).
     ///
