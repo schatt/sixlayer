@@ -4,9 +4,6 @@
 //
 //  Client-registered CoreML step model adapters (#789).
 //
-//  Deliberate-red stub: API surface compiles; persistence and collision rules
-//  are intentionally incomplete until the green implementation.
-//
 
 import Foundation
 
@@ -82,10 +79,26 @@ public enum CoreMLStepModelAdapterRegistryError: Error, Equatable, Sendable {
 }
 
 /// Thread-safe registry mapping client kind IDs to model adapters.
+///
+/// Collision rules:
+/// - Built-in kinds (``.text``, ``.fullOCR``) are reserved and cannot be registered or unregistered.
+/// - A client kind may be registered at most once until ``unregister(kind:)``.
+/// - Concurrent registers of the same kind: exactly one succeeds; others throw ``kindAlreadyRegistered``.
 public final class CoreMLStepModelAdapterRegistry: @unchecked Sendable {
     public static let shared = CoreMLStepModelAdapterRegistry()
 
+    private struct Entry: @unchecked Sendable {
+        let outputType: CoreMLArtifactTypeID
+        let adapt: CoreMLStepModelAdapter
+    }
+
+    private let lock = NSLock()
+    private var entries: [CoreMLStepKindID: Entry] = [:]
+
     public init() {}
+
+    /// Built-in kinds owned by the framework adapters — not overridable by clients.
+    public static let reservedBuiltInKinds: Set<CoreMLStepKindID> = [.text, .fullOCR]
 
     /// Register a client adapter for `kind`. Built-in kinds are reserved.
     public func register(
@@ -93,29 +106,53 @@ public final class CoreMLStepModelAdapterRegistry: @unchecked Sendable {
         outputType: CoreMLArtifactTypeID,
         adapt: @escaping CoreMLStepModelAdapter
     ) throws {
-        _ = kind
-        _ = outputType
-        _ = adapt
-        // Deliberate red: no persistence / collision checks yet.
+        if Self.reservedBuiltInKinds.contains(kind) {
+            throw CoreMLStepModelAdapterRegistryError.reservedBuiltInKind(kind)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard entries[kind] == nil else {
+            throw CoreMLStepModelAdapterRegistryError.kindAlreadyRegistered(kind)
+        }
+        entries[kind] = Entry(outputType: outputType, adapt: adapt)
     }
 
     /// Remove a previously registered client adapter.
     public func unregister(kind: CoreMLStepKindID) throws {
-        _ = kind
-        // Deliberate red: no-op.
+        if Self.reservedBuiltInKinds.contains(kind) {
+            throw CoreMLStepModelAdapterRegistryError.reservedBuiltInKind(kind)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard entries.removeValue(forKey: kind) != nil else {
+            throw CoreMLStepModelAdapterRegistryError.kindNotRegistered(kind)
+        }
     }
 
     public func isRegistered(_ kind: CoreMLStepKindID) -> Bool {
-        _ = kind
-        return false
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[kind] != nil
     }
 
     public func outputType(for kind: CoreMLStepKindID) -> CoreMLArtifactTypeID? {
-        _ = kind
-        return nil
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[kind]?.outputType
     }
 
+    /// Snapshot of a registered adapter, if any.
+    func adapter(for kind: CoreMLStepKindID) -> (outputType: CoreMLArtifactTypeID, adapt: CoreMLStepModelAdapter)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[kind] else { return nil }
+        return (entry.outputType, entry.adapt)
+    }
+
+    /// Clear all client registrations (tests).
     public func reset() {
-        // Deliberate red: no-op.
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll()
     }
 }
