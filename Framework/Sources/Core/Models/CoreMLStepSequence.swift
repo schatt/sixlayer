@@ -215,8 +215,30 @@ public struct CoreMLStepSequence: @unchecked Sendable {
     public func execute(
         image: CGImage,
         fillFromMode: CoreMLStepFillRunner? = nil,
-        attemptDetail: OCRAttemptDetail = .summary
+        attemptDetail: OCRAttemptDetail = .summary,
+        modelAdapters: CoreMLStepModelAdapterRegistry = .shared
     ) async throws -> OCRResult {
+        try await execute(
+            image: image,
+            fillFromMode: fillFromMode,
+            attemptDetail: attemptDetail,
+            modelAdapters: modelAdapters,
+            resolveModel: nil
+        )
+    }
+
+    /// Internal overload allowing tests to inject a resolved model handle (#789).
+    func execute(
+        image: CGImage,
+        fillFromMode: CoreMLStepFillRunner? = nil,
+        attemptDetail: OCRAttemptDetail = .summary,
+        modelAdapters: CoreMLStepModelAdapterRegistry,
+        resolveModel: (@Sendable (CoreMLStep) throws -> CoreMLStepLoadedModel)?
+    ) async throws -> OCRResult {
+        // Deliberate red (#789): modelAdapters / resolveModel are accepted but unused
+        // until the green registry wiring lands.
+        _ = modelAdapters
+        _ = resolveModel
         try validate()
         let runners = try normalizeRunners()
         var artifacts: [String: CoreMLStepArtifact] = [:]
