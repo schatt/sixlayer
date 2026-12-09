@@ -38,7 +38,7 @@ These APIs are intentionally deprecated and have proper `@available(*, deprecate
 **Location**: `Framework/Sources/Core/Models/PlatformOCRTypes.swift`  
 **Replacement**: `OCRProcessingMode.step` with `DisplayOCRPanelLocator.panelRegionStepSequence` / `coreMLStep` (honest `.panelRegion` provenance)  
 **Migration Guide**: [CoreMLStepSequenceGuide.md](CoreMLStepSequenceGuide.md#migrating-from-ocrcontextpanellocator-791)  
-**Removal**: Later major after known clients (e.g. display-ocr-lab) migrate; do not remove in the deprecation release
+**Removal**: Later major after known clients (e.g. display-ocr-lab) migrate — tracked as #799; do not remove in the deprecation release
 
 ## ⚠️ Deprecated APIs in Use (With Fallbacks)
 
