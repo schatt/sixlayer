@@ -667,9 +667,11 @@ private struct CoreMLStepAccumulator {
         attempts: [OCRAttemptRecord]
     ) -> OCRResult {
         let materialized = materializedResult()
+        // Temporary wrong behavior for #795 deliberate red: preserve merged
+        // inner attempts alongside step rows so wholeSsocrSingleStepCollapsesInnerAttempts fails.
         return materialized.replacing(
             outcome: outcome ?? materialized.sequenceOutcome,
-            attempts: attempts,
+            attempts: materialized.attempts + attempts,
             stepArtifacts: slots,
             stepSlotProvenance: slotProvenance
         )
