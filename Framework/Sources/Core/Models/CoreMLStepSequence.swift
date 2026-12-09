@@ -191,8 +191,35 @@ public enum CoreMLStepSequenceError: Error, Equatable, Sendable {
         actual: CoreMLArtifactTypeID
     )
     case modelLoadFailed(stepID: String)
+    /// Model or URL supply cannot run because Core ML is unavailable on this host.
+    case coreMLUnavailable(stepID: String)
     case incomplete
     case invalidFillMode
+}
+
+/// Whether the current host can execute Core ML model/URL step supplies (#793).
+public enum CoreMLStepHostCapability: Sendable {
+    @TaskLocal static var supportsModelExecutionOverride: Bool?
+
+    /// `true` when Core ML model execution is available (or forced true in tests).
+    public static var supportsModelExecution: Bool {
+        if let override = supportsModelExecutionOverride {
+            return override
+        }
+        #if canImport(CoreML)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Overrides ``supportsModelExecution`` for the current task (parallel-safe stub-host tests).
+    public static func withSupportsModelExecution<T: Sendable>(
+        _ value: Bool,
+        operation: @Sendable () async throws -> T
+    ) async rethrows -> T {
+        try await $supportsModelExecutionOverride.withValue(value, operation: operation)
+    }
 }
 
 /// Ordered, non-empty-at-execution collection of client-defined OCR steps.
@@ -209,6 +236,22 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         self.steps = steps
         self.artifactTypes = artifactTypes
         self.whenIncomplete = whenIncomplete
+    }
+
+    /// `true` when any step uses a Core ML URL or in-memory model supply.
+    public var requiresModelExecution: Bool {
+        steps.contains { step in
+            switch step.supply {
+            case .url:
+                return true
+            #if canImport(CoreML)
+            case .model:
+                return true
+            #endif
+            case .runner:
+                return false
+            }
+        }
     }
 
     /// Execute after normalizing every model or client supply to a runner.
