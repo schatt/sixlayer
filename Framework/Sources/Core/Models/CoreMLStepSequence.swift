@@ -223,6 +223,79 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         var accumulator = CoreMLStepAccumulator()
         var attempts: [OCRAttemptRecord] = []
 
+        // DELIBERATE RED (#794): concurrent schedule for input-free steps so the
+        // sequential-overlap test fails for the right reason. Revert after red evidence.
+        if steps.allSatisfy({ $0.inputs.isEmpty }) {
+            let pairs = Array(zip(steps, runners))
+            let startedAt = ContinuousClock.now
+            let outcomes: [Result<(CoreMLStep, CoreMLStepArtifact), Error>] = await withTaskGroup(
+                of: (Int, Result<(CoreMLStep, CoreMLStepArtifact), Error>).self
+            ) { group in
+                for (index, pair) in pairs.enumerated() {
+                    let (step, runner) = pair
+                    group.addTask {
+                        do {
+                            let artifact = try await runner(
+                                CoreMLStepInput(image: image, artifacts: [:])
+                            )
+                            return (index, .success((step, artifact)))
+                        } catch {
+                            return (index, .failure(error))
+                        }
+                    }
+                }
+                var collected = Array(
+                    repeating: Result<(CoreMLStep, CoreMLStepArtifact), Error>.failure(
+                        CoreMLStepSequenceError.incomplete
+                    ),
+                    count: pairs.count
+                )
+                for await (index, outcome) in group {
+                    collected[index] = outcome
+                }
+                return collected
+            }
+            let duration = startedAt.duration(to: .now).timeInterval
+            for outcome in outcomes {
+                switch outcome {
+                case .success(let (step, artifact)):
+                    guard artifact.type == step.outputType else {
+                        throw CoreMLStepSequenceError.outputTypeMismatch(
+                            stepID: step.id,
+                            expected: step.outputType,
+                            actual: artifact.type
+                        )
+                    }
+                    artifacts[step.id] = artifact
+                    let chosen = step.outputRole != .feedForward
+                    accumulator.apply(artifact, role: step.outputRole, contributor: "step:\(step.id)")
+                    attempts.append(
+                        artifact.attempt(
+                            id: "step:\(step.id)",
+                            duration: duration,
+                            outcome: artifact.attemptOutcome,
+                            chosen: chosen,
+                            attemptDetail: attemptDetail
+                        )
+                    )
+                case .failure(let error):
+                    if error is CancellationError {
+                        return accumulator.result(outcome: .cancelled, attempts: attempts)
+                    }
+                    attempts.append(
+                        OCRAttemptRecord(
+                            id: "step:failed",
+                            text: nil,
+                            confidence: 0,
+                            duration: duration,
+                            outcome: .failed(reason: String(describing: error)),
+                            decisionNote: "Required step failed"
+                        )
+                    )
+                    return accumulator.result(outcome: .inputFailed, attempts: attempts)
+                }
+            }
+        } else {
         for (step, runner) in zip(steps, runners) {
             if Task.isCancelled {
                 return accumulator.result(outcome: .cancelled, attempts: attempts)
@@ -295,6 +368,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                 )
                 return accumulator.result(outcome: .inputFailed, attempts: attempts)
             }
+        }
         }
 
         switch whenIncomplete {
