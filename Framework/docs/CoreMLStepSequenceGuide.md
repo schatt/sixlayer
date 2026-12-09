@@ -4,10 +4,12 @@
 execution order. Every step declares its prior inputs, artifact type, and final
 role. SixLayer does not choose model files or recipes for the app.
 
-On-disk recipe manifests remain client-owned. A shared framework Codable schema
-is **deferred** until multiple clients need compatible persistence — see
-[CoreMLSharedRecipeSchemaEvaluation.md](CoreMLSharedRecipeSchemaEvaluation.md)
-(#792).
+Thin optional factories (`CoreMLStepSequence.singleStep`, `.displayOCR`,
+`.ssocrAsSteps`) mirror the copy/paste recipes below. They return ordinary
+sequences whose `.steps` stay public and editable, and they take client-owned
+supplies or locators — never hardcode app model filenames. Prefer copy/paste
+when you want the full recipe in the app; use a factory when you want the same
+shape without drifting from these examples.
 
 Use a non-empty sequence only with `.step`:
 
@@ -31,6 +33,41 @@ let result = try await OCRService().processImage(
 Missing, empty, duplicated, forward-referencing, and type-mismatched sequences
 fail closed. A runner should call `input.checkCancellation()` during long work.
 SixLayer also stops before scheduling the next step after cancellation.
+
+## Execution model (evaluated #794)
+
+V1 stays an **ordered linear** sequence. Array order is both the dependency
+topo-order clients must supply and the runtime schedule. Steps with no mutual
+inputs still run one-at-a-time in that order so attempt IDs, slot provenance,
+cancellation (“stop before the next step”), and fill-after-incomplete stay
+deterministic.
+
+### Measured recipes checked
+
+From the #773 guide and `CoreMLStepSequence773Tests` / `CoreMLStepSequence794Tests`:
+
+| Recipe shape | Graph need? |
+| --- | --- |
+| N=1 full / text / structured result | Chain of length 1 |
+| Panel → digit / field reader | Strict chain (crop depends on panel) |
+| Multi-slot writers (later write wins) | Ordered merge; independent *slots* still share one schedule |
+| Custom artifact → consumer | Chain |
+| Incomplete + `.fillFromMode` | Post-sequence fill, not a mid-graph branch |
+| Client A/B model swap | Two separate sequences, not conditional edges |
+
+No measured client recipe required DAG scheduling, mid-graph conditionals, or
+framework-owned parallel steps. “Independent” contributors in the multi-step
+template (for example printed labels beside a panel reader) remain expressible
+as later array entries; clients who want true concurrency own that outside
+`.step`.
+
+### Recommendation
+
+**Do not pursue** framework DAG / parallel / branching APIs now. Revisit only
+when a measured recipe cannot meet latency or topology constraints with ordered
+linear steps plus client-chosen alternate sequences. If that revisit happens,
+preserve deterministic artifacts, cooperative cancellation, resource limits, and
+honest provenance before any concurrent schedule lands.
 
 ## Typed inter-step I/O
 
@@ -88,11 +125,13 @@ let sequence = CoreMLStepSequence(
 )
 ```
 
-Custom types are runner-only in this release. Model supplies must use a known
-built-in kind and its fixed output mapping: `.text` → `.ocrText` or
-`.fullOCR` → `.ocrResult`. Unknown kinds and incompatible kind/output pairs fail
-before SixLayer reads model bytes. Use a runner for any other model schema;
-client-registered model adapters are tracked separately.
+Custom artifact types can be produced by runners or by client-registered model
+adapters. Model supplies must declare a kind whose output mapping is known:
+built-in `.text` → `.ocrText`, built-in `.fullOCR` → `.ocrResult`, or a kind
+registered on `CoreMLStepModelAdapterRegistry` with a fixed `outputType`.
+Unknown kinds and incompatible kind/output pairs fail before SixLayer reads
+model bytes. Use a runner when you do not want to bind a kind to a model
+adapter.
 
 Structured-data artifacts can fill an app-named decode slot and materialize
 directly into `OCRResult.structuredData`. This is useful for pump fields or
@@ -127,6 +166,8 @@ never upgraded.
 
 This copy/paste example localizes the panel and then runs the existing
 seven-segment reader on that crop. The app owns the two-step recipe.
+`CoreMLStepSequence.ssocrAsSteps(panelLocator:decode:)` builds the same
+inspectable two-step shape when you already have a `DisplayOCRPanelLocator`.
 
 ```swift
 enum AppOCRStepError: Error {
@@ -203,8 +244,10 @@ let attemptIDs = result.attempts.map(\.id) // "step:panel", "step:read", ...
 ## Swap one step for a client model
 
 Keep the panel runner above and replace only `read`. Supply either the app's
-model URL or an already-loaded model. The built-in text adapter reads the
-referenced panel artifact and sends the panel crop to the model.
+model URL or an already-loaded model. The built-in text adapter crops via the
+preferred panel input id: `"panel"` when that artifact is a `.panelRect`,
+otherwise the lexicographically first `.panelRect` input among the step's
+declared inputs.
 
 ```swift
 let modelReadStep = CoreMLStep(
@@ -241,42 +284,76 @@ The `.text` adapter expects one Core ML image input, one string output named
 A model that produces the entire read is an N=1 recipe, not a separate mode.
 
 ```swift
-let singleStepSequence = CoreMLStepSequence(
-    steps: [
-        CoreMLStep(
-            id: "full-read",
-            name: "Full OCR",
-            supply: .url(fullOCRModelURL),
-            kind: .fullOCR,
-            outputType: .ocrResult,
-            outputRole: .ocrResultMerge
-        )
-    ]
+let singleStepSequence = CoreMLStepSequence.singleStep(
+    supply: .url(fullOCRModelURL),
+    kind: .fullOCR
 )
+// Equivalent expanded form:
+// CoreMLStepSequence(steps: [
+//     CoreMLStep(
+//         id: "full-read",
+//         name: "Full OCR",
+//         supply: .url(fullOCRModelURL),
+//         kind: .fullOCR,
+//         outputType: .ocrResult,
+//         outputRole: .ocrResultMerge
+//     )
+// ])
 ```
 
 The `.fullOCR` adapter has the same image/text/confidence output convention and
 wraps those outputs in `OCRResult`. Use a runner when the client model has a
-different schema or needs richer result mapping.
+different schema or needs richer result mapping without registering a kind.
+
+## Client-registered model adapters
+
+Register a kind when several recipes should share the same model→artifact
+mapping without embedding a runner closure in every step. The adapter receives a
+`CoreMLStepLoadedModel` (live `MLModel` via `.model`) plus `CoreMLStepInput`
+(image and prior artifacts). Call `input.checkCancellation()` in long-running
+adapters.
+
+```swift
+let pumpKind = CoreMLStepKindID(rawValue: "client.pumpFields")
+
+try CoreMLStepModelAdapterRegistry.shared.register(
+    kind: pumpKind,
+    outputType: .structuredData
+) { loaded, input in
+    try input.checkCancellation()
+    let model = loaded.model
+    // Client-owned prediction / feature mapping…
+    return .structuredData(["quantity": "10.000"], confidence: 0.91)
+}
+
+let fieldsStep = CoreMLStep(
+    id: "fields",
+    name: "Pump fields",
+    supply: .url(pumpModelURL),
+    kind: pumpKind,
+    outputType: .structuredData,
+    outputRole: .decodeSlot(CoreMLDecodeSlotID(rawValue: "pumpFields"))
+)
+```
+
+Collision rules: built-in `.text` / `.fullOCR` are reserved; registering the same
+client kind twice fails until `unregister(kind:)`. Pass a private
+`CoreMLStepModelAdapterRegistry` into `execute(modelAdapters:)` when tests or
+hosts need isolation from `.shared`.
 
 ## Multi-step Core ML template
 
 The panel step can remain an app runner while a Core ML reader consumes its
-artifact. Add independent contributors in the same way:
+artifact. Add independent contributors in the same way. The thin
+`CoreMLStepSequence.displayOCR(panel:readSupply:additionalSteps:)` factory
+assembles the same panel → read (+ extras) shape:
 
 ```swift
-let multiStepSequence = CoreMLStepSequence(
-    steps: [
-        panelStep, // copy the complete runner-backed definition above
-        CoreMLStep(
-            id: "read",
-            name: "Read panel",
-            supply: .model(loadedReadModel),
-            kind: .text,
-            outputType: .ocrText,
-            inputs: [.init("panel", type: .panelRect)],
-            outputRole: .decodeSlot(.segmentText)
-        ),
+let multiStepSequence = CoreMLStepSequence.displayOCR(
+    panel: panelStep, // copy the complete runner-backed definition above
+    readSupply: .model(loadedReadModel),
+    readKind: .text,
+    additionalSteps: [
         CoreMLStep(
             id: "labels",
             name: "Printed labels",
@@ -297,6 +374,22 @@ let multiStepSequence = CoreMLStepSequence(
 `panelStep`, model values/URLs, and `appLabelReader` are client inputs. SixLayer
 does not embed DOL, CarManager, or other app model names.
 
+## Non-Core ML hosts (Linux and stubs)
+
+`.step` remains a cross-platform API surface. Runner-backed steps execute on
+hosts without Core ML. URL and in-memory model supplies do not:
+
+- Query `CoreMLStepHostCapability.supportsModelExecution` (and
+  `sequence.requiresModelExecution`) before scheduling model work.
+- When model execution is unavailable, normalize fails closed with
+  `CoreMLStepSequenceError.coreMLUnavailable(stepID:)` for the model step.
+  Mixed runner+model sequences fail the same way for the model step id; they
+  do not silently switch to `.ssocr`, Vision, or another peer mode.
+- A missing model file on a Core ML-capable host still throws
+  `modelLoadFailed` — that is a load error, not a host-capability error.
+- Explicit `whenIncomplete: .fillFromMode(...)` remains a client choice for
+  incomplete slots; it is not used as a substitute when Core ML is absent.
+
 ## Explicit fill and honest provenance
 
 Use fill only when another peer mode should supply missing output:
@@ -309,8 +402,12 @@ let partialSequence = CoreMLStepSequence(
 ```
 
 The fill appears as `fill:ssocr` in `result.attempts`; it is never reported as a
-step-only win. `.fillFromMode(.step)` is invalid. Use `.none` to return partial
-slots or `.fail` (the default) to reject a sequence with no result contribution.
+step-only win. When fill contributes missing text, panel, labels, or structured
+fields, `stepSlotProvenance` records the matching slot
+(`.segmentText`, `.panelRegion`, `.printedLabels`, `.structuredFields`) with the
+`fill:<mode>` contributor. `.fillFromMode(.step)` is invalid. Use `.none` to
+return partial slots or `.fail` (the default) to reject a sequence with no
+result contribution.
 
 ## Client-owned comparisons
 
