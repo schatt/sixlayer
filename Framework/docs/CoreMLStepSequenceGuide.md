@@ -11,6 +11,11 @@ supplies or locators — never hardcode app model filenames. Prefer copy/paste
 when you want the full recipe in the app; use a factory when you want the same
 shape without drifting from these examples.
 
+For a portable on-disk recipe (URL-backed model steps only), use the shared
+Codable schema — see
+[CoreMLSharedRecipeSchemaEvaluation.md](CoreMLSharedRecipeSchemaEvaluation.md)
+(#792).
+
 Use a non-empty sequence only with `.step`:
 
 ```swift
