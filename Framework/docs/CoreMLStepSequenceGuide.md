@@ -4,6 +4,13 @@
 execution order. Every step declares its prior inputs, artifact type, and final
 role. SixLayer does not choose model files or recipes for the app.
 
+Thin optional factories (`CoreMLStepSequence.singleStep`, `.displayOCR`,
+`.ssocrAsSteps`) mirror the copy/paste recipes below. They return ordinary
+sequences whose `.steps` stay public and editable, and they take client-owned
+supplies or locators — never hardcode app model filenames. Prefer copy/paste
+when you want the full recipe in the app; use a factory when you want the same
+shape without drifting from these examples.
+
 Use a non-empty sequence only with `.step`:
 
 ```swift
@@ -122,6 +129,8 @@ never upgraded.
 
 This copy/paste example localizes the panel and then runs the existing
 seven-segment reader on that crop. The app owns the two-step recipe.
+`CoreMLStepSequence.ssocrAsSteps(panelLocator:decode:)` builds the same
+inspectable two-step shape when you already have a `DisplayOCRPanelLocator`.
 
 ```swift
 enum AppOCRStepError: Error {
@@ -236,18 +245,21 @@ The `.text` adapter expects one Core ML image input, one string output named
 A model that produces the entire read is an N=1 recipe, not a separate mode.
 
 ```swift
-let singleStepSequence = CoreMLStepSequence(
-    steps: [
-        CoreMLStep(
-            id: "full-read",
-            name: "Full OCR",
-            supply: .url(fullOCRModelURL),
-            kind: .fullOCR,
-            outputType: .ocrResult,
-            outputRole: .ocrResultMerge
-        )
-    ]
+let singleStepSequence = CoreMLStepSequence.singleStep(
+    supply: .url(fullOCRModelURL),
+    kind: .fullOCR
 )
+// Equivalent expanded form:
+// CoreMLStepSequence(steps: [
+//     CoreMLStep(
+//         id: "full-read",
+//         name: "Full OCR",
+//         supply: .url(fullOCRModelURL),
+//         kind: .fullOCR,
+//         outputType: .ocrResult,
+//         outputRole: .ocrResultMerge
+//     )
+// ])
 ```
 
 The `.fullOCR` adapter has the same image/text/confidence output convention and
@@ -257,21 +269,16 @@ different schema or needs richer result mapping.
 ## Multi-step Core ML template
 
 The panel step can remain an app runner while a Core ML reader consumes its
-artifact. Add independent contributors in the same way:
+artifact. Add independent contributors in the same way. The thin
+`CoreMLStepSequence.displayOCR(panel:readSupply:additionalSteps:)` factory
+assembles the same panel → read (+ extras) shape:
 
 ```swift
-let multiStepSequence = CoreMLStepSequence(
-    steps: [
-        panelStep, // copy the complete runner-backed definition above
-        CoreMLStep(
-            id: "read",
-            name: "Read panel",
-            supply: .model(loadedReadModel),
-            kind: .text,
-            outputType: .ocrText,
-            inputs: [.init("panel", type: .panelRect)],
-            outputRole: .decodeSlot(.segmentText)
-        ),
+let multiStepSequence = CoreMLStepSequence.displayOCR(
+    panel: panelStep, // copy the complete runner-backed definition above
+    readSupply: .model(loadedReadModel),
+    readKind: .text,
+    additionalSteps: [
         CoreMLStep(
             id: "labels",
             name: "Printed labels",
