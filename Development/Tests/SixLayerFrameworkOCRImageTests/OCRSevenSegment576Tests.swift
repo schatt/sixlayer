@@ -1377,55 +1377,70 @@ struct OCRSevenSegment576Tests {
         #expect(elapsed < .seconds(30), "elapsed \(elapsed)")
     }
 
-    /// TEMPORARY #708 diagnostic: identifies whether scenario 1 fails before
-    /// or after the localized primary panel is decoded.
+    /// TEMPORARY #708 diagnostic: sealed/stroke candidate scores for scenario 1.
+    /// Avoids full-frame localize (multi-minute) — probes + primary crop only.
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
     )
     func scenario1PrimaryPanelDecodeDiagnostic() throws {
         let photo = URL(fileURLWithPath: Self.scenario1Photo)
         let upright = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
-        let regions = SevenSegmentOCR.digitPanelRegions(in: upright)
-        let normalizedRegions = regions.map {
-            DisplayOCRNormalizedBox(
-                pixelRect: $0,
+        let w = CGFloat(upright.width)
+        let h = CGFloat(upright.height)
+        let hand = CGRect(x: 620, y: 1440, width: 1480, height: 820)
+        let probes = SevenSegmentOCR.digitPanelCandidateProbes(in: upright)
+        let probeDump = probes.map { probe in
+            let box = DisplayOCRNormalizedBox(
+                pixelRect: probe.rect,
                 imageWidth: upright.width,
                 imageHeight: upright.height
             )
-        }
-        let regionList = normalizedRegions.enumerated().map { index, box in
-            String(
-                format: "%d:(x:%.6f,y:%.6f,w:%.6f,h:%.6f)",
-                index,
-                box.x,
-                box.y,
-                box.width,
-                box.height
+            let overlap = probe.rect.intersection(hand)
+            let overlapFrac: CGFloat = {
+                let handArea = hand.width * hand.height
+                guard handArea > 0, !overlap.isNull else { return 0 }
+                return (overlap.width * overlap.height) / handArea
+            }()
+            return String(
+                format: "%@ norm(%.3f,%.3f,%.3f,%.3f) flat=%d lattice[%@] digits=%d conf=%@ rank=(%d,%d) handOverlap=%.2f",
+                probe.source,
+                box.x, box.y, box.width, box.height,
+                probe.flatDigits,
+                probe.latticeText.replacingOccurrences(of: "\n", with: "\\n"),
+                probe.latticeDigits,
+                probe.latticeConfident ? "Y" : "N",
+                probe.rankConfident,
+                probe.rankAll,
+                overlapFrac
             )
-        }.joined(separator: ", ")
-        let primaryText = regions.first
-            .flatMap { upright.cropping(to: $0.integral) }
-            .map {
-                SevenSegmentOCR.decode(
-                    cgImage: $0,
-                    deskewMaximumDegrees: 0,
-                    localizeDigitPanel: false
-                ).extractedText
-            } ?? "<missing primary crop>"
-        let full = SevenSegmentOCR.decode(
-            cgImage: upright,
-            deskewMaximumDegrees: 0,
-            localizeDigitPanel: true
+        }.joined(separator: " | ")
+        let regions = SevenSegmentOCR.digitPanelRegions(in: upright)
+        let primary = try #require(regions.first)
+        let primaryNorm = DisplayOCRNormalizedBox(
+            pixelRect: primary,
+            imageWidth: upright.width,
+            imageHeight: upright.height
         )
-        let diagnostic = "primary-alone [\(primaryText)]; "
-            + "regions(count: \(regions.count)) [\(regionList)]; "
-            + "full [\(full.extractedText)]; "
-            + "chosenPanelRect \(String(describing: full.chosenPanelRect))"
+        let primaryText = SevenSegmentOCR.decode(
+            cgImage: try #require(upright.cropping(to: primary.integral)),
+            deskewMaximumDegrees: 0,
+            localizeDigitPanel: false
+        ).extractedText
+        let diagnostic = "primary norm(\(primaryNorm.x),\(primaryNorm.y),\(primaryNorm.width),\(primaryNorm.height)) "
+            + "text[\(primaryText)] handOverlap="
+            + String(format: "%.2f", {
+                let o = primary.intersection(hand)
+                guard !o.isNull else { return 0 as CGFloat }
+                return (o.width * o.height) / (hand.width * hand.height)
+            }())
+            + " probes: \(probeDump)"
         print("DIAG708 scenario1 \(diagnostic)")
         #expect(
             primaryText.contains("32.88") && primaryText.contains("8.022"),
             "\(diagnostic)"
         )
+        // Silence unused if expect passes before using w/h in future geometry asserts.
+        _ = (w, h)
     }
 
     /// Library photos are multi-megapixel. Panel localization must analyze a
