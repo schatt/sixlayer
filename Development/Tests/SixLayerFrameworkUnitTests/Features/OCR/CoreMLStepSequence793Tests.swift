@@ -81,10 +81,10 @@ struct CoreMLStepSequence793Tests {
         )
         let image = try testImage()
 
-        await CoreMLStepHostCapability.withSupportsModelExecution(false) {
-            await #expect(
-                throws: CoreMLStepSequenceError.coreMLUnavailable(stepID: "read")
-            ) {
+        await #expect(
+            throws: CoreMLStepSequenceError.coreMLUnavailable(stepID: "read")
+        ) {
+            try await CoreMLStepHostCapability.withSupportsModelExecution(false) {
                 try await sequence.execute(image: image)
             }
         }
@@ -143,10 +143,10 @@ struct CoreMLStepSequence793Tests {
         )
         let image = try testImage()
 
-        await CoreMLStepHostCapability.withSupportsModelExecution(false) {
-            await #expect(
-                throws: CoreMLStepSequenceError.coreMLUnavailable(stepID: "read")
-            ) {
+        await #expect(
+            throws: CoreMLStepSequenceError.coreMLUnavailable(stepID: "read")
+        ) {
+            try await CoreMLStepHostCapability.withSupportsModelExecution(false) {
                 try await sequence.execute(image: image)
             }
         }
@@ -176,20 +176,15 @@ struct CoreMLStepSequence793Tests {
         )
         let image = PlatformImage(cgImage: try testImage())
 
-        await CoreMLStepHostCapability.withSupportsModelExecution(false) {
-            do {
-                let result = try await OCRService().processImage(
+        await #expect(
+            throws: CoreMLStepSequenceError.coreMLUnavailable(stepID: "read")
+        ) {
+            try await CoreMLStepHostCapability.withSupportsModelExecution(false) {
+                try await OCRService().processImage(
                     image,
                     context: context,
                     strategy: strategy
                 )
-                Issue.record(
-                    "Expected coreMLUnavailable; got peer-mode or silent success: \(result.extractedText)"
-                )
-            } catch let error as CoreMLStepSequenceError {
-                #expect(error == .coreMLUnavailable(stepID: "read"))
-            } catch {
-                Issue.record("Unexpected error type: \(error)")
             }
         }
     }
