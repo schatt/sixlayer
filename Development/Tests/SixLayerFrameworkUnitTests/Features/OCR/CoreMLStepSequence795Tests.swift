@@ -2,7 +2,7 @@
 //  CoreMLStepSequence795Tests.swift
 //  SixLayerFrameworkUnitTests
 //
-//  Evaluation coverage for #795: whole-ssocr as one runner step vs peer `.ssocr`.
+//  Create delivery for #795: N=1 ssocr single-step recipe.
 //
 
 import CoreGraphics
@@ -10,93 +10,111 @@ import Foundation
 import Testing
 @testable import SixLayerFramework
 
-@Suite("CoreML whole-ssocr single-step evaluation (#795)")
+@Suite("CoreML ssocr single-step recipe (#795)")
 struct CoreMLStepSequence795Tests {
 
-    /// Wrapping production ssocr as N=1 `.ocrResultMerge` collapses the inner
-    /// attempt ladder into a single `step:<id>` row. That is worse for
-    /// production-parity comparison matrices than peer `.ssocr`, so SixLayer
-    /// does not maintain a whole-ssocr single-step recipe or helper.
-    @Test func wholeSsocrSingleStepCollapsesInnerAttempts() async throws {
-        let innerAttempts = [
-            OCRAttemptRecord(
-                id: "locate:classical",
-                text: "1.23",
-                confidence: 0.5,
-                duration: 0.01,
-                outcome: .success
-            ),
-            OCRAttemptRecord(
-                id: "mask",
-                text: "1.23",
-                confidence: 0.9,
-                duration: 0.02,
-                outcome: .success,
-                chosen: true
-            )
-        ]
-        let sequence = n1OCRResultSequence(
-            id: "ssocr-baseline",
-            name: "Whole ssocr as one step",
-            result: OCRResult(
-                extractedText: "1.23",
-                confidence: 0.9,
-                attempts: innerAttempts
-            )
-        )
+    @Test func ssocrSingleStepBuildsOneOCRResultMergeStep() throws {
+        let sequence = CoreMLStepSequence.ssocrSingleStep()
 
-        let result = try await sequence.execute(image: testImage())
-
-        #expect(result.extractedText == "1.23")
-        #expect(result.attempts.map(\.id) == ["step:ssocr-baseline"])
-        #expect(!result.attempts.map(\.id).contains("mask"))
-        #expect(!result.attempts.map(\.id).contains("locate:classical"))
+        #expect(sequence.steps.count == 1)
+        let step = try #require(sequence.steps.first)
+        #expect(step.id == "ssocr")
+        #expect(step.name == "Seven-segment OCR")
+        #expect(step.outputType == .ocrResult)
+        #expect(step.outputRole == .ocrResultMerge)
+        #expect(step.inputs.isEmpty)
+        if case .runner = step.supply {
+            // expected
+        } else {
+            Issue.record("ssocr single-step supply must be a runner")
+        }
     }
 
-    /// Comparison matrices that need uniform `.step` attempt ids can already
-    /// use client-owned N=1 runners with identical ids/roles — no framework
-    /// whole-ssocr helper required. Peer `.ssocr` remains the production
-    /// baseline when attempt-ladder fidelity matters.
-    @Test func clientOwnedN1CellsSupportUniformStepComparisonWithoutHelper() async throws {
-        let baseline = n1OCRResultSequence(
-            id: "cell",
-            name: "Baseline cell",
-            result: OCRResult(extractedText: "10.000", confidence: 0.91)
-        )
-        let candidate = n1OCRResultSequence(
-            id: "cell",
-            name: "Candidate cell",
-            result: OCRResult(extractedText: "10.001", confidence: 0.88)
-        )
-        let image = try testImage()
+    @Test func ssocrStepFactoryMatchesSingleStepRecipeDefaults() throws {
+        let step = CoreMLStep.ssocr()
+        let sequence = CoreMLStepSequence.ssocrSingleStep()
+        let only = try #require(sequence.steps.first)
 
-        let baselineResult = try await baseline.execute(image: image)
-        let candidateResult = try await candidate.execute(image: image)
-
-        #expect(baselineResult.attempts.map(\.id) == ["step:cell"])
-        #expect(candidateResult.attempts.map(\.id) == ["step:cell"])
-        #expect(baselineResult.extractedText == "10.000")
-        #expect(candidateResult.extractedText == "10.001")
-        #expect(OCRProcessingMode.allCases.contains(.ssocr))
-        #expect(OCRProcessingMode.allCases.contains(.step))
+        #expect(step.id == only.id)
+        #expect(step.name == only.name)
+        #expect(step.outputType == only.outputType)
+        #expect(step.outputRole == only.outputRole)
     }
 
-    private func n1OCRResultSequence(
-        id: String,
-        name: String,
-        result: OCRResult
-    ) -> CoreMLStepSequence {
-        CoreMLStepSequence(
+    @Test func ssocrSingleStepHonorsCustomIdentity() throws {
+        let sequence = CoreMLStepSequence.ssocrSingleStep(
+            id: "baseline",
+            name: "Baseline ssocr cell"
+        )
+        let step = try #require(sequence.steps.first)
+
+        #expect(sequence.steps.count == 1)
+        #expect(step.id == "baseline")
+        #expect(step.name == "Baseline ssocr cell")
+    }
+
+    @Test func ssocrSingleStepExecutesThroughOCRServiceAsStepMode() async throws {
+        let sequence = CoreMLStepSequence.ssocrSingleStep(id: "ssocr")
+        let context = OCRContext(processingMode: .step, stepSequence: sequence)
+        let strategy = OCRStrategy(
+            supportedTextTypes: [.general],
+            supportedLanguages: [.english],
+            processingMode: .step
+        )
+
+        let result = try await OCRService().processImage(
+            PlatformImage(cgImage: testImage()),
+            context: context,
+            strategy: strategy
+        )
+
+        #expect(result.attempts.map(\.id) == ["step:ssocr"])
+        #expect(result.attempts.count == 1)
+    }
+
+    @Test func ssocrSingleStepCollapsesInnerAttemptsToStepRow() async throws {
+        // Honest contract: N=1 merge replaces inner ladder rows with step:<id>.
+        // The recipe is still the uniform `.step` comparison cell.
+        let sequence = CoreMLStepSequence(
             steps: [
                 CoreMLStep(
-                    id: id,
-                    name: name,
-                    supply: .runner { _ in .ocrResult(result) },
+                    id: "ssocr",
+                    name: "Injected ladder",
+                    supply: .runner { _ in
+                        .ocrResult(
+                            OCRResult(
+                                extractedText: "1.23",
+                                confidence: 0.9,
+                                attempts: [
+                                    OCRAttemptRecord(
+                                        id: "locate:classical",
+                                        text: "1.23",
+                                        confidence: 0.5,
+                                        duration: 0.01,
+                                        outcome: .success
+                                    ),
+                                    OCRAttemptRecord(
+                                        id: "mask",
+                                        text: "1.23",
+                                        confidence: 0.9,
+                                        duration: 0.02,
+                                        outcome: .success,
+                                        chosen: true
+                                    )
+                                ]
+                            )
+                        )
+                    },
                     outputType: .ocrResult,
                     outputRole: .ocrResultMerge
                 )
             ]
         )
+
+        let result = try await sequence.execute(image: testImage())
+
+        #expect(result.extractedText == "1.23")
+        #expect(result.attempts.map(\.id) == ["step:ssocr"])
     }
 
     private func testImage() throws -> CGImage {
