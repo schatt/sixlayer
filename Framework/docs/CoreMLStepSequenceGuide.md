@@ -4,6 +4,13 @@
 execution order. Every step declares its prior inputs, artifact type, and final
 role. SixLayer does not choose model files or recipes for the app.
 
+Thin optional factories (`CoreMLStepSequence.singleStep`, `.displayOCR`,
+`.ssocrAsSteps`) mirror the copy/paste recipes below. They return ordinary
+sequences whose `.steps` stay public and editable, and they take client-owned
+supplies or locators — never hardcode app model filenames. Prefer copy/paste
+when you want the full recipe in the app; use a factory when you want the same
+shape without drifting from these examples.
+
 Use a non-empty sequence only with `.step`:
 
 ```swift
@@ -26,6 +33,41 @@ let result = try await OCRService().processImage(
 Missing, empty, duplicated, forward-referencing, and type-mismatched sequences
 fail closed. A runner should call `input.checkCancellation()` during long work.
 SixLayer also stops before scheduling the next step after cancellation.
+
+## Execution model (evaluated #794)
+
+V1 stays an **ordered linear** sequence. Array order is both the dependency
+topo-order clients must supply and the runtime schedule. Steps with no mutual
+inputs still run one-at-a-time in that order so attempt IDs, slot provenance,
+cancellation (“stop before the next step”), and fill-after-incomplete stay
+deterministic.
+
+### Measured recipes checked
+
+From the #773 guide and `CoreMLStepSequence773Tests` / `CoreMLStepSequence794Tests`:
+
+| Recipe shape | Graph need? |
+| --- | --- |
+| N=1 full / text / structured result | Chain of length 1 |
+| Panel → digit / field reader | Strict chain (crop depends on panel) |
+| Multi-slot writers (later write wins) | Ordered merge; independent *slots* still share one schedule |
+| Custom artifact → consumer | Chain |
+| Incomplete + `.fillFromMode` | Post-sequence fill, not a mid-graph branch |
+| Client A/B model swap | Two separate sequences, not conditional edges |
+
+No measured client recipe required DAG scheduling, mid-graph conditionals, or
+framework-owned parallel steps. “Independent” contributors in the multi-step
+template (for example printed labels beside a panel reader) remain expressible
+as later array entries; clients who want true concurrency own that outside
+`.step`.
+
+### Recommendation
+
+**Do not pursue** framework DAG / parallel / branching APIs now. Revisit only
+when a measured recipe cannot meet latency or topology constraints with ordered
+linear steps plus client-chosen alternate sequences. If that revisit happens,
+preserve deterministic artifacts, cooperative cancellation, resource limits, and
+honest provenance before any concurrent schedule lands.
 
 ## Typed inter-step I/O
 
@@ -124,6 +166,8 @@ never upgraded.
 
 This copy/paste example localizes the panel and then runs the existing
 seven-segment reader on that crop. The app owns the two-step recipe.
+`CoreMLStepSequence.ssocrAsSteps(panelLocator:decode:)` builds the same
+inspectable two-step shape when you already have a `DisplayOCRPanelLocator`.
 
 ```swift
 enum AppOCRStepError: Error {
@@ -238,18 +282,21 @@ The `.text` adapter expects one Core ML image input, one string output named
 A model that produces the entire read is an N=1 recipe, not a separate mode.
 
 ```swift
-let singleStepSequence = CoreMLStepSequence(
-    steps: [
-        CoreMLStep(
-            id: "full-read",
-            name: "Full OCR",
-            supply: .url(fullOCRModelURL),
-            kind: .fullOCR,
-            outputType: .ocrResult,
-            outputRole: .ocrResultMerge
-        )
-    ]
+let singleStepSequence = CoreMLStepSequence.singleStep(
+    supply: .url(fullOCRModelURL),
+    kind: .fullOCR
 )
+// Equivalent expanded form:
+// CoreMLStepSequence(steps: [
+//     CoreMLStep(
+//         id: "full-read",
+//         name: "Full OCR",
+//         supply: .url(fullOCRModelURL),
+//         kind: .fullOCR,
+//         outputType: .ocrResult,
+//         outputRole: .ocrResultMerge
+//     )
+// ])
 ```
 
 The `.fullOCR` adapter has the same image/text/confidence output convention and
@@ -295,21 +342,16 @@ hosts need isolation from `.shared`.
 ## Multi-step Core ML template
 
 The panel step can remain an app runner while a Core ML reader consumes its
-artifact. Add independent contributors in the same way:
+artifact. Add independent contributors in the same way. The thin
+`CoreMLStepSequence.displayOCR(panel:readSupply:additionalSteps:)` factory
+assembles the same panel → read (+ extras) shape:
 
 ```swift
-let multiStepSequence = CoreMLStepSequence(
-    steps: [
-        panelStep, // copy the complete runner-backed definition above
-        CoreMLStep(
-            id: "read",
-            name: "Read panel",
-            supply: .model(loadedReadModel),
-            kind: .text,
-            outputType: .ocrText,
-            inputs: [.init("panel", type: .panelRect)],
-            outputRole: .decodeSlot(.segmentText)
-        ),
+let multiStepSequence = CoreMLStepSequence.displayOCR(
+    panel: panelStep, // copy the complete runner-backed definition above
+    readSupply: .model(loadedReadModel),
+    readKind: .text,
+    additionalSteps: [
         CoreMLStep(
             id: "labels",
             name: "Printed labels",

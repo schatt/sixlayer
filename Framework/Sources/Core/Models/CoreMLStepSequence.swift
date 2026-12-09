@@ -287,6 +287,9 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         var accumulator = CoreMLStepAccumulator()
         var attempts: [OCRAttemptRecord] = []
 
+        // Ordered-linear schedule (#794): array order is execution order even when
+        // steps declare no mutual inputs. DAG / parallel / mid-graph branching stay
+        // out of V1; see CoreMLStepSequenceGuide.md “Execution model”.
         for (step, runner) in zip(steps, runners) {
             if Task.isCancelled {
                 return accumulator.result(outcome: .cancelled, attempts: attempts)
