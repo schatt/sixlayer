@@ -766,6 +766,44 @@ public struct OCRResult: Sendable {
     public var structuredExtractionConfidence: Float {
         return extractionConfidence
     }
+
+    /// Attach a single Vision / non-ssocr attempt row (#769).
+    public func attachingVisionAttempt(
+        mode: OCRProcessingMode,
+        duration: TimeInterval? = nil,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRResult {
+        // Deliberate stub for #769 red — producers not wired yet.
+        self
+    }
+}
+
+// MARK: - Vision attempt ledger (#769)
+
+/// Builds the single within-call attempt row for Vision / non-ssocr producers (#769).
+public enum OCRVisionAttemptLedger {
+    public static func attemptID(for mode: OCRProcessingMode) -> String {
+        // Deliberate wrong id for #769 red.
+        "stub"
+    }
+
+    public static func record(
+        mode: OCRProcessingMode,
+        result: OCRResult,
+        duration: TimeInterval? = nil,
+        chosen: Bool = true,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRAttemptRecord {
+        // Deliberate wrong row for #769 red.
+        OCRAttemptRecord(
+            id: "stub",
+            text: nil,
+            confidence: 0,
+            duration: nil,
+            outcome: .failed(reason: "stub"),
+            chosen: false
+        )
+    }
 }
 
 // MARK: - OCR Configuration
