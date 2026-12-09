@@ -50,6 +50,7 @@ public struct CoreMLDecodeSlotID: RawRepresentable, Hashable, Sendable {
     public static let panelRegion = Self(rawValue: "panelRegion")
     public static let segmentText = Self(rawValue: "segmentText")
     public static let printedLabels = Self(rawValue: "printedLabels")
+    public static let structuredFields = Self(rawValue: "structuredFields")
     public static let barcodes = Self(rawValue: "barcodes")
     public static let color = Self(rawValue: "color")
     public static let fullResult = Self(rawValue: "fullResult")
@@ -924,7 +925,9 @@ private extension String {
     }
 }
 
-private extension CoreMLStepInput {
+extension CoreMLStepInput {
+    /// Crop for built-in model runners. Prefers the `"panel"` input id when it is a
+    /// `.panelRect`; otherwise the lexicographically first panelRect input id (#797).
     var modelImage: CGImage {
         guard let panel = artifacts.values.lazy.compactMap({ artifact -> DisplayOCRNormalizedBox? in
             guard case .panelRect(let value) = artifact else { return nil }
