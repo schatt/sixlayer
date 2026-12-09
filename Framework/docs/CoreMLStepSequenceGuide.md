@@ -415,6 +415,27 @@ Clients can build two sequences with identical ids and roles but different
 `.url(...)` or `.model(...)` values, run each through `OCRService`, and compare
 their results. SixLayer deliberately has no A/B orchestration or training API.
 
+### Whole-ssocr as one step (#795)
+
+For comparison matrices that need a uniform `.step` attempt id while still
+running the production localize+decode path, use the N=1 recipe factory:
+
+```swift
+let ssocrBaseline = CoreMLStepSequence.ssocrSingleStep()
+// or compose: CoreMLStep.ssocr(id: "baseline", name: "Baseline ssocr")
+
+let context = OCRContext(processingMode: .step, stepSequence: ssocrBaseline)
+let result = try await OCRService().processImage(image, context: context, strategy: stepStrategy)
+// result.attempts.map(\.id) == ["step:ssocr"]
+```
+
+`CoreMLStep.ssocr` / `CoreMLStepSequence.ssocrSingleStep` call
+`SevenSegmentOCR.decode` with `localizeDigitPanel: true` (same seam as peer
+`.ssocr`), optional `panelLocator`, deskew, concurrency, and attempt detail.
+
+Honest attempt contract: sequence `result.attempts` records `step:<id>` only.
+Peer `.ssocr` keeps the full inner ladder when that fidelity matters. Prefer the
+two-step panel → read recipe above when the matrix swaps only one stage.
 ## Migrating from `OCRContext.panelLocator` (#791)
 
 `OCRContext.panelLocator` is a deprecated `.ssocr` compatibility shim. Panel
