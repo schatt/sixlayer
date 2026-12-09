@@ -208,6 +208,27 @@ public enum SevenSegmentOCR {
         return gray.digitPanelRegions()
     }
 
+    /// Flat + lattice scores for sealed and stroke panel candidates on the
+    /// fitted analysis buffer, mapped back to the frame. Test / lab probe for
+    /// primary-pick failures (#708) — not a production API.
+    static func digitPanelCandidateProbes(in cgImage: CGImage) -> [DigitPanelCandidateProbe] {
+        guard let gray = GrayBuffer.read(cgImage) else { return [] }
+        return gray.digitPanelCandidateProbes()
+    }
+
+    /// One sealed or stroke pocket with the flat and lattice reads used when
+    /// ranking primary (#708 diagnostic).
+    struct DigitPanelCandidateProbe: Equatable, Sendable {
+        var source: String
+        var rect: CGRect
+        var flatDigits: Int
+        var latticeText: String
+        var latticeDigits: Int
+        var latticeConfident: Bool
+        var rankConfident: Int
+        var rankAll: Int
+    }
+
     /// Rectangles the frame step can hand to a row finder. The lab ranks these.
     /// Production decode still uses the sealed pocket only when asked.
     public static func frameCandidates(in cgImage: CGImage) -> [SegmentFrameCandidate] {
@@ -2685,6 +2706,62 @@ private extension GrayBuffer {
         // higher — including when they sit inside that large pocket (#708).
         return analysis.rankingSealedAndStrokePanels(sealed: accepted)
             .map { mapRect($0, from: analysis) }
+    }
+
+    /// Sealed (dark/light) and stroke-cluster pockets with flat + lattice
+    /// scores, in analysis pixels mapped to this buffer (#708 probe).
+    func digitPanelCandidateProbes() -> [SevenSegmentOCR.DigitPanelCandidateProbe] {
+        let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        let raw = analysis.masks()
+        let darkPanels = analysis.sealedPanels(in: raw.dark)
+        let lightPanels = analysis.sealedPanels(in: raw.light)
+        var probes: [SevenSegmentOCR.DigitPanelCandidateProbe] = []
+        func appendProbe(source: String, rect: CGRect) {
+            let flatDigits: Int = {
+                guard let crop = analysis.panelCrop(rect),
+                      let rows = FlatSevenSegment.read(crop) else { return 0 }
+                return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+            }()
+            var latticeText = ""
+            var latticeDigits = 0
+            var latticeConfident = false
+            var rankConfident = 0
+            var rankAll = 0
+            if let crop = analysis.panelCrop(rect) {
+                var forRead = crop.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
+                let rows = SevenSegmentLatticeReader.readRefined(
+                    pixels: forRead.pixels,
+                    width: forRead.width,
+                    height: forRead.height
+                )
+                latticeText = rows.map { String($0.map(\.character)) }.joined(separator: "\n")
+                latticeDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+                latticeConfident = SevenSegmentLatticeReader.isConfident(rows)
+                let rank = SevenSegmentLatticeReader.rank(rows)
+                rankConfident = rank.0
+                rankAll = rank.1
+            }
+            probes.append(
+                SevenSegmentOCR.DigitPanelCandidateProbe(
+                    source: source,
+                    rect: mapRect(rect, from: analysis),
+                    flatDigits: flatDigits,
+                    latticeText: latticeText,
+                    latticeDigits: latticeDigits,
+                    latticeConfident: latticeConfident,
+                    rankConfident: rankConfident,
+                    rankAll: rankAll
+                )
+            )
+        }
+        for rect in darkPanels.prefix(6) { appendProbe(source: "sealed-dark", rect: rect) }
+        for rect in lightPanels.prefix(6) { appendProbe(source: "sealed-light", rect: rect) }
+        for rect in SevenSegmentLatticeReader.locateDigitRegions(
+            pixels: analysis.pixels, width: analysis.width, height: analysis.height
+        ) {
+            appendProbe(source: "stroke", rect: rect)
+        }
+        return probes
     }
 
     /// Merges glass-sized sealed candidates with lattice-confirmed stroke
