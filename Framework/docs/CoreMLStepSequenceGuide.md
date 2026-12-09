@@ -414,3 +414,56 @@ result contribution.
 Clients can build two sequences with identical ids and roles but different
 `.url(...)` or `.model(...)` values, run each through `OCRService`, and compare
 their results. SixLayer deliberately has no A/B orchestration or training API.
+
+## Migrating from `OCRContext.panelLocator` (#791)
+
+`OCRContext.panelLocator` is a deprecated `.ssocr` compatibility shim. Panel
+localization is an ordinary `.step` decode-slot contribution via
+`DisplayOCRPanelLocator.coreMLStep` / `panelRegionStepSequence`, with honest
+`stepSlotProvenance[.panelRegion]` (for example `step:panel`).
+
+### Inventory (known consumers)
+
+| Consumer | Path | Notes |
+| --- | --- | --- |
+| SixLayer `OCRService` | `.ssocr` → `SevenSegmentOCR.decode(..., panelLocator:)` | Internal wiring of the shim |
+| SixLayer OCR image tests | `OCRSevenSegment576Tests` | Direct `SevenSegmentOCR.decode` with locator |
+| display-ocr-lab | `OCRContext(..., panelLocator:)` / evaluation helpers | Primary external client; migrate before removal |
+| CarManager | — | No `panelLocator` hits as of #791 inventory |
+
+`SevenSegmentOCR.decode(panelLocator:)` remains a low-level primitive for cropped
+reads and tests; the parallel public seam being retired is
+`OCRContext.panelLocator` on `.ssocr`.
+
+### Migration
+
+```swift
+let locator = DisplayOCRPanelLocator.coreML(modelAt: modelURL)!
+
+// Deprecated (.ssocr shim):
+// let context = OCRContext(processingMode: .ssocr, panelLocator: locator)
+
+// Preferred (.step with honest provenance):
+let context = OCRContext(
+    processingMode: .step,
+    stepSequence: locator.panelRegionStepSequence(
+        id: "panel",
+        name: "Locate digit panel"
+    )
+)
+```
+
+Compose additional read/label steps after the panel step (see examples above).
+`result.stepSlotProvenance[.panelRegion]` names the contributing step.
+
+### Availability / deprecation milestones
+
+| Milestone | Status | Notes |
+| --- | --- | --- |
+| Equivalent `.step` panel path | **Available** (since #773) | `coreMLStep` / `coreMLStepSupply` / `panelRegionStepSequence` |
+| Soft-deprecate `OCRContext.panelLocator` | **This change (#791)** | `@available(*, deprecated)` + this guide |
+| Keep shim for client migration | **Current window** | display-ocr-lab and any other `.ssocr` + locator clients |
+| Remove `OCRContext.panelLocator` | **Later major** (#799) | Only after known clients express equivalent behavior through `.step` |
+
+Do not remove the shim in the same release that introduces the deprecation while
+known clients still construct `OCRContext(..., panelLocator:)`.
