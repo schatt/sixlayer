@@ -260,7 +260,15 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             extractionConfidence: extractionConfidence,
             missingRequiredFields: missingFields,
             adjustedFields: adjustedFields,
-            uncategorizedExtractions: uncategorized
+            uncategorizedExtractions: uncategorized,
+            recognizedTexts: baseResult.recognizedTexts,
+            chosenPanelRect: baseResult.chosenPanelRect,
+            deskewDegrees: baseResult.deskewDegrees,
+            fieldSegments: baseResult.fieldSegments,
+            outcome: baseResult.outcome,
+            attempts: baseResult.attempts,
+            stepArtifacts: baseResult.stepArtifacts,
+            stepSlotProvenance: baseResult.stepSlotProvenance
         )
     }
 
@@ -323,7 +331,9 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             language: context.language,
             recognizedTexts: merged,
             chosenPanelRect: decoded.chosenPanelRect,
-            deskewDegrees: decoded.deskewDegrees
+            deskewDegrees: decoded.deskewDegrees,
+            outcome: decoded.outcome,
+            attempts: decoded.attempts
         )
         let pipeline = structuredExtractionOutcome(
             from: base,
@@ -353,7 +363,9 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             recognizedTexts: merged,
             chosenPanelRect: decoded.chosenPanelRect,
             deskewDegrees: decoded.deskewDegrees,
-            fieldSegments: pipeline.fieldSegments
+            fieldSegments: pipeline.fieldSegments,
+            outcome: decoded.outcome,
+            attempts: decoded.attempts
         )
     }
     
@@ -1235,7 +1247,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         context: OCRContext,
         strategy: OCRStrategy
     ) async throws -> (result: OCRResult, recognizedLineTexts: [String]) {
-        
+        let started = ContinuousClock.now
         return try await withCheckedThrowingContinuation { continuation in
             runVisionRequest(onResume: { continuation.resume(with: $0) }) { resume in
                 self.visionTextRecognitionRequestCount += 1
@@ -1250,10 +1262,15 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                         return
                     }
 
+                    let elapsed = started.duration(to: .now)
+                    let parts = elapsed.components
+                    let duration = TimeInterval(parts.seconds)
+                        + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
                     let outcome = self.processVisionResults(
                         observations: observations,
                         context: context,
-                        strategy: strategy
+                        strategy: strategy,
+                        duration: duration
                     )
                     resume(.success(outcome))
                 }
@@ -1299,7 +1316,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     private func processVisionResults(
         observations: [VNRecognizedTextObservation],
         context: OCRContext,
-        strategy: OCRStrategy
+        strategy: OCRStrategy,
+        duration: TimeInterval? = nil
     ) -> (result: OCRResult, recognizedLineTexts: [String]) {
         
         // Sort observations by position (top to bottom, left to right) for proper reading order
@@ -1372,9 +1390,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             confidence: averageConfidence,
             boundingBoxes: boundingBoxes,
             textTypes: textTypes,
-            processingTime: 0.0, // Will be set by caller
+            processingTime: duration ?? 0.0,
             language: context.language,
             uncategorizedExtractions: []
+        ).attachingVisionAttempt(
+            mode: strategy.processingMode,
+            duration: duration,
+            attemptDetail: context.attemptDetail
         )
         return (result, recognizedLineTexts)
     }
