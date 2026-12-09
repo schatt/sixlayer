@@ -312,3 +312,20 @@ slots or `.fail` (the default) to reject a sequence with no result contribution.
 Clients can build two sequences with identical ids and roles but different
 `.url(...)` or `.model(...)` values, run each through `OCRService`, and compare
 their results. SixLayer deliberately has no A/B orchestration or training API.
+
+### Whole-ssocr as one step — not maintained (#795)
+
+Wrapping the entire production `.ssocr` path as a single N=1 runner does **not**
+improve comparison matrices enough to justify a maintained recipe or helper.
+
+- An N=1 `.ocrResultMerge` step records only `step:<id>` on `result.attempts`.
+  Inner ssocr ladder rows (`locate:*`, `mask`, dual-pass tilts) are replaced, not
+  forwarded. Peer `.ssocr` keeps that ladder; the wrapper loses it.
+- Prefer peer `.ssocr` when the baseline must match production attempt fidelity.
+- Prefer the two-step panel → read recipe above when the matrix swaps only the
+  reader (or panel) while keeping the other step fixed.
+- If a matrix needs uniform `.step` attempt ids for every cell, clients already
+  own that: copy an N=1 `.runner` / `.fullOCR` cell with identical ids and roles.
+  SixLayer will not ship a `ssocrAsSingleStep` factory or first-class whole-ssocr
+  example that would hide editable structure or drift from `OCRService`'s `.ssocr`
+  call site.
