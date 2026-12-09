@@ -367,19 +367,24 @@ Clients can build two sequences with identical ids and roles but different
 `.url(...)` or `.model(...)` values, run each through `OCRService`, and compare
 their results. SixLayer deliberately has no A/B orchestration or training API.
 
-### Whole-ssocr as one step — not maintained (#795)
+### Whole-ssocr as one step (#795)
 
-Wrapping the entire production `.ssocr` path as a single N=1 runner does **not**
-improve comparison matrices enough to justify a maintained recipe or helper.
+For comparison matrices that need a uniform `.step` attempt id while still
+running the production localize+decode path, use the N=1 recipe factory:
 
-- An N=1 `.ocrResultMerge` step records only `step:<id>` on `result.attempts`.
-  Inner ssocr ladder rows (`locate:*`, `mask`, dual-pass tilts) are replaced, not
-  forwarded. Peer `.ssocr` keeps that ladder; the wrapper loses it.
-- Prefer peer `.ssocr` when the baseline must match production attempt fidelity.
-- Prefer the two-step panel → read recipe above when the matrix swaps only the
-  reader (or panel) while keeping the other step fixed.
-- If a matrix needs uniform `.step` attempt ids for every cell, clients already
-  own that: copy an N=1 `.runner` / `.fullOCR` cell with identical ids and roles.
-  SixLayer will not ship a `ssocrAsSingleStep` factory or first-class whole-ssocr
-  example that would hide editable structure or drift from `OCRService`'s `.ssocr`
-  call site.
+```swift
+let ssocrBaseline = CoreMLStepSequence.ssocrSingleStep()
+// or compose: CoreMLStep.ssocr(id: "baseline", name: "Baseline ssocr")
+
+let context = OCRContext(processingMode: .step, stepSequence: ssocrBaseline)
+let result = try await OCRService().processImage(image, context: context, strategy: stepStrategy)
+// result.attempts.map(\.id) == ["step:ssocr"]
+```
+
+`CoreMLStep.ssocr` / `CoreMLStepSequence.ssocrSingleStep` call
+`SevenSegmentOCR.decode` with `localizeDigitPanel: true` (same seam as peer
+`.ssocr`), optional `panelLocator`, deskew, concurrency, and attempt detail.
+
+Honest attempt contract: sequence `result.attempts` records `step:<id>` only.
+Peer `.ssocr` keeps the full inner ladder when that fidelity matters. Prefer the
+two-step panel → read recipe above when the matrix swaps only one stage.
