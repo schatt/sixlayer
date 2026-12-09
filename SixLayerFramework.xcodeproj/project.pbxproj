@@ -909,6 +909,7 @@
 		37313B0F21DCE3902CEEB09C /* PlatformSemanticLayer1ComponentAccessibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F9342638BB2FD2337A2ACE /* PlatformSemanticLayer1ComponentAccessibilityTests.swift */; };
 		3746F6C2AFA09B3B48BAA2CD /* CoreMLStepSequence797Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B0F6B9B5E7F883A5E154D9 /* CoreMLStepSequence797Tests.swift */; };
 		3754594485931D8E1DCC47F2 /* AccessibilityWorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D01FBA366BFF9EFA92140E1 /* AccessibilityWorkflowTests.swift */; };
+		37578F8FA11819D7D9C655C0 /* CoreMLSharedRecipeSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */; };
 		375C0E8F28B785E5D05C7167 /* PlatformPhotoTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF9E56CCC236FC337679E51 /* PlatformPhotoTypes.swift */; };
 		3771743CEC7948E890EFA845 /* PlatformSemanticLayer1ComponentAccessibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F9342638BB2FD2337A2ACE /* PlatformSemanticLayer1ComponentAccessibilityTests.swift */; };
 		37B8103C04C7D2BDDACF975C /* CoreMLStepRecipeBuilders.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE736D48B49B584328D4BDD8 /* CoreMLStepRecipeBuilders.swift */; };
@@ -1594,6 +1595,7 @@
 		6270BDFEF0595CAC55109B8A /* OCRPumpLabelAnchoredExtraction282Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5EBBF4825F5718495272822 /* OCRPumpLabelAnchoredExtraction282Tests.swift */; };
 		6277CF785246E4115BC5B6DD /* PlatformFrameSafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48D03D0B844A7EFD9C484D8F /* PlatformFrameSafetyTests.swift */; };
 		627AC8BD28E063D9470F99F0 /* PlatformPresentationFileImporterExtensionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9359CE6013D1EE44DAE681 /* PlatformPresentationFileImporterExtensionsTests.swift */; };
+		6291BBA4E0FE504EB13CD9E9 /* CoreMLSharedRecipeSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */; };
 		62930B6525F4B6F56690A2B7 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FD29C0E22A9BC103BC29D0D /* NotificationService.swift */; };
 		6294A888E2120F6DA9352C8D /* PlatformNotificationsLayer4.swift in Sources */ = {isa = PBXBuildFile; fileRef = E997166F3AC8C6B97C75C9A2 /* PlatformNotificationsLayer4.swift */; };
 		629AE37280C6D260E91D5D14 /* UITestContractAssertions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1518F9FB0020575E297E09D6 /* UITestContractAssertions.swift */; };
@@ -1629,6 +1631,7 @@
 		649AB8A862B72D59DE7CB034 /* BaseTestClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E931AD708DFE7065526FEC6 /* BaseTestClass.swift */; };
 		64AEA3268EEAA5ED2371EA99 /* OCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B30BDD76FF2484519764EE /* OCRService.swift */; };
 		64B55D0F0F82CD8E10C50C42 /* IntelligentDetailViewCategoryBUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3817786379FB86E8B7F2F1C2 /* IntelligentDetailViewCategoryBUITests.swift */; };
+		64C28452B88799D01CA8C404 /* CoreMLSharedRecipeSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */; };
 		64CA63EBC4822A7087E35CFF /* PlatformFileSystemUtilitiesAuditHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5EB7DCE495F701389D81F61 /* PlatformFileSystemUtilitiesAuditHost.swift */; };
 		64E210FF025A3D879111089C /* VisualDesignSystemTypographyTokensTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24375737E97FFA1068CA6268 /* VisualDesignSystemTypographyTokensTests.swift */; };
 		64EC8E7594B38C452A0A3203 /* HapticPublicSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E716C3AF85545F10A5F16B /* HapticPublicSurfaceTests.swift */; };
@@ -1780,6 +1783,7 @@
 		6DD15BBCF16AD85BB191D359 /* PlatformFrameSpacingUtilitiesAuditHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DB1C7B0FC905D229ED0EA3A /* PlatformFrameSpacingUtilitiesAuditHost.swift */; };
 		6DD1C7AD92BE1681F4A224E9 /* PlatformImageEXIFConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = E78E2F73FF05B263FEE3F2ED /* PlatformImageEXIFConfig.swift */; };
 		6DD47A2F0557376C83592075 /* macOSSpecificHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = F079FE15A3445C97332D7006 /* macOSSpecificHelpers.swift */; };
+		6DE291B2E0D28445C627578B /* CoreMLSharedRecipeSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */; };
 		6DFCF895C12C295E165164A3 /* PlatformIOSOptimizationsLayer5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D940A9E24796B88BFEC095D /* PlatformIOSOptimizationsLayer5.swift */; };
 		6E0C067FC15E8FD600F7469C /* XCUIElement+PlatformTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DE61517D5A3D9E00F5C9687 /* XCUIElement+PlatformTap.swift */; };
 		6E0CDE9784C8F561671B59B6 /* PlatformListExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0E259E3E0C3D534E4E569C /* PlatformListExtensions.swift */; };
@@ -3033,6 +3037,7 @@
 		BBC438A6379FCA8756787D3E /* SaturatingIntegerConversionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F9B0445EA01CC20118CC197 /* SaturatingIntegerConversionTests.swift */; };
 		BBCC3AD64106BFE61E36B537 /* SettingsPaneDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBDE891A63DBEB5D5337116C /* SettingsPaneDescriptor.swift */; };
 		BBDBAF98417729382331A6A4 /* AutomaticHIGComplianceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E750C6137215AC7DA682B22A /* AutomaticHIGComplianceTests.swift */; };
+		BBE945D54BF5500A6CBCB103 /* CoreMLSharedRecipeSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */; };
 		BC0F400A731ABE28C8807178 /* PlatformNotificationsLayer4.swift in Sources */ = {isa = PBXBuildFile; fileRef = E997166F3AC8C6B97C75C9A2 /* PlatformNotificationsLayer4.swift */; };
 		BC15F60BE09560C9F50BF073 /* ExtensibleHintsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD6705B90D42EF1DD053880B /* ExtensibleHintsTests.swift */; };
 		BC1C3F45F6457FC8AA5C7A1D /* PlatformFileSystemUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 997D8032D77A11032B4C503C /* PlatformFileSystemUtilities.swift */; };
@@ -5457,6 +5462,7 @@
 		DA5864720CF968FCFB1F1C92 /* PlatformBarcodeSemanticLayer1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformBarcodeSemanticLayer1.swift; sourceTree = "<group>"; };
 		DAFAA2ABB23F7EC2D1A5D131 /* LAYER4_ASSISTIVE_VISUAL_EVIDENCE_MATRIX.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = LAYER4_ASSISTIVE_VISUAL_EVIDENCE_MATRIX.md; sourceTree = "<group>"; };
 		DB045E66547E3EDF5BFD8D93 /* CardBadgeContentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardBadgeContentTests.swift; sourceTree = "<group>"; };
+		DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreMLSharedRecipeSchema.swift; sourceTree = "<group>"; };
 		DBDE891A63DBEB5D5337116C /* SettingsPaneDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPaneDescriptor.swift; sourceTree = "<group>"; };
 		DC5E09836BEAF088735EC3DC /* OCRL1VisualCorrectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRL1VisualCorrectionTests.swift; sourceTree = "<group>"; };
 		DC88B63F4FB1C3AA51203253 /* IntelligentCardExpansionLayer6.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligentCardExpansionLayer6.swift; sourceTree = "<group>"; };
@@ -7431,6 +7437,7 @@
 			isa = PBXGroup;
 			children = (
 				660449FBCF9CF0BAAD1E1D6B /* CardDisplayable.swift */,
+				DB28F09F0877A6DD24739A76 /* CoreMLSharedRecipeSchema.swift */,
 				67472B48C12289F16C58A758 /* CoreMLSharedRecipeSchemaEvaluation.swift */,
 				86ABC634B02A91E68618EADA /* CoreMLStepModelAdapterRegistry.swift */,
 				FE736D48B49B584328D4BDD8 /* CoreMLStepRecipeBuilders.swift */,
@@ -9489,6 +9496,7 @@
 				AFA7A815BF74F0DD610D7F48 /* CloudKitService+DataSyncHelpers.swift in Sources */,
 				8C934E7A90E23D406EF19BE2 /* CloudKitService+SwiftData.swift in Sources */,
 				E1FE3E1E9C75F2EF375BFAED /* CloudKitService.swift in Sources */,
+				BBE945D54BF5500A6CBCB103 /* CoreMLSharedRecipeSchema.swift in Sources */,
 				DB2DD78753BC3BC8F03FD9A4 /* CoreMLSharedRecipeSchemaEvaluation.swift in Sources */,
 				6D9B9D74D45B93FB3B0BCBB8 /* CoreMLStepModelAdapterRegistry.swift in Sources */,
 				07D6EBEC498CB4C80DAD2C76 /* CoreMLStepRecipeBuilders.swift in Sources */,
@@ -9834,6 +9842,7 @@
 				3980CC4E75F0F40EAFCF1F9B /* CloudKitService+DataSyncHelpers.swift in Sources */,
 				659A384FEDF9360323A1EC1E /* CloudKitService+SwiftData.swift in Sources */,
 				D4497B0504E1F523912F6B0E /* CloudKitService.swift in Sources */,
+				6DE291B2E0D28445C627578B /* CoreMLSharedRecipeSchema.swift in Sources */,
 				820FA901D8B17AC26C2A2BD6 /* CoreMLSharedRecipeSchemaEvaluation.swift in Sources */,
 				9A465A50830873FF5385F950 /* CoreMLStepModelAdapterRegistry.swift in Sources */,
 				CCED9F7341BAA8E9CF79F84D /* CoreMLStepRecipeBuilders.swift in Sources */,
@@ -10529,6 +10538,7 @@
 				6B8A0C896B2C0E9C2B5E3D8B /* CloudKitService+DataSyncHelpers.swift in Sources */,
 				98D687DA7F7C285567CD662E /* CloudKitService+SwiftData.swift in Sources */,
 				05C57BCE5623BD7921258778 /* CloudKitService.swift in Sources */,
+				6291BBA4E0FE504EB13CD9E9 /* CoreMLSharedRecipeSchema.swift in Sources */,
 				72080F8C8C82CC27947862B0 /* CoreMLSharedRecipeSchemaEvaluation.swift in Sources */,
 				EA11DBA14CFEE66EE5020E20 /* CoreMLStepModelAdapterRegistry.swift in Sources */,
 				37B8103C04C7D2BDDACF975C /* CoreMLStepRecipeBuilders.swift in Sources */,
@@ -11932,6 +11942,7 @@
 				9F49D4EC7FEEFCEB023A6308 /* CloudKitService+DataSyncHelpers.swift in Sources */,
 				E34528BE22E1AFE675DA36EA /* CloudKitService+SwiftData.swift in Sources */,
 				2C3A63E8FBF4DC9F68DFF0DA /* CloudKitService.swift in Sources */,
+				37578F8FA11819D7D9C655C0 /* CoreMLSharedRecipeSchema.swift in Sources */,
 				62B4C37FB1EF20C47D737C77 /* CoreMLSharedRecipeSchemaEvaluation.swift in Sources */,
 				73E05A7681FC8B766A926804 /* CoreMLStepModelAdapterRegistry.swift in Sources */,
 				522EBE9F7FAB54EA9CC1169A /* CoreMLStepRecipeBuilders.swift in Sources */,
@@ -12640,6 +12651,7 @@
 				4B7519E1712C11FECA4D6664 /* CloudKitService+DataSyncHelpers.swift in Sources */,
 				096429790047BA0A63D2215C /* CloudKitService+SwiftData.swift in Sources */,
 				08F0E5F19155EAF89A4783D6 /* CloudKitService.swift in Sources */,
+				64C28452B88799D01CA8C404 /* CoreMLSharedRecipeSchema.swift in Sources */,
 				2B73428F1C780D5E42EE6E23 /* CoreMLSharedRecipeSchemaEvaluation.swift in Sources */,
 				9EEEA7B7395E2194A393BCB5 /* CoreMLStepModelAdapterRegistry.swift in Sources */,
 				85AEB640F7E3F572012DF990 /* CoreMLStepRecipeBuilders.swift in Sources */,
