@@ -88,12 +88,17 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
 
         let base = recipeBaseDirectory.standardizedFileURL
         let candidate = base.appendingPathComponent(trimmed).standardizedFileURL
-        let basePath = base.path
-        let candidatePath = candidate.path
-        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
-        guard candidatePath == basePath || candidatePath.hasPrefix(prefix) else {
+        guard isPath(candidate.path, containedUnder: base.path) else {
             throw ModelPathError.escapedRecipeRoot
         }
         return candidate
+    }
+
+    private static func isPath(_ candidatePath: String, containedUnder basePath: String) -> Bool {
+        if candidatePath == basePath {
+            return true
+        }
+        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+        return candidatePath.hasPrefix(prefix)
     }
 }
