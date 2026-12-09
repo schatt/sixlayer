@@ -62,8 +62,8 @@ struct CoreMLStepSequence797Tests {
             ]
         )
 
+        #expect(input.preferredPanelInputID == "panel")
         let cropped = input.modelImage
-
         #expect(cropped.width == 40)
         #expect(cropped.height == 40)
     }
@@ -80,8 +80,8 @@ struct CoreMLStepSequence797Tests {
             ]
         )
 
+        #expect(input.preferredPanelInputID == "alpha")
         let cropped = input.modelImage
-
         #expect(cropped.width == 50)
         #expect(cropped.height == 50)
     }
