@@ -405,7 +405,11 @@ public enum SevenSegmentOCR {
                 panelLocator: nil,
                 isExtraPanel: true
             )
-            return read.extractedText.isEmpty ? nil : (rect, read)
+            // Region admission already required a confident lattice read, but
+            // re-decode can fall back to legacy underscore junk (`1_71_…`).
+            // Only join extras that still look like digit rows (#708).
+            guard Self.isJoinableExtraPanelRead(read.extractedText) else { return nil }
+            return (rect, read)
         }
         lastDecodeAnalysisLongEdge = chosenAnalysisEdge
         let picked = joinPanels(chosenRead, chosenPanel: chosenPanelPixels, additional: additional)
@@ -467,6 +471,20 @@ public enum SevenSegmentOCR {
             isValid: chosen.isValid,
             validationReason: chosen.validationReason
         )
+    }
+
+    /// Extra panels must still look like digit rows after re-decode: at least
+    /// two digits per non-empty line, and no unknown-cell marks. Legacy
+    /// fallback on a stroke crop can invent underscore runs that must not
+    /// join the frame text (#708).
+    static func isJoinableExtraPanelRead(_ text: String) -> Bool {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard !lines.isEmpty else { return false }
+        return lines.allSatisfy { line in
+            let s = String(line)
+            guard !s.contains("_") else { return false }
+            return s.filter(\.isNumber).count >= 2
+        }
     }
 
     /// Legacy vs lattice pick after both reads. Testable seam for #667.
@@ -2619,7 +2637,7 @@ private extension GrayBuffer {
         // largest pockets, take the one the flat read is surest of.
         let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
         guard candidates.count > 1 else {
-            return analysis.appendingDigitReadingPockets(to: [largest])
+            return analysis.rankingSealedAndStrokePanels(sealed: [largest])
                 .map { mapRect($0, from: analysis) }
         }
         func digits(in rect: CGRect) -> Int {
@@ -2661,25 +2679,72 @@ private extension GrayBuffer {
             guard !accepted.contains(where: { Self.overlaps($0, entry.rect) }) else { continue }
             accepted.append(entry.rect)
         }
-        return analysis.appendingDigitReadingPockets(to: accepted)
+        // Flat digit counts can crown an oversized sealed pocket that reads a
+        // few wrong glyphs (`881`). Stroke clusters that lattice-confirm as
+        // seven-segment text must be allowed to take primary when they rank
+        // higher — including when they sit inside that large pocket (#708).
+        return analysis.rankingSealedAndStrokePanels(sealed: accepted)
             .map { mapRect($0, from: analysis) }
     }
 
-    /// Starts from the glass-sized ranking, then appends other seven-segment
-    /// clusters the lattice locator confirms on this buffer (#708). Stroke
-    /// clusters are the general multi-region signal. Extras must be smaller
-    /// than the chosen primary so half-frame ink blobs cannot join.
-    fileprivate func appendingDigitReadingPockets(to glassCandidates: [CGRect]) -> [CGRect] {
-        var accepted = glassCandidates
-        guard let primary = glassCandidates.first else { return accepted }
-        let primaryArea = primary.width * primary.height
-        for rect in SevenSegmentLatticeReader.locateDigitRegions(
+    /// Merges glass-sized sealed candidates with lattice-confirmed stroke
+    /// clusters, then ranks so the best seven-segment read is primary (#708).
+    /// On a lattice-rank tie the tighter box wins, so a half-frame sealed
+    /// pocket cannot keep primary over the digit cluster it contains.
+    fileprivate func rankingSealedAndStrokePanels(sealed: [CGRect]) -> [CGRect] {
+        let strokes = SevenSegmentLatticeReader.locateDigitRegions(
             pixels: pixels, width: width, height: height
-        ) {
-            guard isLocalFrame(rect) else { continue }
-            guard rect.width * rect.height < primaryArea else { continue }
+        )
+        func score(_ rect: CGRect) -> (Int, Int, Int)? {
+            guard isLocalFrame(rect), let crop = panelCrop(rect) else { return nil }
+            var forRead = crop.upscaled(toLongEdge: SevenSegmentOCR.smallPanelTargetLongEdge)
+            let rows = SevenSegmentLatticeReader.readRefined(
+                pixels: forRead.pixels,
+                width: forRead.width,
+                height: forRead.height
+            )
+            let digits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+            guard digits >= 2 else { return nil }
+            let rank = SevenSegmentLatticeReader.rank(rows)
+            let area = Int(rect.width * rect.height)
+            return (rank.0, rank.1, -area)
+        }
+        var pool = sealed
+        for stroke in strokes {
+            // Keep overlapping stroke boxes in the pool so a tighter cluster
+            // can outrank the sealed pocket that contains it.
+            if !pool.contains(where: {
+                abs($0.minX - stroke.minX) < 1
+                    && abs($0.minY - stroke.minY) < 1
+                    && abs($0.width - stroke.width) < 1
+                    && abs($0.height - stroke.height) < 1
+            }) {
+                pool.append(stroke)
+            }
+        }
+        let ranked = pool.compactMap { rect -> (CGRect, (Int, Int, Int))? in
+            guard let s = score(rect) else { return nil }
+            return (rect, s)
+        }
+        .sorted { $0.1 > $1.1 }
+        var accepted: [CGRect] = []
+        for (rect, _) in ranked {
             guard !accepted.contains(where: { Self.overlaps($0, rect) }) else { continue }
             accepted.append(rect)
+        }
+        // Lattice scoring found nothing usable — keep the sealed order and
+        // still surface stroke extras that do not overlap the primary.
+        if accepted.isEmpty {
+            var fallback = sealed
+            guard let primary = sealed.first else { return fallback }
+            let primaryArea = primary.width * primary.height
+            for rect in strokes {
+                guard isLocalFrame(rect) else { continue }
+                guard rect.width * rect.height < primaryArea else { continue }
+                guard !fallback.contains(where: { Self.overlaps($0, rect) }) else { continue }
+                fallback.append(rect)
+            }
+            return fallback
         }
         return accepted
     }
