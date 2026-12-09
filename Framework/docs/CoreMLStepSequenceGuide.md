@@ -4,6 +4,11 @@
 execution order. Every step declares its prior inputs, artifact type, and final
 role. SixLayer does not choose model files or recipes for the app.
 
+On-disk recipe manifests remain client-owned. A shared framework Codable schema
+is **deferred** until multiple clients need compatible persistence — see
+[CoreMLSharedRecipeSchemaEvaluation.md](CoreMLSharedRecipeSchemaEvaluation.md)
+(#792).
+
 Use a non-empty sequence only with `.step`:
 
 ```swift
