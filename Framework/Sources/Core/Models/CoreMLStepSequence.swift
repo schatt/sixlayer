@@ -813,6 +813,9 @@ private struct CoreMLStepAccumulator {
         attempts: [OCRAttemptRecord]
     ) -> OCRResult {
         let materialized = materializedResult()
+        // Sequence attempt rows replace any attempts carried on merged
+        // `.ocrResult` artifacts, so N=1 recipes (including
+        // `ssocrSingleStep`) report `step:<id>` rather than the inner ladder.
         return materialized.replacing(
             outcome: outcome ?? materialized.sequenceOutcome,
             attempts: attempts,
