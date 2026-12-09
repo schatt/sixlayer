@@ -549,24 +549,30 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         .ocrResult
     ]
 
+    private static func expectedOutputType(
+        for kind: CoreMLStepKindID,
+        modelAdapters: CoreMLStepModelAdapterRegistry
+    ) throws -> CoreMLArtifactTypeID {
+        switch kind {
+        case .text:
+            return .ocrText
+        case .fullOCR:
+            return .ocrResult
+        default:
+            guard let registered = modelAdapters.outputType(for: kind) else {
+                throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+            }
+            return registered
+        }
+    }
+
     private static func validateModelKind(
         _ kind: CoreMLStepKindID,
         outputType: CoreMLArtifactTypeID,
         stepID: String,
         modelAdapters: CoreMLStepModelAdapterRegistry
     ) throws {
-        let expectedType: CoreMLArtifactTypeID
-        switch kind {
-        case .text:
-            expectedType = .ocrText
-        case .fullOCR:
-            expectedType = .ocrResult
-        default:
-            guard let registered = modelAdapters.outputType(for: kind) else {
-                throw CoreMLStepSequenceError.unsupportedModelKind(kind)
-            }
-            expectedType = registered
-        }
+        let expectedType = try expectedOutputType(for: kind, modelAdapters: modelAdapters)
         guard outputType == expectedType else {
             throw CoreMLStepSequenceError.modelKindOutputTypeMismatch(
                 stepID: stepID,
