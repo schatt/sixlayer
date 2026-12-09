@@ -1,92 +1,106 @@
-# Shared Codable CoreML Recipe Schema — Evaluation (#792)
+# Shared Codable CoreML Recipe Schema (#792)
 
 ## Verdict
 
-**Defer shipping a SixLayer-owned shared Codable recipe schema.**
+**Shipped:** SixLayer owns a shared Codable recipe schema (`CoreMLSharedRecipeManifest` /
+`CoreMLSharedRecipeSchema`) that clients can encode, decode, and materialize into a
+runtime `CoreMLStepSequence`.
 
-On-disk manifests stay **client-owned**. Clients continue to map their own
-persistence into runtime `CoreMLStepSequence` / `CoreMLStep` values. Revisit
-only when **at least two independent clients** need wire-compatible persisted
-recipes (`CoreMLSharedRecipeSchemaEvaluation.isSharedSchemaJustified`).
+Runners and in-memory `MLModel` values remain **code-only**. The on-disk schema
+covers URL-backed model steps (recipe-relative paths) plus kind / output / role
+metadata.
 
-This document records the evaluation required by #792. It does **not** introduce
-Codable recipe types or a framework loader.
+## API surface
 
-## Current inventory (precondition)
+| Type / API | Role |
+|---|---|
+| `CoreMLSharedRecipeManifest` | Codable document (`schemaVersion`, `artifactTypes`, `whenIncomplete`, `steps`) |
+| `CoreMLSharedRecipeStep` | One URL-backed step (`modelRelativePath`, `kind`, `outputType`, inputs, role) |
+| `CoreMLSharedRecipeSchema.encode` / `decode` | JSON round-trip; decode rejects unsupported versions |
+| `CoreMLSharedRecipeSchema.makeSequence(from:recipeBaseDirectory:)` | Materialize runtime sequence with fail-closed gates |
+| `CoreMLSharedRecipeSchema.migrate(_:to:)` | Explicit migration; v1→v1 is a no-op; other targets fail closed |
+| `CoreMLSharedRecipeSchemaEvaluation.resolveModelURL` | Recipe-relative path containment |
 
-| Client / surface | Persists shared step recipes? | Needs wire-compatible manifests with another client? |
-|---|---|---|
-| SixLayer runtime (`CoreMLStepSequence`) | No (in-memory / code-built) | N/A |
-| display-ocr-lab | No CoreML step-manifest persistence found | No |
-| Other apps (e.g. CarManager) | No known shared step-manifest consumers | No |
+Current version: **`schemaVersion = 1`** (`supportedSchemaVersions = 1...1`).
 
-**Compatible-persistence client count today: 0.** Gate (≥2) is not met.
-
-## Why runtime types are not Codable as-is
-
-`CoreMLStepSupply` includes:
-
-- `.url(URL)` — serializable in principle (with path policy below)
-- `.model(MLModel)` — in-memory; not a portable on-disk value
-- `.runner(CoreMLStepRunner)` — closure; not serializable
-
-A shared on-disk schema can therefore cover **model URL + kind (+ metadata)**
-only. Runners remain client code that bind after load.
-
-## Constraints any future shared schema must satisfy
-
-Locked in `CoreMLSharedRecipeSchemaEvaluation` and its unit tests:
+## Constraints (locked by tests)
 
 ### Schema versioning
 
 - Integer `schemaVersion` on every document.
-- Readers accept only versions in an explicit supported range
-  (`acceptsSchemaVersion(fileVersion:readerSupports:)`).
-- Unsupported (including future) versions fail closed — no best-effort decode.
+- Readers accept only versions in `supportedSchemaVersions`.
+- Unsupported (including future) versions fail closed.
 
 ### Unknown kinds / artifact types
 
-- Unknown model kind IDs and artifact type IDs **fail closed** (same posture as
-  the #773 runtime shell). Do not skip or rewrite unknown steps silently.
+- Model kinds must be built-in (`.text`, `.fullOCR`) or registered in
+  `CoreMLStepModelAdapterRegistry`.
+- Artifact types must be built-in or listed in `manifest.artifactTypes`.
+- Unknown values fail closed — never skipped.
 
 ### URL portability
 
-- Persist model locations as **paths relative to the recipe document root**
-  (or, later, security-scoped bookmark data — not absolute host paths).
-- Absolute filesystem paths must not be treated as portable across machines or
-  sandboxes.
+- Persist model locations as **paths relative to the recipe document root**.
+- Absolute host paths are not portable and are rejected on materialize.
 
 ### Security of external model paths
 
-- Resolve relative paths under the recipe base directory
-  (`resolveModelURL(relativePath:recipeBaseDirectory:)`).
-- Reject empty paths, absolute/`~` paths, and any resolution that escapes the
-  recipe root (`..` segments).
-- Never load arbitrary absolute paths from untrusted manifests.
+- Resolve under the recipe base directory.
+- Reject empty paths, absolute/`~` paths, and `..` escapes that leave the root.
 
 ### Migration
 
-- Crossing schema versions requires an **explicit** migration
-  (`requiresExplicitMigration(from:to:)`).
-- No silent reinterpretation of step semantics between versions.
+- Crossing versions requires an explicit migration path.
+- v1 has no cross-version migrators yet; targeting an unsupported version fails closed.
 
 ### Persistable supply surface
 
-- Only `.modelURL` supplies are persistable in a shared schema.
-- `.inMemoryModel` and `.runner` stay outside the shared wire format.
+- Only model URL supplies appear in the shared schema.
+- `.runner` / in-memory `.model` stay outside the wire format.
 
-## Recommendation and leftovers
+### Incomplete / fill modes
 
-| Decision | Bucket |
+- `whenIncomplete` maps to `.fail`, `.none`, or `.fillFromMode(OCRProcessingMode)`.
+- `fillFromMode("step")` (and unknown mode strings) fail closed.
+
+## Example
+
+```swift
+let manifest = CoreMLSharedRecipeManifest(
+    schemaVersion: 1,
+    artifactTypes: [],
+    whenIncomplete: .fail,
+    steps: [
+        CoreMLSharedRecipeStep(
+            id: "read",
+            name: "Read",
+            modelRelativePath: "models/reader.mlmodelc",
+            kind: "text",
+            outputType: "ocrText",
+            outputRole: .decodeSlot("segmentText")
+        )
+    ]
+)
+
+let data = try CoreMLSharedRecipeSchema.encode(manifest)
+let loaded = try CoreMLSharedRecipeSchema.decode(data)
+let sequence = try CoreMLSharedRecipeSchema.makeSequence(
+    from: loaded,
+    recipeBaseDirectory: recipeDirectoryURL
+)
+```
+
+## Leftovers
+
+| Item | Bucket |
 |---|---|
-| Do not ship framework Codable recipe types / loader now | **In scope for #792** (evaluation complete) |
-| Implement shared schema + loader when ≥2 clients need it | **Follow-up** — open a new issue only when the gate is met; do not pre-file speculative work |
-
-No child issues. No in-scope leftovers for this evaluation.
+| Cross-version migrators when v2 exists | **Follow-up** — open when a v2 schema is designed |
+| Security-scoped bookmarks as an alternate portable path form | **Follow-up** — optional; relative paths cover the current Done bar |
 
 ## References
 
 - Runtime guide: [CoreMLStepSequenceGuide.md](CoreMLStepSequenceGuide.md)
-- Evaluation API: `Framework/Sources/Core/Models/CoreMLSharedRecipeSchemaEvaluation.swift`
+- Implementation: `Framework/Sources/Core/Models/CoreMLSharedRecipeSchema.swift`
+- Path helpers: `Framework/Sources/Core/Models/CoreMLSharedRecipeSchemaEvaluation.swift`
 - Tests: `Development/Tests/SixLayerFrameworkUnitTests/Features/OCR/CoreMLSharedRecipeSchema792Tests.swift`
 - Parent epic: #773
