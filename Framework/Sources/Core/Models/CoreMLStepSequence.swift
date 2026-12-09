@@ -124,7 +124,7 @@ public enum CoreMLStepSupply: @unchecked Sendable {
     case runner(CoreMLStepRunner)
 }
 
-/// Identifier for a built-in model-to-artifact adapter.
+/// Identifier for a model-to-artifact adapter (built-in or client-registered).
 public struct CoreMLStepKindID: RawRepresentable, Hashable, Sendable {
     public let rawValue: String
 
@@ -235,12 +235,11 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         modelAdapters: CoreMLStepModelAdapterRegistry,
         resolveModel: (@Sendable (CoreMLStep) throws -> CoreMLStepLoadedModel)?
     ) async throws -> OCRResult {
-        // Deliberate red (#789): modelAdapters / resolveModel are accepted but unused
-        // until the green registry wiring lands.
-        _ = modelAdapters
-        _ = resolveModel
-        try validate()
-        let runners = try normalizeRunners()
+        try validate(modelAdapters: modelAdapters)
+        let runners = try normalizeRunners(
+            modelAdapters: modelAdapters,
+            resolveModel: resolveModel
+        )
         var artifacts: [String: CoreMLStepArtifact] = [:]
         var accumulator = CoreMLStepAccumulator()
         var attempts: [OCRAttemptRecord] = []
@@ -417,7 +416,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         }
     }
 
-    private func validate() throws {
+    private func validate(modelAdapters: CoreMLStepModelAdapterRegistry) throws {
         guard !steps.isEmpty else {
             throw CoreMLStepSequenceError.emptySequence
         }
@@ -470,35 +469,73 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                 guard let kind = step.kind else {
                     throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
                 }
-                try Self.validateModelKind(kind, outputType: step.outputType, stepID: step.id)
+                try Self.validateModelKind(
+                    kind,
+                    outputType: step.outputType,
+                    stepID: step.id,
+                    modelAdapters: modelAdapters
+                )
             #if canImport(CoreML)
             case .model:
                 guard let kind = step.kind else {
                     throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
                 }
-                try Self.validateModelKind(kind, outputType: step.outputType, stepID: step.id)
+                try Self.validateModelKind(
+                    kind,
+                    outputType: step.outputType,
+                    stepID: step.id,
+                    modelAdapters: modelAdapters
+                )
             #endif
             }
         }
     }
 
-    private func normalizeRunners() throws -> [CoreMLStepRunner] {
+    private func normalizeRunners(
+        modelAdapters: CoreMLStepModelAdapterRegistry,
+        resolveModel: (@Sendable (CoreMLStep) throws -> CoreMLStepLoadedModel)?
+    ) throws -> [CoreMLStepRunner] {
         try steps.map { step in
             switch step.supply {
             case .runner(let runner):
                 return runner
             case .url(let url):
+                if let resolveModel {
+                    let loaded = try resolveModel(step)
+                    return try Self.modelRunner(
+                        for: step,
+                        loaded: loaded,
+                        modelAdapters: modelAdapters
+                    )
+                }
                 #if canImport(CoreML)
                 guard url.isFileURL, let model = Self.loadModel(at: url) else {
                     throw CoreMLStepSequenceError.modelLoadFailed(stepID: step.id)
                 }
-                return try Self.modelRunner(for: step, model: model)
+                return try Self.modelRunner(
+                    for: step,
+                    loaded: CoreMLStepLoadedModel(model),
+                    modelAdapters: modelAdapters
+                )
                 #else
+                _ = url
                 throw CoreMLStepSequenceError.modelLoadFailed(stepID: step.id)
                 #endif
             #if canImport(CoreML)
             case .model(let model):
-                return try Self.modelRunner(for: step, model: model)
+                if let resolveModel {
+                    let loaded = try resolveModel(step)
+                    return try Self.modelRunner(
+                        for: step,
+                        loaded: loaded,
+                        modelAdapters: modelAdapters
+                    )
+                }
+                return try Self.modelRunner(
+                    for: step,
+                    loaded: CoreMLStepLoadedModel(model),
+                    modelAdapters: modelAdapters
+                )
             #endif
             }
         }
@@ -515,7 +552,8 @@ public struct CoreMLStepSequence: @unchecked Sendable {
     private static func validateModelKind(
         _ kind: CoreMLStepKindID,
         outputType: CoreMLArtifactTypeID,
-        stepID: String
+        stepID: String,
+        modelAdapters: CoreMLStepModelAdapterRegistry
     ) throws {
         let expectedType: CoreMLArtifactTypeID
         switch kind {
@@ -524,7 +562,10 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         case .fullOCR:
             expectedType = .ocrResult
         default:
-            throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+            guard let registered = modelAdapters.outputType(for: kind) else {
+                throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+            }
+            expectedType = registered
         }
         guard outputType == expectedType else {
             throw CoreMLStepSequenceError.modelKindOutputTypeMismatch(
@@ -536,27 +577,32 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         }
     }
 
-    #if canImport(CoreML)
-    private static func loadModel(at url: URL) -> MLModel? {
-        if url.pathExtension == "mlmodelc" {
-            return try? MLModel(contentsOf: url)
-        }
-        guard let compiledURL = try? MLModel.compileModel(at: url) else {
-            return nil
-        }
-        return try? MLModel(contentsOf: compiledURL)
-    }
-
     private static func modelRunner(
         for step: CoreMLStep,
-        model: MLModel
+        loaded: CoreMLStepLoadedModel,
+        modelAdapters: CoreMLStepModelAdapterRegistry
     ) throws -> CoreMLStepRunner {
         guard let kind = step.kind else {
             throw CoreMLStepSequenceError.modelKindRequired(stepID: step.id)
         }
-        try validateModelKind(kind, outputType: step.outputType, stepID: step.id)
+        try validateModelKind(
+            kind,
+            outputType: step.outputType,
+            stepID: step.id,
+            modelAdapters: modelAdapters
+        )
         let outputType = step.outputType
-        let model = SendableMLModel(model)
+
+        if let registered = modelAdapters.adapter(for: kind) {
+            let adapt = registered.adapt
+            return { input in
+                try input.checkCancellation()
+                return try await adapt(loaded, input)
+            }
+        }
+
+        #if canImport(CoreML)
+        let model = SendableMLModel(loaded.model)
         return { input in
             try input.checkCancellation()
             let prediction = try prediction(model: model.value, image: input.modelImage)
@@ -590,6 +636,20 @@ public struct CoreMLStepSequence: @unchecked Sendable {
                 throw CoreMLStepSequenceError.unsupportedModelKind(kind)
             }
         }
+        #else
+        throw CoreMLStepSequenceError.unsupportedModelKind(kind)
+        #endif
+    }
+
+    #if canImport(CoreML)
+    private static func loadModel(at url: URL) -> MLModel? {
+        if url.pathExtension == "mlmodelc" {
+            return try? MLModel(contentsOf: url)
+        }
+        guard let compiledURL = try? MLModel.compileModel(at: url) else {
+            return nil
+        }
+        return try? MLModel(contentsOf: compiledURL)
     }
 
     private static func prediction(
