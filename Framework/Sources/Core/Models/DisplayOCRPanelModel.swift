@@ -97,6 +97,17 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         )
     }
 
+    /// Preferred migration from `OCRContext.panelLocator` (#791).
+    /// Deliberate-red stub: empty sequence until green implementation.
+    public func panelRegionStepSequence(
+        id: String = "panel",
+        name: String = "Locate digit panel",
+        whenIncomplete: CoreMLStepIncompleteAction = .fail
+    ) -> CoreMLStepSequence {
+        _ = (id, name, whenIncomplete)
+        return CoreMLStepSequence(steps: [])
+    }
+
     /// Minimum fraction of a region that must lie inside the frame (#724 pixels).
     static let usableRegionMinimumInsideFraction: CGFloat = 0.75
     /// Vision boxes are often a few percent past 1.0 (#755 lab repro ≈59% inside).
