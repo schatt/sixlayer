@@ -82,22 +82,14 @@ extension CoreMLStepSequence {
         deskewMaximumDegrees: Double = 3,
         whenIncomplete: CoreMLStepIncompleteAction = .fail
     ) -> CoreMLStepSequence {
-        let panel = panelLocator.coreMLStep(id: panelID, name: panelName)
+        let panelStep = panelLocator.coreMLStep(id: panelID, name: panelName)
         let reader = decode
         let readSupply = CoreMLStepSupply.runner { input in
             try input.checkCancellation()
-            guard case .panelRect(let panel)? = input.artifacts[panelID] else {
+            guard case .panelRect(let box)? = input.artifacts[panelID] else {
                 throw CoreMLStepRecipeError.panelArtifactMissing(stepID: panelID)
             }
-            let cropRect = CGRect(
-                x: CGFloat(panel.x) * CGFloat(input.image.width),
-                y: CGFloat(panel.y) * CGFloat(input.image.height),
-                width: CGFloat(panel.width) * CGFloat(input.image.width),
-                height: CGFloat(panel.height) * CGFloat(input.image.height)
-            ).integral
-            guard let crop = input.image.cropping(to: cropRect) else {
-                throw CoreMLStepRecipeError.panelCropFailed
-            }
+            let crop = try Self.cropImage(input.image, toNormalizedBox: box)
             try input.checkCancellation()
             if let reader {
                 return .ocrResult(try await reader(crop))
@@ -110,7 +102,7 @@ extension CoreMLStepSequence {
             )
         }
         return displayOCR(
-            panel: panel,
+            panel: panelStep,
             readID: readID,
             readName: readName,
             readSupply: readSupply,
@@ -119,5 +111,21 @@ extension CoreMLStepSequence {
             readOutputRole: .ocrResultMerge,
             whenIncomplete: whenIncomplete
         )
+    }
+
+    private static func cropImage(
+        _ image: CGImage,
+        toNormalizedBox box: DisplayOCRNormalizedBox
+    ) throws -> CGImage {
+        let cropRect = CGRect(
+            x: CGFloat(box.x) * CGFloat(image.width),
+            y: CGFloat(box.y) * CGFloat(image.height),
+            width: CGFloat(box.width) * CGFloat(image.width),
+            height: CGFloat(box.height) * CGFloat(image.height)
+        ).integral
+        guard let crop = image.cropping(to: cropRect) else {
+            throw CoreMLStepRecipeError.panelCropFailed
+        }
+        return crop
     }
 }
