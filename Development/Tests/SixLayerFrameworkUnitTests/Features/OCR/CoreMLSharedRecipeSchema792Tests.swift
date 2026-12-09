@@ -161,27 +161,6 @@ struct CoreMLSharedRecipeSchema792Tests {
         let base = try makeRecipeBase()
         defer { try? FileManager.default.removeItem(at: base) }
 
-        let manifest = CoreMLSharedRecipeManifest(
-            schemaVersion: 1,
-            artifactTypes: ["app.feature-vector.v1"],
-            whenIncomplete: .fillFromMode("ssocr"),
-            steps: [
-                CoreMLSharedRecipeStep(
-                    id: "extract",
-                    name: "Extract",
-                    modelRelativePath: "models/reader.mlmodelc",
-                    kind: "text",
-                    outputType: "app.feature-vector.v1",
-                    inputs: [],
-                    outputRole: .feedForward
-                )
-            ]
-        )
-
-        // kind "text" expects ocrText at runtime — use custom type only as declared catalog entry
-        // with a kind that isn't constrained: for text kind, output must be ocrText.
-        // Instead verify fillFromMode + custom catalog on a valid text step, and custom type
-        // as an additional declared type used by an input edge after a text step.
         let usable = CoreMLSharedRecipeManifest(
             schemaVersion: 1,
             artifactTypes: ["app.feature-vector.v1"],
@@ -198,7 +177,6 @@ struct CoreMLSharedRecipeSchema792Tests {
                 )
             ]
         )
-        _ = manifest // keep shape documented; runtime mapping covered via `usable`
         let sequence = try CoreMLSharedRecipeSchema.makeSequence(
             from: usable,
             recipeBaseDirectory: base
