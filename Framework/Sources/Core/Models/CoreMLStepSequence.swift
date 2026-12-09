@@ -50,6 +50,7 @@ public struct CoreMLDecodeSlotID: RawRepresentable, Hashable, Sendable {
     public static let panelRegion = Self(rawValue: "panelRegion")
     public static let segmentText = Self(rawValue: "segmentText")
     public static let printedLabels = Self(rawValue: "printedLabels")
+    public static let structuredFields = Self(rawValue: "structuredFields")
     public static let barcodes = Self(rawValue: "barcodes")
     public static let color = Self(rawValue: "color")
     public static let fullResult = Self(rawValue: "fullResult")
@@ -287,6 +288,9 @@ public struct CoreMLStepSequence: @unchecked Sendable {
         var accumulator = CoreMLStepAccumulator()
         var attempts: [OCRAttemptRecord] = []
 
+        // Ordered-linear schedule (#794): array order is execution order even when
+        // steps declare no mutual inputs. DAG / parallel / mid-graph branching stay
+        // out of V1; see CoreMLStepSequenceGuide.md “Execution model”.
         for (step, runner) in zip(steps, runners) {
             if Task.isCancelled {
                 return accumulator.result(outcome: .cancelled, attempts: attempts)
@@ -789,6 +793,7 @@ private struct CoreMLStepAccumulator {
         if !current.structuredData.isEmpty {
             overlay = overlay.replacing(structuredData: [:])
         } else if !fill.structuredData.isEmpty {
+            slotProvenance[.structuredFields] = contributor
             contributed = true
         }
         if !current.recognizedTexts.isEmpty {
@@ -1068,12 +1073,26 @@ private extension String {
     }
 }
 
-private extension CoreMLStepInput {
+extension CoreMLStepInput {
+    /// Preferred panel input id for built-in model crops (#797): `"panel"` when that
+    /// artifact is a `.panelRect`; otherwise the lexicographically least key among
+    /// `.panelRect` inputs.
+    var preferredPanelInputID: String? {
+        if case .panelRect = artifacts["panel"] {
+            return "panel"
+        }
+        return artifacts.keys.sorted().first { key in
+            if case .panelRect = artifacts[key] { return true }
+            return false
+        }
+    }
+
+    /// Crop for built-in model runners using ``preferredPanelInputID``.
     var modelImage: CGImage {
-        guard let panel = artifacts.values.lazy.compactMap({ artifact -> DisplayOCRNormalizedBox? in
-            guard case .panelRect(let value) = artifact else { return nil }
-            return value
-        }).first else {
+        guard
+            let panelID = preferredPanelInputID,
+            case .panelRect(let panel) = artifacts[panelID]
+        else {
             return image
         }
         let width = CGFloat(image.width)

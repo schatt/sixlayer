@@ -3,8 +3,9 @@
 //  SixLayerFramework
 //
 //  Runtime panel localizer load (#609 / #706). Create ML *training* lives in
-//  display-ocr-lab. Apps pass a trained model via `DisplayOCRPanelLocator.coreML`
-//  into `OCRContext.panelLocator`.
+//  display-ocr-lab. Prefer `DisplayOCRPanelLocator.coreML` → `panelRegionStepSequence`
+//  / `coreMLStep` under `OCRProcessingMode.step` (#791). `OCRContext.panelLocator`
+//  remains a deprecated `.ssocr` compatibility shim.
 //
 
 import CoreGraphics
@@ -97,6 +98,19 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         )
     }
 
+    /// Preferred migration from `OCRContext.panelLocator` (#791).
+    /// One-step `.step` sequence that writes `.panelRegion` with honest provenance.
+    public func panelRegionStepSequence(
+        id: String = "panel",
+        name: String = "Locate digit panel",
+        whenIncomplete: CoreMLStepIncompleteAction = .fail
+    ) -> CoreMLStepSequence {
+        CoreMLStepSequence(
+            steps: [coreMLStep(id: id, name: name)],
+            whenIncomplete: whenIncomplete
+        )
+    }
+
     /// Minimum fraction of a region that must lie inside the frame (#724 pixels).
     static let usableRegionMinimumInsideFraction: CGFloat = 0.75
     /// Vision boxes are often a few percent past 1.0 (#755 lab repro ≈59% inside).
@@ -162,9 +176,12 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         )
     }
 
-    /// Load a custom trained panel model for OCR. Pass the result as
-    /// `OCRContext.panelLocator`. Returns nil when the file is missing or
-    /// is not a Core ML model — the caller then uses the classical finder.
+    /// Load a custom trained panel model for OCR. Prefer wrapping the result
+    /// with ``panelRegionStepSequence(id:name:whenIncomplete:)`` under
+    /// ``OCRProcessingMode/step`` (#791). Passing it as deprecated
+    /// `OCRContext.panelLocator` remains supported for `.ssocr` during the
+    /// deprecation window. Returns nil when the file is missing or is not a
+    /// Core ML model — the caller then uses the classical finder.
     public static func coreML(modelAt url: URL) -> DisplayOCRPanelLocator? {
         if case .loaded(let locator) = loadCoreML(modelAt: url) { return locator }
         return nil

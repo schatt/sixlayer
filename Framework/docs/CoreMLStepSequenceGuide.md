@@ -4,6 +4,13 @@
 execution order. Every step declares its prior inputs, artifact type, and final
 role. SixLayer does not choose model files or recipes for the app.
 
+Thin optional factories (`CoreMLStepSequence.singleStep`, `.displayOCR`,
+`.ssocrAsSteps`) mirror the copy/paste recipes below. They return ordinary
+sequences whose `.steps` stay public and editable, and they take client-owned
+supplies or locators — never hardcode app model filenames. Prefer copy/paste
+when you want the full recipe in the app; use a factory when you want the same
+shape without drifting from these examples.
+
 Use a non-empty sequence only with `.step`:
 
 ```swift
@@ -26,6 +33,41 @@ let result = try await OCRService().processImage(
 Missing, empty, duplicated, forward-referencing, and type-mismatched sequences
 fail closed. A runner should call `input.checkCancellation()` during long work.
 SixLayer also stops before scheduling the next step after cancellation.
+
+## Execution model (evaluated #794)
+
+V1 stays an **ordered linear** sequence. Array order is both the dependency
+topo-order clients must supply and the runtime schedule. Steps with no mutual
+inputs still run one-at-a-time in that order so attempt IDs, slot provenance,
+cancellation (“stop before the next step”), and fill-after-incomplete stay
+deterministic.
+
+### Measured recipes checked
+
+From the #773 guide and `CoreMLStepSequence773Tests` / `CoreMLStepSequence794Tests`:
+
+| Recipe shape | Graph need? |
+| --- | --- |
+| N=1 full / text / structured result | Chain of length 1 |
+| Panel → digit / field reader | Strict chain (crop depends on panel) |
+| Multi-slot writers (later write wins) | Ordered merge; independent *slots* still share one schedule |
+| Custom artifact → consumer | Chain |
+| Incomplete + `.fillFromMode` | Post-sequence fill, not a mid-graph branch |
+| Client A/B model swap | Two separate sequences, not conditional edges |
+
+No measured client recipe required DAG scheduling, mid-graph conditionals, or
+framework-owned parallel steps. “Independent” contributors in the multi-step
+template (for example printed labels beside a panel reader) remain expressible
+as later array entries; clients who want true concurrency own that outside
+`.step`.
+
+### Recommendation
+
+**Do not pursue** framework DAG / parallel / branching APIs now. Revisit only
+when a measured recipe cannot meet latency or topology constraints with ordered
+linear steps plus client-chosen alternate sequences. If that revisit happens,
+preserve deterministic artifacts, cooperative cancellation, resource limits, and
+honest provenance before any concurrent schedule lands.
 
 ## Typed inter-step I/O
 
@@ -124,6 +166,8 @@ never upgraded.
 
 This copy/paste example localizes the panel and then runs the existing
 seven-segment reader on that crop. The app owns the two-step recipe.
+`CoreMLStepSequence.ssocrAsSteps(panelLocator:decode:)` builds the same
+inspectable two-step shape when you already have a `DisplayOCRPanelLocator`.
 
 ```swift
 enum AppOCRStepError: Error {
@@ -200,8 +244,10 @@ let attemptIDs = result.attempts.map(\.id) // "step:panel", "step:read", ...
 ## Swap one step for a client model
 
 Keep the panel runner above and replace only `read`. Supply either the app's
-model URL or an already-loaded model. The built-in text adapter reads the
-referenced panel artifact and sends the panel crop to the model.
+model URL or an already-loaded model. The built-in text adapter crops via the
+preferred panel input id: `"panel"` when that artifact is a `.panelRect`,
+otherwise the lexicographically first `.panelRect` input among the step's
+declared inputs.
 
 ```swift
 let modelReadStep = CoreMLStep(
@@ -238,18 +284,21 @@ The `.text` adapter expects one Core ML image input, one string output named
 A model that produces the entire read is an N=1 recipe, not a separate mode.
 
 ```swift
-let singleStepSequence = CoreMLStepSequence(
-    steps: [
-        CoreMLStep(
-            id: "full-read",
-            name: "Full OCR",
-            supply: .url(fullOCRModelURL),
-            kind: .fullOCR,
-            outputType: .ocrResult,
-            outputRole: .ocrResultMerge
-        )
-    ]
+let singleStepSequence = CoreMLStepSequence.singleStep(
+    supply: .url(fullOCRModelURL),
+    kind: .fullOCR
 )
+// Equivalent expanded form:
+// CoreMLStepSequence(steps: [
+//     CoreMLStep(
+//         id: "full-read",
+//         name: "Full OCR",
+//         supply: .url(fullOCRModelURL),
+//         kind: .fullOCR,
+//         outputType: .ocrResult,
+//         outputRole: .ocrResultMerge
+//     )
+// ])
 ```
 
 The `.fullOCR` adapter has the same image/text/confidence output convention and
@@ -295,21 +344,16 @@ hosts need isolation from `.shared`.
 ## Multi-step Core ML template
 
 The panel step can remain an app runner while a Core ML reader consumes its
-artifact. Add independent contributors in the same way:
+artifact. Add independent contributors in the same way. The thin
+`CoreMLStepSequence.displayOCR(panel:readSupply:additionalSteps:)` factory
+assembles the same panel → read (+ extras) shape:
 
 ```swift
-let multiStepSequence = CoreMLStepSequence(
-    steps: [
-        panelStep, // copy the complete runner-backed definition above
-        CoreMLStep(
-            id: "read",
-            name: "Read panel",
-            supply: .model(loadedReadModel),
-            kind: .text,
-            outputType: .ocrText,
-            inputs: [.init("panel", type: .panelRect)],
-            outputRole: .decodeSlot(.segmentText)
-        ),
+let multiStepSequence = CoreMLStepSequence.displayOCR(
+    panel: panelStep, // copy the complete runner-backed definition above
+    readSupply: .model(loadedReadModel),
+    readKind: .text,
+    additionalSteps: [
         CoreMLStep(
             id: "labels",
             name: "Printed labels",
@@ -358,8 +402,12 @@ let partialSequence = CoreMLStepSequence(
 ```
 
 The fill appears as `fill:ssocr` in `result.attempts`; it is never reported as a
-step-only win. `.fillFromMode(.step)` is invalid. Use `.none` to return partial
-slots or `.fail` (the default) to reject a sequence with no result contribution.
+step-only win. When fill contributes missing text, panel, labels, or structured
+fields, `stepSlotProvenance` records the matching slot
+(`.segmentText`, `.panelRegion`, `.printedLabels`, `.structuredFields`) with the
+`fill:<mode>` contributor. `.fillFromMode(.step)` is invalid. Use `.none` to
+return partial slots or `.fail` (the default) to reject a sequence with no
+result contribution.
 
 ## Client-owned comparisons
 
@@ -388,3 +436,55 @@ let result = try await OCRService().processImage(image, context: context, strate
 Honest attempt contract: sequence `result.attempts` records `step:<id>` only.
 Peer `.ssocr` keeps the full inner ladder when that fidelity matters. Prefer the
 two-step panel → read recipe above when the matrix swaps only one stage.
+## Migrating from `OCRContext.panelLocator` (#791)
+
+`OCRContext.panelLocator` is a deprecated `.ssocr` compatibility shim. Panel
+localization is an ordinary `.step` decode-slot contribution via
+`DisplayOCRPanelLocator.coreMLStep` / `panelRegionStepSequence`, with honest
+`stepSlotProvenance[.panelRegion]` (for example `step:panel`).
+
+### Inventory (known consumers)
+
+| Consumer | Path | Notes |
+| --- | --- | --- |
+| SixLayer `OCRService` | `.ssocr` → `SevenSegmentOCR.decode(..., panelLocator:)` | Internal wiring of the shim |
+| SixLayer OCR image tests | `OCRSevenSegment576Tests` | Direct `SevenSegmentOCR.decode` with locator |
+| display-ocr-lab | `OCRContext(..., panelLocator:)` / evaluation helpers | Primary external client; migrate before removal |
+| CarManager | — | No `panelLocator` hits as of #791 inventory |
+
+`SevenSegmentOCR.decode(panelLocator:)` remains a low-level primitive for cropped
+reads and tests; the parallel public seam being retired is
+`OCRContext.panelLocator` on `.ssocr`.
+
+### Migration
+
+```swift
+let locator = DisplayOCRPanelLocator.coreML(modelAt: modelURL)!
+
+// Deprecated (.ssocr shim):
+// let context = OCRContext(processingMode: .ssocr, panelLocator: locator)
+
+// Preferred (.step with honest provenance):
+let context = OCRContext(
+    processingMode: .step,
+    stepSequence: locator.panelRegionStepSequence(
+        id: "panel",
+        name: "Locate digit panel"
+    )
+)
+```
+
+Compose additional read/label steps after the panel step (see examples above).
+`result.stepSlotProvenance[.panelRegion]` names the contributing step.
+
+### Availability / deprecation milestones
+
+| Milestone | Status | Notes |
+| --- | --- | --- |
+| Equivalent `.step` panel path | **Available** (since #773) | `coreMLStep` / `coreMLStepSupply` / `panelRegionStepSequence` |
+| Soft-deprecate `OCRContext.panelLocator` | **This change (#791)** | `@available(*, deprecated)` + this guide |
+| Keep shim for client migration | **Current window** | display-ocr-lab and any other `.ssocr` + locator clients |
+| Remove `OCRContext.panelLocator` | **Later major** (#799) | Only after known clients express equivalent behavior through `.step` |
+
+Do not remove the shim in the same release that introduces the deprecation while
+known clients still construct `OCRContext(..., panelLocator:)`.
