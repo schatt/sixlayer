@@ -5,7 +5,6 @@
 //  Thin recipe builders for common Core ML step sequences (#795).
 //
 
-import CoreGraphics
 import Foundation
 
 public extension CoreMLStep {
