@@ -324,6 +324,12 @@ public struct OCRContext: Sendable {
 
     /// Trained panel localizer for ``OCRProcessingMode/ssocr``. Nil keeps the
     /// classical finder (#609).
+    ///
+    /// Deprecated (#791): prefer ``OCRProcessingMode/step`` with
+    /// ``DisplayOCRPanelLocator/panelRegionStepSequence(id:name:whenIncomplete:)``
+    /// (or ``DisplayOCRPanelLocator/coreMLStep(id:name:)``) so panel localization
+    /// is an ordinary decode-slot contribution with honest provenance.
+    @available(*, deprecated, message: "Use OCRProcessingMode.step with DisplayOCRPanelLocator.panelRegionStepSequence (or coreMLStep). GitHub #791.")
     public let panelLocator: DisplayOCRPanelLocator?
 
     /// Client-defined steps for ``OCRProcessingMode/step``. Required for that mode
