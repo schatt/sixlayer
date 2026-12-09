@@ -773,8 +773,36 @@ public struct OCRResult: Sendable {
         duration: TimeInterval? = nil,
         attemptDetail: OCRAttemptDetail = .summary
     ) -> OCRResult {
-        // Deliberate stub for #769 red — producers not wired yet.
-        self
+        OCRResult(
+            extractedText: extractedText,
+            confidence: confidence,
+            boundingBoxes: boundingBoxes,
+            textTypes: textTypes,
+            processingTime: processingTime,
+            language: language,
+            structuredData: structuredData,
+            extractionConfidence: extractionConfidence,
+            missingRequiredFields: missingRequiredFields,
+            adjustedFields: adjustedFields,
+            uncategorizedExtractions: uncategorizedExtractions,
+            recognizedTexts: recognizedTexts,
+            isValid: isValid,
+            validationReason: validationReason,
+            chosenPanelRect: chosenPanelRect,
+            deskewDegrees: deskewDegrees,
+            fieldSegments: fieldSegments,
+            outcome: outcome,
+            attempts: [
+                OCRVisionAttemptLedger.record(
+                    mode: mode,
+                    result: self,
+                    duration: duration,
+                    attemptDetail: attemptDetail
+                )
+            ],
+            stepArtifacts: stepArtifacts,
+            stepSlotProvenance: stepSlotProvenance
+        )
     }
 }
 
@@ -783,8 +811,7 @@ public struct OCRResult: Sendable {
 /// Builds the single within-call attempt row for Vision / non-ssocr producers (#769).
 public enum OCRVisionAttemptLedger {
     public static func attemptID(for mode: OCRProcessingMode) -> String {
-        // Deliberate wrong id for #769 red.
-        "stub"
+        "vision:\(mode.rawValue)"
     }
 
     public static func record(
@@ -794,15 +821,44 @@ public enum OCRVisionAttemptLedger {
         chosen: Bool = true,
         attemptDetail: OCRAttemptDetail = .summary
     ) -> OCRAttemptRecord {
-        // Deliberate wrong row for #769 red.
-        OCRAttemptRecord(
-            id: "stub",
-            text: nil,
-            confidence: 0,
-            duration: nil,
-            outcome: .failed(reason: "stub"),
-            chosen: false
-        )
+        let text = result.extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attemptOutcome: OCRAttemptOutcome
+        switch result.outcome {
+        case .success:
+            attemptOutcome = text.isEmpty ? .noText : .success
+        case .noText:
+            attemptOutcome = .noText
+        case .inputFailed:
+            attemptOutcome = .inputFailed
+        case .cancelled:
+            attemptOutcome = .cancelled
+        }
+        switch attemptDetail {
+        case .summary:
+            return OCRAttemptRecord(
+                id: attemptID(for: mode),
+                text: text.isEmpty ? nil : text,
+                confidence: result.confidence,
+                duration: duration,
+                outcome: attemptOutcome,
+                chosen: chosen
+            )
+        case .detailed:
+            return OCRAttemptRecord(
+                id: attemptID(for: mode),
+                text: text.isEmpty ? nil : text,
+                confidence: result.confidence,
+                duration: duration,
+                outcome: attemptOutcome,
+                chosen: chosen,
+                boundingBoxes: result.boundingBoxes,
+                structuredData: result.structuredData,
+                panelRect: result.chosenPanelRect,
+                deskewDegrees: result.deskewDegrees,
+                fieldSegments: result.fieldSegments,
+                recognizedTexts: result.recognizedTexts
+            )
+        }
     }
 }
 
