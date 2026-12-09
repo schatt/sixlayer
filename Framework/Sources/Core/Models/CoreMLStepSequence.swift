@@ -649,6 +649,7 @@ private struct CoreMLStepAccumulator {
         if !current.structuredData.isEmpty {
             overlay = overlay.replacing(structuredData: [:])
         } else if !fill.structuredData.isEmpty {
+            slotProvenance[.structuredFields] = contributor
             contributed = true
         }
         if !current.recognizedTexts.isEmpty {
@@ -926,13 +927,25 @@ private extension String {
 }
 
 extension CoreMLStepInput {
-    /// Crop for built-in model runners. Prefers the `"panel"` input id when it is a
-    /// `.panelRect`; otherwise the lexicographically first panelRect input id (#797).
+    /// Preferred panel input id for built-in model crops (#797): `"panel"` when that
+    /// artifact is a `.panelRect`; otherwise the lexicographically least key among
+    /// `.panelRect` inputs.
+    var preferredPanelInputID: String? {
+        if case .panelRect = artifacts["panel"] {
+            return "panel"
+        }
+        return artifacts.keys.sorted().first { key in
+            if case .panelRect = artifacts[key] { return true }
+            return false
+        }
+    }
+
+    /// Crop for built-in model runners using ``preferredPanelInputID``.
     var modelImage: CGImage {
-        guard let panel = artifacts.values.lazy.compactMap({ artifact -> DisplayOCRNormalizedBox? in
-            guard case .panelRect(let value) = artifact else { return nil }
-            return value
-        }).first else {
+        guard
+            let panelID = preferredPanelInputID,
+            case .panelRect(let panel) = artifacts[panelID]
+        else {
             return image
         }
         let width = CGFloat(image.width)
