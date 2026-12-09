@@ -415,7 +415,7 @@ Compose additional read/label steps after the panel step (see examples above).
 | Equivalent `.step` panel path | **Available** (since #773) | `coreMLStep` / `coreMLStepSupply` / `panelRegionStepSequence` |
 | Soft-deprecate `OCRContext.panelLocator` | **This change (#791)** | `@available(*, deprecated)` + this guide |
 | Keep shim for client migration | **Current window** | display-ocr-lab and any other `.ssocr` + locator clients |
-| Remove `OCRContext.panelLocator` | **Later major** | Only after known clients express equivalent behavior through `.step`; track as its own follow-up when scheduling removal |
+| Remove `OCRContext.panelLocator` | **Later major** (#799) | Only after known clients express equivalent behavior through `.step` |
 
 Do not remove the shim in the same release that introduces the deprecation while
 known clients still construct `OCRContext(..., panelLocator:)`.
