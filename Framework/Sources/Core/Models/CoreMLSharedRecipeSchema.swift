@@ -3,7 +3,9 @@
 //  SixLayerFramework
 //
 //  Shared Codable CoreML recipe schema (#792).
-//  Deliberately incorrect stub for TDD red; corrected in green.
+//  On-disk manifests use recipe-relative model paths + kind/output metadata.
+//  Runners and in-memory MLModel values are not representable; clients bind those
+//  in code after loading URL-backed steps.
 //
 
 import Foundation
@@ -65,7 +67,7 @@ public struct CoreMLSharedRecipeManifest: Codable, Equatable, Sendable {
     public var steps: [CoreMLSharedRecipeStep]
 
     public init(
-        schemaVersion: Int,
+        schemaVersion: Int = CoreMLSharedRecipeSchema.currentSchemaVersion,
         artifactTypes: [String] = [],
         whenIncomplete: CoreMLSharedRecipeIncompleteAction = .fail,
         steps: [CoreMLSharedRecipeStep]
@@ -86,65 +88,135 @@ public enum CoreMLSharedRecipeSchemaError: Error, Equatable, Sendable {
     case emptySteps
 }
 
+/// Encode/decode and materialize a shared Codable CoreML recipe schema.
 public enum CoreMLSharedRecipeSchema: Sendable {
-    /// WRONG for red: pretend current is 0.
-    public static let currentSchemaVersion = 0
+    public static let currentSchemaVersion = 1
+    public static let supportedSchemaVersions: ClosedRange<Int> = 1...1
 
-    /// WRONG for red: accept anything non-negative via decode path.
-    public static let supportedSchemaVersions: ClosedRange<Int> = 0...99
+    private static let builtInArtifactTypeRawValues: Set<String> = [
+        CoreMLArtifactTypeID.panelRect.rawValue,
+        CoreMLArtifactTypeID.ocrText.rawValue,
+        CoreMLArtifactTypeID.recognizedTexts.rawValue,
+        CoreMLArtifactTypeID.structuredData.rawValue,
+        CoreMLArtifactTypeID.ocrResult.rawValue
+    ]
 
     public static func encode(_ manifest: CoreMLSharedRecipeManifest) throws -> Data {
         try JSONEncoder().encode(manifest)
     }
 
-    /// WRONG for red: decode without version gate.
     public static func decode(_ data: Data) throws -> CoreMLSharedRecipeManifest {
-        try JSONDecoder().decode(CoreMLSharedRecipeManifest.self, from: data)
+        let manifest = try JSONDecoder().decode(CoreMLSharedRecipeManifest.self, from: data)
+        try requireSupportedSchemaVersion(manifest.schemaVersion)
+        return manifest
     }
 
-    /// WRONG for red: always return input.
     public static func migrate(
         _ manifest: CoreMLSharedRecipeManifest,
         to version: Int
     ) throws -> CoreMLSharedRecipeManifest {
-        manifest
+        try requireSupportedSchemaVersion(version)
+        guard manifest.schemaVersion == version else {
+            // No cross-version migrations yet; require an explicit future path.
+            throw CoreMLSharedRecipeSchemaError.unsupportedSchemaVersion(version)
+        }
+        return manifest
     }
 
     public static func requiresExplicitMigration(from: Int, to: Int) -> Bool {
-        false
+        from != to
     }
 
-    /// WRONG for red: no kind/type/path validation; absolute paths allowed.
     public static func makeSequence(
         from manifest: CoreMLSharedRecipeManifest,
         recipeBaseDirectory: URL,
         modelAdapters: CoreMLStepModelAdapterRegistry = .shared
     ) throws -> CoreMLStepSequence {
+        try requireSupportedSchemaVersion(manifest.schemaVersion)
+        guard !manifest.steps.isEmpty else {
+            throw CoreMLSharedRecipeSchemaError.emptySteps
+        }
+
+        let knownArtifactTypes = builtInArtifactTypeRawValues.union(manifest.artifactTypes)
+        let incomplete = try mapIncomplete(manifest.whenIncomplete)
+
         let steps = try manifest.steps.map { step -> CoreMLStep in
-            let url: URL
-            let trimmed = step.modelRelativePath.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("/") {
-                url = URL(fileURLWithPath: trimmed)
-            } else {
-                url = recipeBaseDirectory.appendingPathComponent(trimmed)
+            try requireKnownKind(step.kind, modelAdapters: modelAdapters)
+            try requireKnownArtifactType(step.outputType, known: knownArtifactTypes)
+            for input in step.inputs {
+                try requireKnownArtifactType(input.type, known: knownArtifactTypes)
             }
+
+            let modelURL = try CoreMLSharedRecipeSchemaError.wrappingModelPath {
+                try CoreMLSharedRecipeSchemaEvaluation.resolveModelURL(
+                    relativePath: step.modelRelativePath,
+                    recipeBaseDirectory: recipeBaseDirectory
+                )
+            }
+
             return CoreMLStep(
                 id: step.id,
                 name: step.name,
-                supply: .url(url),
+                supply: .url(modelURL),
                 kind: CoreMLStepKindID(rawValue: step.kind),
                 outputType: CoreMLArtifactTypeID(rawValue: step.outputType),
                 inputs: step.inputs.map {
-                    CoreMLStepInputReference($0.stepID, type: CoreMLArtifactTypeID(rawValue: $0.type))
+                    CoreMLStepInputReference(
+                        $0.stepID,
+                        type: CoreMLArtifactTypeID(rawValue: $0.type)
+                    )
                 },
                 outputRole: mapRole(step.outputRole)
             )
         }
+
         return CoreMLStepSequence(
             steps: steps,
             artifactTypes: Set(manifest.artifactTypes.map { CoreMLArtifactTypeID(rawValue: $0) }),
-            whenIncomplete: .fail
+            whenIncomplete: incomplete
         )
+    }
+
+    private static func requireSupportedSchemaVersion(_ version: Int) throws {
+        guard supportedSchemaVersions.contains(version) else {
+            throw CoreMLSharedRecipeSchemaError.unsupportedSchemaVersion(version)
+        }
+    }
+
+    private static func requireKnownKind(
+        _ raw: String,
+        modelAdapters: CoreMLStepModelAdapterRegistry
+    ) throws {
+        let kind = CoreMLStepKindID(rawValue: raw)
+        if CoreMLStepModelAdapterRegistry.reservedBuiltInKinds.contains(kind) {
+            return
+        }
+        if modelAdapters.isRegistered(kind) {
+            return
+        }
+        throw CoreMLSharedRecipeSchemaError.unknownKind(raw)
+    }
+
+    private static func requireKnownArtifactType(_ raw: String, known: Set<String>) throws {
+        guard known.contains(raw) else {
+            throw CoreMLSharedRecipeSchemaError.unknownArtifactType(raw)
+        }
+    }
+
+    private static func mapIncomplete(
+        _ action: CoreMLSharedRecipeIncompleteAction
+    ) throws -> CoreMLStepIncompleteAction {
+        switch action {
+        case .fail:
+            return .fail
+        case .none:
+            return .none
+        case .fillFromMode(let raw):
+            guard let mode = OCRProcessingMode(rawValue: raw), mode != .step else {
+                throw CoreMLSharedRecipeSchemaError.invalidFillMode(raw)
+            }
+            return .fillFromMode(mode)
+        }
     }
 
     private static func mapRole(_ role: CoreMLSharedRecipeOutputRole) -> CoreMLStepOutputRole {
@@ -155,6 +227,19 @@ public enum CoreMLSharedRecipeSchema: Sendable {
             return .decodeSlot(CoreMLDecodeSlotID(rawValue: id))
         case .ocrResultMerge:
             return .ocrResultMerge
+        }
+    }
+}
+
+extension CoreMLSharedRecipeSchemaError {
+    /// Bridge path errors thrown by ``CoreMLSharedRecipeSchemaEvaluation.resolveModelURL``.
+    public static func wrappingModelPath(
+        _ body: () throws -> URL
+    ) throws -> URL {
+        do {
+            return try body()
+        } catch let error as CoreMLSharedRecipeSchemaEvaluation.ModelPathError {
+            throw CoreMLSharedRecipeSchemaError.modelPath(error)
         }
     }
 }
