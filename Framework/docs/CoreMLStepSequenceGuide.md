@@ -244,8 +244,10 @@ let attemptIDs = result.attempts.map(\.id) // "step:panel", "step:read", ...
 ## Swap one step for a client model
 
 Keep the panel runner above and replace only `read`. Supply either the app's
-model URL or an already-loaded model. The built-in text adapter reads the
-referenced panel artifact and sends the panel crop to the model.
+model URL or an already-loaded model. The built-in text adapter crops via the
+preferred panel input id: `"panel"` when that artifact is a `.panelRect`,
+otherwise the lexicographically first `.panelRect` input among the step's
+declared inputs.
 
 ```swift
 let modelReadStep = CoreMLStep(
@@ -400,8 +402,12 @@ let partialSequence = CoreMLStepSequence(
 ```
 
 The fill appears as `fill:ssocr` in `result.attempts`; it is never reported as a
-step-only win. `.fillFromMode(.step)` is invalid. Use `.none` to return partial
-slots or `.fail` (the default) to reject a sequence with no result contribution.
+step-only win. When fill contributes missing text, panel, labels, or structured
+fields, `stepSlotProvenance` records the matching slot
+(`.segmentText`, `.panelRegion`, `.printedLabels`, `.structuredFields`) with the
+`fill:<mode>` contributor. `.fillFromMode(.step)` is invalid. Use `.none` to
+return partial slots or `.fail` (the default) to reject a sequence with no
+result contribution.
 
 ## Client-owned comparisons
 
