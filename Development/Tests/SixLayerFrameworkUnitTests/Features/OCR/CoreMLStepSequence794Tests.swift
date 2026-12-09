@@ -23,30 +23,8 @@ struct CoreMLStepSequence794Tests {
 
         let sequence = CoreMLStepSequence(
             steps: [
-                CoreMLStep(
-                    id: "gallons",
-                    name: "Gallons",
-                    supply: .runner { _ in
-                        try await gate.enter("gallons")
-                        try await Task.sleep(for: .milliseconds(40))
-                        await gate.leave("gallons")
-                        return .text("10.000", confidence: 0.9)
-                    },
-                    outputType: .ocrText,
-                    outputRole: .decodeSlot(gallons)
-                ),
-                CoreMLStep(
-                    id: "total",
-                    name: "Total",
-                    supply: .runner { _ in
-                        try await gate.enter("total")
-                        try await Task.sleep(for: .milliseconds(40))
-                        await gate.leave("total")
-                        return .text("34.99", confidence: 0.9)
-                    },
-                    outputType: .ocrText,
-                    outputRole: .decodeSlot(total)
-                )
+                timedTextStep(id: "gallons", value: "10.000", slot: gallons, gate: gate),
+                timedTextStep(id: "total", value: "34.99", slot: total, gate: gate)
             ]
         )
 
@@ -68,28 +46,8 @@ struct CoreMLStepSequence794Tests {
 
     /// Client-owned “branching” is choosing a sequence up front, not mid-graph conditionals.
     @Test func clientsExpressAlternatesAsSeparateOrderedSequences() async throws {
-        let vision = CoreMLStepSequence(
-            steps: [
-                CoreMLStep(
-                    id: "vision",
-                    name: "Vision",
-                    supply: .runner { _ in .text("vision", confidence: 0.5) },
-                    outputType: .ocrText,
-                    outputRole: .decodeSlot(.segmentText)
-                )
-            ]
-        )
-        let ssocr = CoreMLStepSequence(
-            steps: [
-                CoreMLStep(
-                    id: "ssocr",
-                    name: "SSOCR",
-                    supply: .runner { _ in .text("ssocr", confidence: 0.9) },
-                    outputType: .ocrText,
-                    outputRole: .decodeSlot(.segmentText)
-                )
-            ]
-        )
+        let vision = CoreMLStepSequence(steps: [textStep(id: "vision", value: "vision")])
+        let ssocr = CoreMLStepSequence(steps: [textStep(id: "ssocr", value: "ssocr")])
 
         let image = try testImage()
         let visionResult = try await vision.execute(image: image)
@@ -99,6 +57,36 @@ struct CoreMLStepSequence794Tests {
         #expect(ssocrResult.extractedText == "ssocr")
         #expect(visionResult.attempts.map(\.id) == ["step:vision"])
         #expect(ssocrResult.attempts.map(\.id) == ["step:ssocr"])
+    }
+
+    private func textStep(id: String, value: String) -> CoreMLStep {
+        CoreMLStep(
+            id: id,
+            name: id.capitalized,
+            supply: .runner { _ in .text(value, confidence: 0.9) },
+            outputType: .ocrText,
+            outputRole: .decodeSlot(.segmentText)
+        )
+    }
+
+    private func timedTextStep(
+        id: String,
+        value: String,
+        slot: CoreMLDecodeSlotID,
+        gate: SequentialOverlapGate
+    ) -> CoreMLStep {
+        CoreMLStep(
+            id: id,
+            name: id.capitalized,
+            supply: .runner { _ in
+                try await gate.enter(id)
+                try await Task.sleep(for: .milliseconds(40))
+                await gate.leave(id)
+                return .text(value, confidence: 0.9)
+            },
+            outputType: .ocrText,
+            outputRole: .decodeSlot(slot)
+        )
     }
 
     private func testImage() throws -> CGImage {
