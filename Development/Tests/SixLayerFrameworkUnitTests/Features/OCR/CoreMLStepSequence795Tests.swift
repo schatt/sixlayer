@@ -35,24 +35,14 @@ struct CoreMLStepSequence795Tests {
                 chosen: true
             )
         ]
-        let sequence = CoreMLStepSequence(
-            steps: [
-                CoreMLStep(
-                    id: "ssocr-baseline",
-                    name: "Whole ssocr as one step",
-                    supply: .runner { _ in
-                        .ocrResult(
-                            OCRResult(
-                                extractedText: "1.23",
-                                confidence: 0.9,
-                                attempts: innerAttempts
-                            )
-                        )
-                    },
-                    outputType: .ocrResult,
-                    outputRole: .ocrResultMerge
-                )
-            ]
+        let sequence = n1OCRResultSequence(
+            id: "ssocr-baseline",
+            name: "Whole ssocr as one step",
+            result: OCRResult(
+                extractedText: "1.23",
+                confidence: 0.9,
+                attempts: innerAttempts
+            )
         )
 
         let result = try await sequence.execute(image: testImage())
@@ -68,35 +58,15 @@ struct CoreMLStepSequence795Tests {
     /// whole-ssocr helper required. Peer `.ssocr` remains the production
     /// baseline when attempt-ladder fidelity matters.
     @Test func clientOwnedN1CellsSupportUniformStepComparisonWithoutHelper() async throws {
-        let baseline = CoreMLStepSequence(
-            steps: [
-                CoreMLStep(
-                    id: "cell",
-                    name: "Baseline cell",
-                    supply: .runner { _ in
-                        .ocrResult(
-                            OCRResult(extractedText: "10.000", confidence: 0.91)
-                        )
-                    },
-                    outputType: .ocrResult,
-                    outputRole: .ocrResultMerge
-                )
-            ]
+        let baseline = n1OCRResultSequence(
+            id: "cell",
+            name: "Baseline cell",
+            result: OCRResult(extractedText: "10.000", confidence: 0.91)
         )
-        let candidate = CoreMLStepSequence(
-            steps: [
-                CoreMLStep(
-                    id: "cell",
-                    name: "Candidate cell",
-                    supply: .runner { _ in
-                        .ocrResult(
-                            OCRResult(extractedText: "10.001", confidence: 0.88)
-                        )
-                    },
-                    outputType: .ocrResult,
-                    outputRole: .ocrResultMerge
-                )
-            ]
+        let candidate = n1OCRResultSequence(
+            id: "cell",
+            name: "Candidate cell",
+            result: OCRResult(extractedText: "10.001", confidence: 0.88)
         )
         let image = try testImage()
 
@@ -109,6 +79,24 @@ struct CoreMLStepSequence795Tests {
         #expect(candidateResult.extractedText == "10.001")
         #expect(OCRProcessingMode.allCases.contains(.ssocr))
         #expect(OCRProcessingMode.allCases.contains(.step))
+    }
+
+    private func n1OCRResultSequence(
+        id: String,
+        name: String,
+        result: OCRResult
+    ) -> CoreMLStepSequence {
+        CoreMLStepSequence(
+            steps: [
+                CoreMLStep(
+                    id: id,
+                    name: name,
+                    supply: .runner { _ in .ocrResult(result) },
+                    outputType: .ocrResult,
+                    outputRole: .ocrResultMerge
+                )
+            ]
+        )
     }
 
     private func testImage() throws -> CGImage {
