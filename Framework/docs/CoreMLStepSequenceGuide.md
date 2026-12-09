@@ -337,6 +337,22 @@ let multiStepSequence = CoreMLStepSequence.displayOCR(
 `panelStep`, model values/URLs, and `appLabelReader` are client inputs. SixLayer
 does not embed DOL, CarManager, or other app model names.
 
+## Non-Core ML hosts (Linux and stubs)
+
+`.step` remains a cross-platform API surface. Runner-backed steps execute on
+hosts without Core ML. URL and in-memory model supplies do not:
+
+- Query `CoreMLStepHostCapability.supportsModelExecution` (and
+  `sequence.requiresModelExecution`) before scheduling model work.
+- When model execution is unavailable, normalize fails closed with
+  `CoreMLStepSequenceError.coreMLUnavailable(stepID:)` for the model step.
+  Mixed runner+model sequences fail the same way for the model step id; they
+  do not silently switch to `.ssocr`, Vision, or another peer mode.
+- A missing model file on a Core ML-capable host still throws
+  `modelLoadFailed` — that is a load error, not a host-capability error.
+- Explicit `whenIncomplete: .fillFromMode(...)` remains a client choice for
+  incomplete slots; it is not used as a substitute when Core ML is absent.
+
 ## Explicit fill and honest provenance
 
 Use fill only when another peer mode should supply missing output:
