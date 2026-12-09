@@ -2,23 +2,20 @@
 //  CoreMLSharedRecipeSchemaEvaluation.swift
 //  SixLayerFramework
 //
-//  #792 evaluation artifact: adoption gate and design constraints for a future
-//  shared Codable CoreML recipe schema. Does not ship Codable recipe types or
-//  a loader — on-disk manifests remain client-owned until adoption is justified.
+//  Shared helpers and policy constants for the Codable CoreML recipe schema (#792).
+//  Path containment is used by ``CoreMLSharedRecipeSchema.makeSequence``.
 //
 
 import Foundation
 
-/// Evaluation outcome and constraints for a shared Codable CoreML recipe schema.
+/// Policy constants and path-security helpers for the shared Codable recipe schema.
 public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
 
-    /// Minimum independent clients that must need wire-compatible persisted
-    /// recipes before SixLayer should own a shared schema.
+    /// Historical gate used while the schema was under evaluation; the schema is now shipped.
     public static let minimumCompatiblePersistenceClientCount = 2
 
-    /// Current product recommendation from the #792 evaluation inventory.
-    public static let currentAdoptionRecommendation: AdoptionRecommendation =
-        .deferUntilMultipleClientsNeedCompatiblePersistence
+    /// Product posture after #792 create/ship: shared schema v1 is available.
+    public static let currentAdoptionRecommendation: AdoptionRecommendation = .shipSharedSchema
 
     public enum AdoptionRecommendation: String, Sendable, Equatable {
         case deferUntilMultipleClientsNeedCompatiblePersistence
@@ -30,17 +27,13 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
         case skipUnknown
     }
 
-    /// Shared schema is justified only when multiple clients need compatible persistence.
     public static func isSharedSchemaJustified(
         clientsNeedingCompatiblePersistence: Int
     ) -> Bool {
         clientsNeedingCompatiblePersistence >= minimumCompatiblePersistenceClientCount
     }
 
-    /// Match runtime fail-closed behavior for unknown model kinds.
     public static let unknownKindPolicy: UnknownIdentifierPolicy = .failClosed
-
-    /// Match runtime fail-closed behavior for unknown artifact types.
     public static let unknownArtifactTypePolicy: UnknownIdentifierPolicy = .failClosed
 
     public enum PersistableSupplyProbe: String, Sendable, Equatable {
@@ -49,12 +42,10 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
         case runner
     }
 
-    /// Runners and in-memory `MLModel` values cannot appear in a shared on-disk schema.
     public static func canPersistSupply(_ supply: PersistableSupplyProbe) -> Bool {
         supply == .modelURL
     }
 
-    /// Readers reject schema versions outside the supported range.
     public static func acceptsSchemaVersion(
         fileVersion: Int,
         readerSupports: ClosedRange<Int>
@@ -62,7 +53,6 @@ public enum CoreMLSharedRecipeSchemaEvaluation: Sendable {
         readerSupports.contains(fileVersion)
     }
 
-    /// Crossing schema versions requires an explicit migration path (no silent reinterpretation).
     public static func requiresExplicitMigration(from: Int, to: Int) -> Bool {
         from != to
     }
