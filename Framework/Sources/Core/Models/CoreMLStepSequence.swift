@@ -509,16 +509,22 @@ public struct CoreMLStepSequence: @unchecked Sendable {
             case .runner(let runner):
                 return runner
             case .url(let url):
+                guard CoreMLStepHostCapability.supportsModelExecution else {
+                    throw CoreMLStepSequenceError.coreMLUnavailable(stepID: step.id)
+                }
                 #if canImport(CoreML)
                 guard url.isFileURL, let model = Self.loadModel(at: url) else {
                     throw CoreMLStepSequenceError.modelLoadFailed(stepID: step.id)
                 }
                 return try Self.modelRunner(for: step, model: model)
                 #else
-                throw CoreMLStepSequenceError.modelLoadFailed(stepID: step.id)
+                throw CoreMLStepSequenceError.coreMLUnavailable(stepID: step.id)
                 #endif
             #if canImport(CoreML)
             case .model(let model):
+                guard CoreMLStepHostCapability.supportsModelExecution else {
+                    throw CoreMLStepSequenceError.coreMLUnavailable(stepID: step.id)
+                }
                 return try Self.modelRunner(for: step, model: model)
             #endif
             }
