@@ -11,6 +11,11 @@ import Foundation
 public extension CoreMLStep {
     /// Production `.ssocr` path (localize digit panel + seven-segment decode)
     /// as one runner-backed step for uniform `.step` recipes.
+    ///
+    /// Matches ``OCRService``'s `.ssocr` call site: `localizeDigitPanel: true`
+    /// with optional `panelLocator`, deskew, concurrency, and attempt detail.
+    /// Sequence-level `result.attempts` still records `step:<id>` only; peer
+    /// `.ssocr` keeps the full inner ladder when that fidelity matters.
     static func ssocr(
         id: String = "ssocr",
         name: String = "Seven-segment OCR",
@@ -19,21 +24,34 @@ public extension CoreMLStep {
         concurrencyLimit: OCRConcurrencyLimit = .allCores,
         attemptDetail: OCRAttemptDetail = .summary
     ) -> CoreMLStep {
-        // Deliberate wrong shape for #795 red: feed-forward with no merge role.
         CoreMLStep(
             id: id,
             name: name,
-            supply: .runner { _ in
-                .ocrResult(OCRResult(extractedText: "", confidence: 0))
+            supply: .runner { input in
+                try input.checkCancellation()
+                return .ocrResult(
+                    await SevenSegmentOCR.decode(
+                        cgImage: input.image,
+                        deskewMaximumDegrees: deskewMaximumDegrees,
+                        localizeDigitPanel: true,
+                        panelLocator: panelLocator,
+                        concurrencyLimit: concurrencyLimit,
+                        attemptDetail: attemptDetail
+                    )
+                )
             },
             outputType: .ocrResult,
-            outputRole: .feedForward
+            outputRole: .ocrResultMerge
         )
     }
 }
 
 public extension CoreMLStepSequence {
     /// N=1 recipe wrapping the full production `.ssocr` path as one step.
+    ///
+    /// Use for comparison matrices that need a uniform `.step` attempt id while
+    /// still running the same localize+decode path as peer `.ssocr`. Prefer the
+    /// documented two-step panel → read recipe when swapping only one stage.
     static func ssocrSingleStep(
         id: String = "ssocr",
         name: String = "Seven-segment OCR",
@@ -43,7 +61,18 @@ public extension CoreMLStepSequence {
         attemptDetail: OCRAttemptDetail = .summary,
         whenIncomplete: CoreMLStepIncompleteAction = .fail
     ) -> CoreMLStepSequence {
-        // Deliberate empty sequence for #795 red until green implementation.
-        CoreMLStepSequence(steps: [], whenIncomplete: whenIncomplete)
+        CoreMLStepSequence(
+            steps: [
+                .ssocr(
+                    id: id,
+                    name: name,
+                    deskewMaximumDegrees: deskewMaximumDegrees,
+                    panelLocator: panelLocator,
+                    concurrencyLimit: concurrencyLimit,
+                    attemptDetail: attemptDetail
+                )
+            ],
+            whenIncomplete: whenIncomplete
+        )
     }
 }
