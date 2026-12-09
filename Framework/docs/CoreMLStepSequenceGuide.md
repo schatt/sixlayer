@@ -83,11 +83,13 @@ let sequence = CoreMLStepSequence(
 )
 ```
 
-Custom types are runner-only in this release. Model supplies must use a known
-built-in kind and its fixed output mapping: `.text` → `.ocrText` or
-`.fullOCR` → `.ocrResult`. Unknown kinds and incompatible kind/output pairs fail
-before SixLayer reads model bytes. Use a runner for any other model schema;
-client-registered model adapters are tracked separately.
+Custom artifact types can be produced by runners or by client-registered model
+adapters. Model supplies must declare a kind whose output mapping is known:
+built-in `.text` → `.ocrText`, built-in `.fullOCR` → `.ocrResult`, or a kind
+registered on `CoreMLStepModelAdapterRegistry` with a fixed `outputType`.
+Unknown kinds and incompatible kind/output pairs fail before SixLayer reads
+model bytes. Use a runner when you do not want to bind a kind to a model
+adapter.
 
 Structured-data artifacts can fill an app-named decode slot and materialize
 directly into `OCRResult.structuredData`. This is useful for pump fields or
@@ -252,7 +254,43 @@ let singleStepSequence = CoreMLStepSequence(
 
 The `.fullOCR` adapter has the same image/text/confidence output convention and
 wraps those outputs in `OCRResult`. Use a runner when the client model has a
-different schema or needs richer result mapping.
+different schema or needs richer result mapping without registering a kind.
+
+## Client-registered model adapters
+
+Register a kind when several recipes should share the same model→artifact
+mapping without embedding a runner closure in every step. The adapter receives a
+`CoreMLStepLoadedModel` (live `MLModel` via `.model`) plus `CoreMLStepInput`
+(image and prior artifacts). Call `input.checkCancellation()` in long-running
+adapters.
+
+```swift
+let pumpKind = CoreMLStepKindID(rawValue: "client.pumpFields")
+
+try CoreMLStepModelAdapterRegistry.shared.register(
+    kind: pumpKind,
+    outputType: .structuredData
+) { loaded, input in
+    try input.checkCancellation()
+    let model = loaded.model
+    // Client-owned prediction / feature mapping…
+    return .structuredData(["quantity": "10.000"], confidence: 0.91)
+}
+
+let fieldsStep = CoreMLStep(
+    id: "fields",
+    name: "Pump fields",
+    supply: .url(pumpModelURL),
+    kind: pumpKind,
+    outputType: .structuredData,
+    outputRole: .decodeSlot(CoreMLDecodeSlotID(rawValue: "pumpFields"))
+)
+```
+
+Collision rules: built-in `.text` / `.fullOCR` are reserved; registering the same
+client kind twice fails until `unregister(kind:)`. Pass a private
+`CoreMLStepModelAdapterRegistry` into `execute(modelAdapters:)` when tests or
+hosts need isolation from `.shared`.
 
 ## Multi-step Core ML template
 
@@ -291,6 +329,22 @@ let multiStepSequence = CoreMLStepSequence(
 
 `panelStep`, model values/URLs, and `appLabelReader` are client inputs. SixLayer
 does not embed DOL, CarManager, or other app model names.
+
+## Non-Core ML hosts (Linux and stubs)
+
+`.step` remains a cross-platform API surface. Runner-backed steps execute on
+hosts without Core ML. URL and in-memory model supplies do not:
+
+- Query `CoreMLStepHostCapability.supportsModelExecution` (and
+  `sequence.requiresModelExecution`) before scheduling model work.
+- When model execution is unavailable, normalize fails closed with
+  `CoreMLStepSequenceError.coreMLUnavailable(stepID:)` for the model step.
+  Mixed runner+model sequences fail the same way for the model step id; they
+  do not silently switch to `.ssocr`, Vision, or another peer mode.
+- A missing model file on a Core ML-capable host still throws
+  `modelLoadFailed` — that is a load error, not a host-capability error.
+- Explicit `whenIncomplete: .fillFromMode(...)` remains a client choice for
+  incomplete slots; it is not used as a substitute when Core ML is absent.
 
 ## Explicit fill and honest provenance
 
