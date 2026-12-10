@@ -1467,6 +1467,54 @@ struct OCRSevenSegment576Tests {
         #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
+    /// Scenarios 6–8 label a price per gallon that is not on the sale LCD (#708).
+    static let pumpPhotosWithPricePerGallon: [String] = [6, 7, 8].map {
+        "fuel_purchase/scenario_\($0)/ti_fp_s\($0)_pump.jpg"
+    }
+
+    /// The labeled price must come from a region after the sale panel.
+    /// Widening the sale glass until the price appears is not this result.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo)),
+        arguments: OCRSevenSegment576Tests.pumpPhotosWithPricePerGallon
+    )
+    func pumpPhotoReadsPricePerGallonFromAnotherRegion(_ photoPath: String) async throws {
+        let photo = Self.sevenSegmentFixtures.appendingPathComponent(photoPath)
+        let labels = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: photo.deletingLastPathComponent().appendingPathComponent("expected_values.json"))
+        ) as? [String: Any]
+        let display = try #require(labels?["pump_display"] as? [String: String])
+        let price = try #require(display["pricePerGallon"])
+        let sale = ["totalCost", "gallons"].compactMap { display[$0] }.filter { !$0.isEmpty }
+        let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: image)
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
+        let readRegion: (CGRect) async -> String = { region in
+            let rect = region.intersection(bounds).integral
+            guard rect.width > 8, rect.height > 8, let crop = image.cropping(to: rect) else { return "" }
+            return await SevenSegmentOCR.decode(cgImage: crop, localizeDigitPanel: false).extractedText
+        }
+        let primaryText = await readRegion(try #require(regions.first))
+        let primaryRows = Set(
+            primaryText.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") }
+        )
+        let missingSale = sale.filter { !primaryRows.contains($0) }
+        #expect(missingSale.isEmpty, "\(photoPath): primary [\(primaryText)] missing \(missingSale)")
+        var extraTexts: [String] = []
+        for region in regions.dropFirst() {
+            extraTexts.append(await readRegion(region))
+        }
+        let extraRows = Set(
+            extraTexts.flatMap { text in
+                text.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") }
+            }
+        )
+        #expect(
+            extraRows.contains(price),
+            "\(photoPath): price \(price) not in extras \(extraTexts); region count \(regions.count)"
+        )
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
