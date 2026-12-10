@@ -3505,15 +3505,18 @@ private extension GrayBuffer {
                 let x1 = min(width - 1, opened.maxX + pad)
                 let y1 = min(height - 1, opened.maxY + pad)
                 let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
+                // Search the padded box, not only the raw pocket: a glyph band
+                // that pulled dark-margin trim can also look like ink to the
+                // sealed flood and shrink the pocket above the strokes (#718).
                 let covered = coveringSegmentInk(
                     minX: fitted.minX,
                     minY: fitted.minY,
                     maxX: fitted.maxX,
                     maxY: fitted.maxY,
-                    pocketMinX: pocket.minX,
-                    pocketMinY: pocket.minY,
-                    pocketMaxX: pocket.maxX,
-                    pocketMaxY: pocket.maxY
+                    searchMinX: x0,
+                    searchMinY: y0,
+                    searchMaxX: x1,
+                    searchMaxY: y1
                 )
                 return CGRect(
                     x: covered.minX,
@@ -3524,30 +3527,30 @@ private extension GrayBuffer {
             }
     }
 
-    /// Expand a fitted panel so it still covers ink that sits inside the
-    /// sealed pocket. `droppingDarkMargin` can treat a dense glyph band as a
-    /// dark skirt and walk into it (#718); growing back to that ink keeps the
-    /// lowest segment runs inside the crop without a fixed bottom pad.
+    /// Expand a fitted panel so it still covers stroke-dark ink inside the
+    /// padded search box. `droppingDarkMargin` can treat a dense glyph band as
+    /// a dark skirt and walk into it (#718); growing back to that ink keeps
+    /// the lowest segment runs inside the crop without a fixed bottom pad.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
         maxX: Int,
         maxY: Int,
-        pocketMinX: Int,
-        pocketMinY: Int,
-        pocketMaxX: Int,
-        pocketMaxY: Int
+        searchMinX: Int,
+        searchMinY: Int,
+        searchMaxX: Int,
+        searchMaxY: Int
     ) -> (minX: Int, minY: Int, maxX: Int, maxY: Int) {
-        guard pocketMaxX >= pocketMinX, pocketMaxY >= pocketMinY else {
+        guard searchMaxX >= searchMinX, searchMaxY >= searchMinY else {
             return (minX, minY, maxX, maxY)
         }
-        let insetX = max(0, (pocketMaxX - pocketMinX) / 4)
-        let insetY = max(0, (pocketMaxY - pocketMinY) / 4)
+        let insetX = max(0, (searchMaxX - searchMinX) / 4)
+        let insetY = max(0, (searchMaxY - searchMinY) / 4)
         let glass = rectMean(
-            minX: pocketMinX + insetX,
-            minY: pocketMinY + insetY,
-            maxX: pocketMaxX - insetX,
-            maxY: pocketMaxY - insetY
+            minX: searchMinX + insetX,
+            minY: searchMinY + insetY,
+            maxX: searchMaxX - insetX,
+            maxY: searchMaxY - insetY
         )
         // Strokes are well below glass. A high ceiling would pull a dark
         // non-ink skirt back in (#600); stay near a quarter of glass.
@@ -3555,9 +3558,9 @@ private extension GrayBuffer {
         var inkMinY = maxY
         var inkMaxY = minY
         var found = false
-        for y in pocketMinY...pocketMaxY {
+        for y in searchMinY...searchMaxY {
             let row = y * width
-            for x in pocketMinX...pocketMaxX where Int(pixels[row + x]) < inkLimit {
+            for x in searchMinX...searchMaxX where Int(pixels[row + x]) < inkLimit {
                 found = true
                 inkMinY = min(inkMinY, y)
                 inkMaxY = max(inkMaxY, y)
@@ -3565,8 +3568,8 @@ private extension GrayBuffer {
         }
         guard found else { return (minX, minY, maxX, maxY) }
         // A couple of glass rows under the lowest stroke keep the baseline
-        // period and bottom bars readable; stay inside the sealed pocket.
-        let padBelow = min(4, max(0, pocketMaxY - inkMaxY))
+        // period and bottom bars readable; stay inside the search box.
+        let padBelow = min(4, max(0, searchMaxY - inkMaxY))
         return (
             minX,
             min(minY, inkMinY),
