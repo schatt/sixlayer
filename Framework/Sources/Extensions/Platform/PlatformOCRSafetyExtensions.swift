@@ -209,10 +209,7 @@ struct SafeVisionOCRView: View {
                         return
                     }
 
-                    let elapsed = started.duration(to: .now)
-                    let parts = elapsed.components
-                    let duration = TimeInterval(parts.seconds)
-                        + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+                    let duration = OCRVisionAttemptLedger.timeInterval(started.duration(to: .now))
                     let result = processVisionResults(
                         observations,
                         context: context,
