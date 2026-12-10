@@ -181,7 +181,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     // MARK: - Test: OCR Hints to Regex Pattern Conversion
     
     @Test func testOCRHintsToRegexPatternConversion() throws {
-        let (modelName, cleanup) = try createFuelPurchaseHintsFile()
+        let (modelName, loader, cleanup) = try createFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = OCRContext(
@@ -190,7 +190,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
             extractionMode: .automatic,
             entityName: modelName
         )
-        let patterns = OCRService().loadHintsPatterns(for: context)
+        let patterns = OCRService(hintsLoader: loader).loadHintsPatterns(for: context)
         let totalPattern = try #require(patterns["totalCost"])
 
         func matches(_ text: String) -> Bool {
@@ -214,7 +214,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     }
 
     @Test func testOCRHintsExtractCapturesHintAndValue() throws {
-        let (modelName, cleanup) = try createFuelPurchaseHintsFile()
+        let (modelName, loader, cleanup) = try createFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = OCRContext(
@@ -223,7 +223,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
             extractionMode: .automatic,
             entityName: modelName
         )
-        let patterns = OCRService().loadHintsPatterns(for: context)
+        let patterns = OCRService(hintsLoader: loader).loadHintsPatterns(for: context)
 
         let extracted = OCRLabelAnchoredExtraction.extract(
             from: "Total: 90.22",
@@ -353,20 +353,13 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     
     // MARK: - Test Helper for Issue #30
     
-    /// Helper to create a test hints file for FuelPurchase (Issue #30)
-    /// Returns the unique model name and a cleanup closure
-    private func createFuelPurchaseHintsFile() throws -> (modelName: String, cleanup: () throws -> Void) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: ["NSLocalizedDescription": "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        
-        // Use unique filename to prevent conflicts
-        let uniqueModelName = "FuelPurchase_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        
+    /// Helper to create a test hints file for FuelPurchase (Issue #30) in a temp folder (#715).
+    /// Returns the unique model name, a loader scoped to that folder, and a cleanup closure.
+    private func createFuelPurchaseHintsFile() throws -> (
+        modelName: String,
+        loader: FileBasedDataHintsLoader,
+        cleanup: () throws -> Void
+    ) {
         // Create hints file matching issue #30 structure
         let hintsJSON: [String: Any] = [
             "totalCost": [
@@ -407,21 +400,22 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
             ]
         ]
         
-        let data = try JSONSerialization.data(withJSONObject: hintsJSON, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        
-        let cleanup: () throws -> Void = {
-            try fileManager.removeItem(at: testFile)
-        }
-        
-        return (uniqueModelName, cleanup)
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(
+            modelName: "FuelPurchase",
+            json: hintsJSON
+        )
+        return (
+            uniqueModelName,
+            HintsTestFixtures.loader(for: fileURL),
+            { HintsTestFixtures.cleanup(fileURL) }
+        )
     }
     
     // MARK: - Test: Issue #30 - Extract All Three Values
     
     @Test func testIssue30ExtractAllThreeValuesFromHintsFile() async throws {
         // GIVEN: A hints file with FuelPurchase structure and OCR text containing all three values
-        let (modelName, cleanup) = try createFuelPurchaseHintsFile()
+        let (modelName, loader, cleanup) = try createFuelPurchaseHintsFile()
         defer { try? cleanup() }
         
         _ = OCRContext(
@@ -451,7 +445,6 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
         // But for unit testing, we need to create a minimal image or mock the OCR processing
         
         // For now, verify the hints file is loaded correctly
-        let loader = FileBasedDataHintsLoader()
         let hintsResult = loader.loadHintsResult(for: modelName, locale: Locale(identifier: "en"))
         
         // THEN: Hints file should be loaded with all three fields
@@ -481,7 +474,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     
     @Test func testIssue30CalculateMissingValueFromTwoExtracted() async throws {
         // GIVEN: A hints file and OCR text with only two values (totalCost and gallons)
-        let (modelName, cleanup) = try createFuelPurchaseHintsFile()
+        let (modelName, loader, cleanup) = try createFuelPurchaseHintsFile()
         defer { try? cleanup() }
         
         _ = OCRContext(
@@ -505,7 +498,6 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
         
         // WHEN: Testing that calculation groups can calculate the missing value
         // We'll verify the calculation group formula is correct
-        let loader = FileBasedDataHintsLoader()
         let hintsResult = loader.loadHintsResult(for: modelName, locale: Locale(identifier: "en"))
         
         // Simulate extracted data
@@ -537,7 +529,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     
     @Test func testIssue30NoGenericTextTypesInStructuredData() async throws {
         // GIVEN: A context with entityName (should use hints file, not generic types)
-        let (modelName, cleanup) = try createFuelPurchaseHintsFile()
+        let (modelName, loader, cleanup) = try createFuelPurchaseHintsFile()
         defer { try? cleanup() }
         
         _ = OCRContext(
@@ -568,7 +560,6 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
         // The actual extraction would happen in processStructuredExtraction, but we can verify
         // the logic by checking that getPatterns returns hints file patterns, not generic types
         
-        let loader = FileBasedDataHintsLoader()
         let hintsResult = loader.loadHintsResult(for: modelName, locale: Locale(identifier: "en"))
         
         // Verify hints file has patterns (not generic types)
@@ -583,30 +574,15 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
 
     // MARK: - Injected hints loader (#714)
 
-    /// Writes `{root}/Hints/{entity}.hints` and returns the Hints folder plus root for cleanup.
-    private func writeInjectedHints(
-        entity: String,
-        json: [String: Any]
-    ) throws -> (folder: URL, root: URL) {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ocr-hints-714-\(UUID().uuidString)", isDirectory: true)
-        let folder = root.appendingPathComponent("Hints", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(withJSONObject: json)
-        try data.write(to: folder.appendingPathComponent("\(entity).hints"), options: .atomic)
-        return (folder, root)
-    }
-
     /// BUSINESS PURPOSE: OCR reads `ocrHints` from a host-supplied library folder, not only the bundle (#714)
     /// TESTING SCOPE: `loadHintsPatterns` uses the injected loader passed to `OCRService.init`
     @Test func injectedHintsLoaderSuppliesOCRPatterns() throws {
-        let entity = "OCRHints714Patterns_\(UUID().uuidString.prefix(8))"
-        let (folder, root) = try writeInjectedHints(entity: entity, json: [
+        let (fileURL, entity) = try HintsTestFixtures.writeHintsFile(modelName: "OCRHints714Patterns", json: [
             "total": ["ocrHints": ["grand total"]]
         ])
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { HintsTestFixtures.cleanup(fileURL) }
 
-        let service = OCRService(hintsLoader: FileBasedDataHintsLoader(searchDirectories: [folder]))
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
         let context = OCRContext(
             textTypes: [.price, .number],
             language: .english,
@@ -622,16 +598,15 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     /// TESTING SCOPE: Correction site reads ranges through the injected loader, end to end via `applyStructuredExtraction`
     /// METHODOLOGY: "8022" with range 0…100 corrects to 80.22 only when the injected range is visible
     @Test func injectedHintsExpectedRangeSteersDecimalPlacement() throws {
-        let entity = "OCRHints714Range_\(UUID().uuidString.prefix(8))"
-        let (folder, root) = try writeInjectedHints(entity: entity, json: [
+        let (fileURL, entity) = try HintsTestFixtures.writeHintsFile(modelName: "OCRHints714Range", json: [
             "gallons": [
                 "ocrHints": ["gallons"],
                 "expectedRange": ["min": 0.0, "max": 100.0]
             ]
         ])
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { HintsTestFixtures.cleanup(fileURL) }
 
-        let service = OCRService(hintsLoader: FileBasedDataHintsLoader(searchDirectories: [folder]))
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
         let context = OCRContext(
             textTypes: [.number],
             language: .english,
@@ -649,8 +624,7 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
     /// BUSINESS PURPOSE: `calculationGroups` from a library hints file derive missing fields (#714)
     /// TESTING SCOPE: `applyCalculationGroups` reads groups through the injected loader
     @Test func injectedHintsCalculationGroupsDeriveMissingField() throws {
-        let entity = "OCRHints714Calc_\(UUID().uuidString.prefix(8))"
-        let (folder, root) = try writeInjectedHints(entity: entity, json: [
+        let (fileURL, entity) = try HintsTestFixtures.writeHintsFile(modelName: "OCRHints714Calc", json: [
             "pricePerGallon": ["ocrHints": ["price per gallon"]],
             "gallons": ["ocrHints": ["gallons"]],
             "totalCost": [
@@ -663,9 +637,9 @@ final class OCRServiceAutomaticHintsTests: BaseTestClass {
                 ]]
             ]
         ])
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { HintsTestFixtures.cleanup(fileURL) }
 
-        let service = OCRService(hintsLoader: FileBasedDataHintsLoader(searchDirectories: [folder]))
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
         let context = OCRContext(
             textTypes: [.price, .number],
             language: .english,

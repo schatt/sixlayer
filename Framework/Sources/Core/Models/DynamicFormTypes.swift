@@ -1130,14 +1130,14 @@ public struct DynamicFormConfiguration: Identifiable {
 
     /// Apply hints from .hints file to this configuration
     /// If modelName is provided, loads hints and applies them to matching fields
-    /// - Parameter hintsLoader: Optional hints loader (defaults to FileBasedDataHintsLoader)
+    /// - Parameter hintsRegistry: Where hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
     /// - Returns: New configuration with hints applied, or self if no modelName or no hints found
-    public func applyingHints(hintsLoader: DataHintsLoader = FileBasedDataHintsLoader()) -> DynamicFormConfiguration {
+    public func applyingHints(hintsRegistry: DataHintsRegistry = .standard) -> DynamicFormConfiguration {
         guard let modelName = modelName else {
             return self
         }
         
-        let hintsResult = hintsLoader.loadHintsResult(for: modelName)
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: modelName)
         let fieldHints = hintsResult.fieldHints
         
         // If no hints found, return original configuration

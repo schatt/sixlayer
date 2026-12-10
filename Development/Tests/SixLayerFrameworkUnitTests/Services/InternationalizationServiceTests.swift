@@ -530,5 +530,22 @@ open class InternationalizationServiceTests: BaseTestClass {
         
         #expect(result == FrameworkCatalogFixture.value(key))
     }
+
+    // MARK: - Percent Fallback (#733)
+
+    @Test func testPercentageFallbackFormatsFiniteValue() {
+        #expect(InternationalizationService.percentageFallbackText(0.5) == "50%")
+        #expect(InternationalizationService.percentageFallbackText(0.0) == "0%")
+    }
+
+    @Test func testPercentageFallbackNonFiniteUsesEmDash() {
+        #expect(InternationalizationService.percentageFallbackText(.nan) == "\u{2014}%")
+        #expect(InternationalizationService.percentageFallbackText(.infinity) == "\u{2014}%")
+        #expect(InternationalizationService.percentageFallbackText(-.infinity) == "\u{2014}%")
+    }
+
+    @Test func testPercentageFallbackSaturatesOutOfRange() {
+        #expect(InternationalizationService.percentageFallbackText(1e30) == "\(Int.max)%")
+    }
     
 }

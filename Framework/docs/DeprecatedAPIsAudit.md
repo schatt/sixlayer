@@ -111,6 +111,15 @@ if #available(iOS 16.0, *) {
 **Documentation**: `Framework/docs/MapAPIUsage.md`  
 **Modern Alternative**: `Annotation` with `MapContentBuilder` (iOS 17+)
 
+## ✅ Removed
+
+### 1. OCRContext.panelLocator (#799)
+**Status**: ✅ Removed (soft-deprecated in #791)  
+**Was**: public `OCRContext.panelLocator` over internal `ssocrPanelLocator`, the init parameter, and `.ssocr` forwarding in `OCRService`  
+**Replacement**: `OCRProcessingMode.step` with `DisplayOCRPanelLocator.panelRegionStepSequence` / `coreMLStep` (honest `.panelRegion` provenance)  
+**Still available**: `SevenSegmentOCR.decode(panelLocator:)` and step recipes `CoreMLStep.ssocr(panelLocator:)` / `CoreMLStepSequence.ssocrAsSteps(panelLocator:)`  
+**Migration Guide**: [CoreMLStepSequenceGuide.md](CoreMLStepSequenceGuide.md#panel-localization-after-ocrcontextpanellocator-799)
+
 ## ✅ Recently Fixed
 
 ### 1. NSLocalizedDescriptionKey
@@ -123,6 +132,7 @@ if #available(iOS 16.0, *) {
 
 ### Deprecated APIs Status
 - **Properly Deprecated (with migration)**: 4 categories ✅
+- **Removed**: `OCRContext.panelLocator` (#799) ✅
 - **Deprecated but with fallbacks**: 2 APIs ✅
 - **Consider for future migration**: 1 API (UIImagePickerController) ⚠️
 - **Recently fixed**: 1 API ✅

@@ -322,9 +322,9 @@ public struct OCRContext: Sendable {
     /// does not run a Vision label pass.
     public let suppliedLabelFragments: [OCRRecognizedText]
 
-    /// Trained panel localizer for ``OCRProcessingMode/ssocr``. Nil keeps the
-    /// classical finder (#609).
-    public let panelLocator: DisplayOCRPanelLocator?
+    /// Client-defined steps for ``OCRProcessingMode/step``. Required for that mode
+    /// and ignored by every other processing mode.
+    public let stepSequence: CoreMLStepSequence?
 
     /// Explicit locale for OCR decimal / grouping parse (#631). Wins over capture region.
     public let decimalLocale: Locale?
@@ -332,6 +332,13 @@ public struct OCRContext: Sendable {
     /// Optional ISO 3166-1 alpha-2 region from capture place (e.g. EXIF GPS).
     /// Guide only — nil must not block OCR (#631).
     public let captureRegionCode: String?
+
+    /// How rich each ``OCRResult/attempts`` row should be (#771).
+    /// Rows are always emitted; this only gates heavy graph copies on full-read rows.
+    public let attemptDetail: OCRAttemptDetail
+
+    /// Fan-out worker budget for OCR attempt runners (#771). Budget only — not QoS/affinity.
+    public let concurrencyLimit: OCRConcurrencyLimit
     
     public init(
         textTypes: [TextType] = [.general],
@@ -353,9 +360,11 @@ public struct OCRContext: Sendable {
         labelProcessingMode: OCRProcessingMode = .accurate,
         segmentDeskewMaximumDegrees: Double = 3,
         suppliedLabelFragments: [OCRRecognizedText] = [],
-        panelLocator: DisplayOCRPanelLocator? = nil,
+        stepSequence: CoreMLStepSequence? = nil,
         decimalLocale: Locale? = nil,
-        captureRegionCode: String? = nil
+        captureRegionCode: String? = nil,
+        attemptDetail: OCRAttemptDetail = .summary,
+        concurrencyLimit: OCRConcurrencyLimit = .allCores
     ) {
         self.textTypes = textTypes
         self.language = language
@@ -376,9 +385,11 @@ public struct OCRContext: Sendable {
         self.labelProcessingMode = labelProcessingMode
         self.segmentDeskewMaximumDegrees = segmentDeskewMaximumDegrees
         self.suppliedLabelFragments = suppliedLabelFragments
-        self.panelLocator = panelLocator
+        self.stepSequence = stepSequence
         self.decimalLocale = decimalLocale
         self.captureRegionCode = captureRegionCode
+        self.attemptDetail = attemptDetail
+        self.concurrencyLimit = concurrencyLimit
     }
     
     /// Text types supplied to Vision for observation filtering. Empty means **no** per-line type filter.
@@ -408,10 +419,55 @@ public struct OCRContext: Sendable {
             labelProcessingMode: labelProcessingMode,
             segmentDeskewMaximumDegrees: segmentDeskewMaximumDegrees,
             suppliedLabelFragments: suppliedLabelFragments,
-            panelLocator: panelLocator,
+            stepSequence: stepSequence,
             decimalLocale: decimalLocale,
-            captureRegionCode: captureRegionCode
+            captureRegionCode: captureRegionCode,
+            attemptDetail: attemptDetail,
+            concurrencyLimit: concurrencyLimit
         )
+    }
+}
+
+// MARK: - OCR attempt ledger (#771)
+
+/// How much detail each ``OCRAttemptRecord`` carries (#771).
+public enum OCRAttemptDetail: Sendable, Equatable {
+    /// Ids, outcomes, chosen, duration, confidence, decisionNote, metrics.
+    case summary
+    /// Also structuredData, boundingBoxes, panelRect, deskewDegrees, fieldSegments, recognizedTexts when produced.
+    case detailed
+}
+
+/// Fan-out worker budget for OCR attempt runners (#771).
+/// Resolves to an Int worker count. Not QoS, affinity, or core reservation.
+public enum OCRConcurrencyLimit: Sendable, Equatable {
+    case cores(Int)
+    case allCores
+    case performanceCores
+    case efficiencyCores
+
+    /// Resolved worker count for bounded TaskGroup fan-out.
+    public var resolvedWorkerCount: Int {
+        switch self {
+        case .cores(let n):
+            return max(1, n)
+        case .allCores:
+            return max(1, ProcessInfo.processInfo.activeProcessorCount)
+        case .performanceCores:
+            return max(1, Self.processorCount(perfLevel: 0) ?? ProcessInfo.processInfo.activeProcessorCount)
+        case .efficiencyCores:
+            return max(1, Self.processorCount(perfLevel: 1) ?? ProcessInfo.processInfo.activeProcessorCount)
+        }
+    }
+
+    /// Apple `hw.perflevelN.logicalcpu` count, or nil when unavailable (fallback → allCores).
+    private static func processorCount(perfLevel: Int) -> Int? {
+        var count: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let name = "hw.perflevel\(perfLevel).logicalcpu"
+        let result = name.withCString { sysctlbyname($0, &count, &size, nil, 0) }
+        guard result == 0, count > 0 else { return nil }
+        return Int(count)
     }
 }
 
@@ -448,9 +504,140 @@ public enum OCRLanguage: String, CaseIterable, Sendable {
     }
 }
 
-// MARK: - OCR Result
+// MARK: - OCR Result (#756 confidence / outcome; #771 attempt ledger)
 
-/// Result of OCR text recognition
+/// Top-level result outcome. Orthogonal to confidence floats (#756).
+/// Cancel identity for cooperative cancel remains on `Task`; `.cancelled` is only for
+/// hosts that materialize an empty result shape (same empty/`0` text contract as #748).
+public enum OCRResultOutcome: String, Sendable, Equatable {
+    case success
+    case noText
+    case inputFailed
+    case cancelled
+
+    /// Default when callers omit ``OCRResult/outcome``: empty text → `.noText`, else `.success`.
+    public static func inferred(fromExtractedText text: String) -> OCRResultOutcome {
+        text.isEmpty ? .noText : .success
+    }
+}
+
+/// Within-call attempt row outcome (#771). Prefer an explicit skip/fail over empty text + `0`.
+public enum OCRAttemptOutcome: Sendable, Equatable {
+    case success
+    case noText
+    case inputFailed
+    case skipped(reason: String)
+    case failed(reason: String)
+    case cancelled
+}
+
+/// One within-call attempt row on ``OCRResult/attempts`` (#771).
+public struct OCRAttemptRecord: Sendable, Equatable {
+    public let id: String
+    public let text: String?
+    public let confidence: Float
+    public let duration: TimeInterval?
+    public let outcome: OCRAttemptOutcome
+    public let chosen: Bool
+    public let decisionNote: String?
+    public let metrics: [String: Double]
+    public let boundingBoxes: [CGRect]
+    public let structuredData: [String: String]
+    public let panelRect: DisplayOCRNormalizedBox?
+    public let deskewDegrees: Int?
+    public let fieldSegments: [String: OCRFieldSegment]
+    public let recognizedTexts: [OCRRecognizedText]
+
+    public init(
+        id: String,
+        text: String?,
+        confidence: Float,
+        duration: TimeInterval? = nil,
+        outcome: OCRAttemptOutcome,
+        chosen: Bool = false,
+        decisionNote: String? = nil,
+        metrics: [String: Double] = [:],
+        boundingBoxes: [CGRect] = [],
+        structuredData: [String: String] = [:],
+        panelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil,
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        recognizedTexts: [OCRRecognizedText] = []
+    ) {
+        self.id = id
+        self.text = text
+        self.confidence = confidence
+        self.duration = duration
+        self.outcome = outcome
+        self.chosen = chosen
+        self.decisionNote = decisionNote
+        self.metrics = metrics
+        self.boundingBoxes = boundingBoxes
+        self.structuredData = structuredData
+        self.panelRect = panelRect
+        self.deskewDegrees = deskewDegrees
+        self.fieldSegments = fieldSegments
+        self.recognizedTexts = recognizedTexts
+    }
+}
+
+/// Composes field / derived confidences (#756).
+public enum OCRConfidenceComposition: Sendable {
+    /// Multiplier when a bound field's value was adjusted (e.g. decimal correction).
+    /// Soft certainty must not climb toward `1.0` via adjustment alone.
+    public static let adjustedFieldMultiplier: Float = 0.85
+
+    /// Product of input confidences (e.g. created Y from X·Z → conf(X) * conf(Z)).
+    /// Empty input list returns `0` (no evidence to multiply).
+    public static func product(of confidences: [Float]) -> Float {
+        guard !confidences.isEmpty else { return 0 }
+        return confidences.reduce(1, *)
+    }
+
+    /// Apply ``adjustedFieldMultiplier`` after a value-changing adjustment.
+    public static func afterAdjustment(_ confidence: Float) -> Float {
+        confidence * adjustedFieldMultiplier
+    }
+}
+
+/// The recognized segment a hints field was bound to (#720), or a created
+/// calculated field entry (#756).
+///
+/// For label-bound fields, `text` and `boundingBox` are the raw segment as
+/// recognized, before decimal correction, range validation, or calculation
+/// groups. Created fields use the calculated text and a zero `boundingBox`.
+public struct OCRFieldSegment: Sendable, Equatable {
+    public let text: String
+    /// Same normalized, bottom-left-origin space as ``OCRRecognizedText/boundingBox`` for this decode.
+    /// On the localized digit-panel path that space is the panel crop, not the full frame.
+    /// Mapping to frame coordinates is tracked in #735.
+    /// Zero for calculation-created fields (no physical segment).
+    public let boundingBox: CGRect
+    /// Host decision score for this field (#756). Must be passed explicitly —
+    /// there is no default `1.0` (soft certainty is not earned certainty).
+    public let confidence: Float
+
+    public init(text: String, boundingBox: CGRect, confidence: Float) {
+        self.text = text
+        self.boundingBox = boundingBox
+        self.confidence = confidence
+    }
+}
+
+/// Result of OCR text recognition.
+///
+/// Confidence layers and bands (#756; **thresholds are host-owned**):
+/// - ``confidence`` — raw recognition quality for this extract
+/// - ``fieldSegments`` / ``OCRFieldSegment/confidence`` — per-field read quality
+///   (created fields use product of dependency confidences)
+/// - ``extractionConfidence`` — meta: right field set + trustworthy values
+/// - ``attempts`` — within-call attempt ledger (#771; ids, chosen, outcomes, metrics, …)
+/// - ``outcome`` — success / noText / inputFailed / cancelled (not encoded in the float)
+///
+/// Band *meaning* (hosts choose cutoffs):
+/// - `1.0` — earned strong agreement (not minted by soft priors alone)
+/// - `0.6…0.99` — usable but uncertain; verify as needed
+/// - `≤0.6` — low; double-check
 public struct OCRResult: Sendable {
     public let extractedText: String
     public let confidence: Float
@@ -481,6 +668,29 @@ public struct OCRResult: Sendable {
 
     /// Panel actually used for decode, in original-image normalized top-left coords (#677).
     public let chosenPanelRect: DisplayOCRNormalizedBox?
+
+    /// Tilt in whole degrees that deskew chose for the fragment reader (#600). Nil when no
+    /// seven-segment deskew ran. The lattice reader works on the un-deskewed crop.
+    public let deskewDegrees: Int?
+
+    /// Hints field name to the recognized segment that produced it (#720).
+    /// Only fields bound to a printed label appear. Empty when the path has no segment rows.
+    /// May contain a field that range validation later removed from ``structuredData``;
+    /// each entry's text is the raw recognition, before decimal correction.
+    public let fieldSegments: [String: OCRFieldSegment]
+
+    /// Distinct empty/success/cancel shape (#756). Orthogonal to ``confidence``.
+    public let outcome: OCRResultOutcome
+
+    /// Within-call attempt ledger for lab/host observability (#771).
+    public let attempts: [OCRAttemptRecord]
+
+    /// Final artifacts assigned to named ``CoreMLStepOutputRole/decodeSlot(_:)`` destinations.
+    /// Unknown/custom slots remain available here even when ``OCRResult`` has no dedicated field.
+    public let stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact]
+
+    /// Contributor id for every final step slot, such as `step:read` or `fill:ssocr`.
+    public let stepSlotProvenance: [CoreMLDecodeSlotID: String]
     
     public init(
         extractedText: String,
@@ -497,7 +707,13 @@ public struct OCRResult: Sendable {
         recognizedTexts: [OCRRecognizedText] = [],
         isValid: Bool? = nil,
         validationReason: String? = nil,
-        chosenPanelRect: DisplayOCRNormalizedBox? = nil
+        chosenPanelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil,
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        outcome: OCRResultOutcome? = nil,
+        attempts: [OCRAttemptRecord] = [],
+        stepArtifacts: [CoreMLDecodeSlotID: CoreMLStepArtifact] = [:],
+        stepSlotProvenance: [CoreMLDecodeSlotID: String] = [:]
     ) {
         self.extractedText = extractedText
         self.confidence = confidence
@@ -512,33 +728,16 @@ public struct OCRResult: Sendable {
         self.uncategorizedExtractions = uncategorizedExtractions
         self.recognizedTexts = recognizedTexts
         self.chosenPanelRect = chosenPanelRect
+        self.deskewDegrees = deskewDegrees
+        self.fieldSegments = fieldSegments
+        self.outcome = outcome ?? .inferred(fromExtractedText: extractedText)
+        self.attempts = attempts
+        self.stepArtifacts = stepArtifacts
+        self.stepSlotProvenance = stepSlotProvenance
         
         // Set validation properties - use provided value or compute from confidence
         self.isValid = isValid ?? (confidence >= 0.5)
         self.validationReason = validationReason
-    }
-    
-    /// Filter the result by confidence threshold
-    public func filtered(by threshold: Float) -> OCRResult {
-        if confidence >= threshold {
-            return self
-        } else {
-            return OCRResult(
-                extractedText: "",
-                confidence: confidence,
-                boundingBoxes: [],
-                textTypes: [:],
-                processingTime: processingTime,
-                language: language,
-                structuredData: [:],
-                extractionConfidence: extractionConfidence,
-                missingRequiredFields: missingRequiredFields,
-                adjustedFields: adjustedFields,
-                uncategorizedExtractions: [],
-                isValid: false,
-                validationReason: "Confidence below threshold (\(threshold))"
-            )
-        }
     }
     
     /// Get text for a specific type
@@ -559,6 +758,108 @@ public struct OCRResult: Sendable {
     /// Get the structured extraction confidence
     public var structuredExtractionConfidence: Float {
         return extractionConfidence
+    }
+
+    /// Attach a single Vision / non-ssocr attempt row (#769).
+    public func attachingVisionAttempt(
+        mode: OCRProcessingMode,
+        duration: TimeInterval? = nil,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRResult {
+        OCRResult(
+            extractedText: extractedText,
+            confidence: confidence,
+            boundingBoxes: boundingBoxes,
+            textTypes: textTypes,
+            processingTime: processingTime,
+            language: language,
+            structuredData: structuredData,
+            extractionConfidence: extractionConfidence,
+            missingRequiredFields: missingRequiredFields,
+            adjustedFields: adjustedFields,
+            uncategorizedExtractions: uncategorizedExtractions,
+            recognizedTexts: recognizedTexts,
+            isValid: isValid,
+            validationReason: validationReason,
+            chosenPanelRect: chosenPanelRect,
+            deskewDegrees: deskewDegrees,
+            fieldSegments: fieldSegments,
+            outcome: outcome,
+            attempts: [
+                OCRVisionAttemptLedger.record(
+                    mode: mode,
+                    result: self,
+                    duration: duration,
+                    attemptDetail: attemptDetail
+                )
+            ],
+            stepArtifacts: stepArtifacts,
+            stepSlotProvenance: stepSlotProvenance
+        )
+    }
+}
+
+// MARK: - Vision attempt ledger (#769)
+
+/// Builds the single within-call attempt row for Vision / non-ssocr producers (#769).
+public enum OCRVisionAttemptLedger {
+    public static func attemptID(for mode: OCRProcessingMode) -> String {
+        "vision:\(mode.rawValue)"
+    }
+
+    /// Seconds for an attempt-row duration. Same conversion as the step and seven-segment ledgers.
+    public static func timeInterval(_ elapsed: Duration) -> TimeInterval {
+        let parts = elapsed.components
+        return TimeInterval(parts.seconds)
+            + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+    }
+
+    public static func record(
+        mode: OCRProcessingMode,
+        result: OCRResult,
+        duration: TimeInterval? = nil,
+        chosen: Bool = true,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRAttemptRecord {
+        let text = result.extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attemptOutcome: OCRAttemptOutcome
+        switch result.outcome {
+        case .success:
+            attemptOutcome = text.isEmpty ? .noText : .success
+        case .noText:
+            attemptOutcome = .noText
+        case .inputFailed:
+            attemptOutcome = .inputFailed
+        case .cancelled:
+            attemptOutcome = .cancelled
+        }
+        let detailed = OCRAttemptRecord(
+            id: attemptID(for: mode),
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: duration,
+            outcome: attemptOutcome,
+            chosen: chosen,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts
+        )
+        switch attemptDetail {
+        case .detailed:
+            return detailed
+        case .summary:
+            return OCRAttemptRecord(
+                id: detailed.id,
+                text: detailed.text,
+                confidence: detailed.confidence,
+                duration: detailed.duration,
+                outcome: detailed.outcome,
+                chosen: detailed.chosen
+            )
+        }
     }
 }
 
@@ -715,6 +1016,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
     case accurate = "accurate"
     case neural = "neural"
     case ssocr = "ssocr"
+    case step = "step"
     
     public var displayName: String {
         switch self {
@@ -723,6 +1025,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
         case .accurate: return "Accurate"
         case .neural: return "Neural Engine"
         case .ssocr: return "Seven-segment"
+        case .step: return "Core ML steps"
         }
     }
 
@@ -733,7 +1036,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
             return .fast
         case .standard, .accurate, .neural:
             return .accurate
-        case .ssocr:
+        case .ssocr, .step:
             return nil
         }
     }
@@ -745,7 +1048,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
             return .accurate
         case .fast, .standard, .accurate:
             return .fast
-        case .ssocr:
+        case .ssocr, .step:
             return nil
         }
     }
@@ -755,7 +1058,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
         switch self {
         case .fast:
             return .fast
-        case .standard, .accurate, .neural, .ssocr:
+        case .standard, .accurate, .neural, .ssocr, .step:
             return .accurate
         }
     }
