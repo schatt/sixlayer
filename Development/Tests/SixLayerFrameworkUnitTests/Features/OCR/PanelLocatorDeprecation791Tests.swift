@@ -2,7 +2,8 @@
 //  PanelLocatorDeprecation791Tests.swift
 //  SixLayerFrameworkUnitTests
 //
-//  Deprecation / migration contract for OCRContext.panelLocator (#791).
+//  Removal contract for OCRContext.panelLocator (#799) after the #791 shim.
+//  The .step panel path stays; the .ssocr compat field does not.
 //
 
 import CoreGraphics
@@ -10,7 +11,7 @@ import Foundation
 import Testing
 @testable import SixLayerFramework
 
-@Suite("Panel locator deprecation / .step migration (#791)")
+@Suite("Panel locator removal (#799)")
 struct PanelLocatorDeprecation791Tests {
 
     @Test func panelRegionStepSequenceWritesPanelSlotWithHonestProvenance() async throws {
@@ -41,14 +42,11 @@ struct PanelLocatorDeprecation791Tests {
         #expect(result.attempts.first?.chosen == true)
     }
 
-    @Test func deprecatedPanelLocatorRemainsHonoredOnSsocrCompatPath() async throws {
-        let expected = CGRect(x: 4, y: 6, width: 40, height: 12)
-        let locator = DisplayOCRPanelLocator { _ in expected }
-        // Compatibility seam during the deprecation window (#791).
-        let context = OCRContext(processingMode: .ssocr, panelLocator: locator)
-
-        #expect(context.panelLocator != nil)
-        #expect(context.panelLocator?.panelRegion(in: testImage(width: 80, height: 40)) == expected)
+    @Test func ocrContextStoresNoPanelLocatorCompat() {
+        let context = OCRContext(processingMode: .ssocr)
+        let labels = Mirror(reflecting: context).children.compactMap(\.label)
+        #expect(labels.contains("ssocrPanelLocator") == false)
+        #expect(labels.contains("panelLocator") == false)
     }
 
     private func testImage(width: Int, height: Int) -> CGImage {

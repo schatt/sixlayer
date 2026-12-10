@@ -322,18 +322,6 @@ public struct OCRContext: Sendable {
     /// does not run a Vision label pass.
     public let suppliedLabelFragments: [OCRRecognizedText]
 
-    /// Trained panel localizer for ``OCRProcessingMode/ssocr``. Nil keeps the
-    /// classical finder (#609). Framework wiring reads ``ssocrPanelLocator`` so
-    /// the deprecated public surface does not warn inside SixLayer (#791).
-    let ssocrPanelLocator: DisplayOCRPanelLocator?
-
-    /// Deprecated (#791): prefer ``OCRProcessingMode/step`` with
-    /// ``DisplayOCRPanelLocator/panelRegionStepSequence(id:name:whenIncomplete:)``
-    /// (or ``DisplayOCRPanelLocator/coreMLStep(id:name:)``) so panel localization
-    /// is an ordinary decode-slot contribution with honest provenance.
-    @available(*, deprecated, message: "Use OCRProcessingMode.step with DisplayOCRPanelLocator.panelRegionStepSequence (or coreMLStep). GitHub #791.")
-    public var panelLocator: DisplayOCRPanelLocator? { ssocrPanelLocator }
-
     /// Client-defined steps for ``OCRProcessingMode/step``. Required for that mode
     /// and ignored by every other processing mode.
     public let stepSequence: CoreMLStepSequence?
@@ -372,7 +360,6 @@ public struct OCRContext: Sendable {
         labelProcessingMode: OCRProcessingMode = .accurate,
         segmentDeskewMaximumDegrees: Double = 3,
         suppliedLabelFragments: [OCRRecognizedText] = [],
-        panelLocator: DisplayOCRPanelLocator? = nil,
         stepSequence: CoreMLStepSequence? = nil,
         decimalLocale: Locale? = nil,
         captureRegionCode: String? = nil,
@@ -398,7 +385,6 @@ public struct OCRContext: Sendable {
         self.labelProcessingMode = labelProcessingMode
         self.segmentDeskewMaximumDegrees = segmentDeskewMaximumDegrees
         self.suppliedLabelFragments = suppliedLabelFragments
-        self.ssocrPanelLocator = panelLocator
         self.stepSequence = stepSequence
         self.decimalLocale = decimalLocale
         self.captureRegionCode = captureRegionCode
@@ -433,7 +419,6 @@ public struct OCRContext: Sendable {
             labelProcessingMode: labelProcessingMode,
             segmentDeskewMaximumDegrees: segmentDeskewMaximumDegrees,
             suppliedLabelFragments: suppliedLabelFragments,
-            panelLocator: ssocrPanelLocator,
             stepSequence: stepSequence,
             decimalLocale: decimalLocale,
             captureRegionCode: captureRegionCode,
