@@ -2312,7 +2312,9 @@ struct OCRSevenSegment576Tests {
         let width = image.width
         let height = image.height
         let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
-        let darkFrom = max(bezelWidth, row2Bottom - 20)
+        // Lowest stroke rows only — enough to clip without the expand, not
+        // enough to wash the whole gallons cell into a 7747 read.
+        let darkFrom = max(bezelWidth, row2Bottom - 8)
         let darkTo = min(height - bezelWidth, height - 1)
         guard let provider = image.dataProvider,
               let data = provider.data,
