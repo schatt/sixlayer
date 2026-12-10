@@ -249,13 +249,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             context: context,
             recognitionLines: recognitionLines
         )
-        let structuredData = pipeline.structuredData
-        let adjustedFields = pipeline.adjustedFields
-        let extractionConfidence = pipeline.extractionConfidence
-        let missingFields = pipeline.missingRequiredFields
-        
         let structuredValues = Set(
-            structuredData.values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            pipeline.structuredData.values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         )
         let uncategorized = OCRUncategorizedExtractionBuilder.build(
             recognizedLines: visionOutcome.recognizedLineTexts,
@@ -269,10 +264,10 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             textTypes: baseResult.textTypes,
             processingTime: baseResult.processingTime,
             language: baseResult.language,
-            structuredData: structuredData,
-            extractionConfidence: extractionConfidence,
-            missingRequiredFields: missingFields,
-            adjustedFields: adjustedFields,
+            structuredData: pipeline.structuredData,
+            extractionConfidence: pipeline.extractionConfidence,
+            missingRequiredFields: pipeline.missingRequiredFields,
+            adjustedFields: pipeline.adjustedFields,
             uncategorizedExtractions: uncategorized,
             recognizedTexts: baseResult.recognizedTexts,
             chosenPanelRect: baseResult.chosenPanelRect,
