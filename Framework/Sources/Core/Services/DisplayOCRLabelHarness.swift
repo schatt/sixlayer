@@ -196,4 +196,14 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
         }
         return "Decoded \(texts.count) row(s)"
     }
+
+    /// Localizer argument is ignored until the notices go through the catalog (#803).
+    mutating func applySuggestions(
+        _ texts: [String],
+        requestGeneration: Int,
+        localize: (_ key: String, _ arguments: [String]) -> String
+    ) -> String? {
+        _ = localize
+        return applySuggestions(texts, requestGeneration: requestGeneration)
+    }
 }
