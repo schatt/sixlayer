@@ -2296,24 +2296,24 @@ struct OCRSevenSegment576Tests {
         )
     }
 
-    /// Sealed sale/gallons panel with extra ink stripes through the lower
-    /// ~20 px of the gallons cells (#718). That drops the row mean enough for
-    /// `droppingDarkMargin` to walk into the glyph band (IMG_7641 shape)
-    /// without a full-width false-ink seal that would shrink the pocket.
+    /// Sealed sale/gallons panel whose glass under the gallons cell is filled
+    /// with bezel (#718). The sealed pocket floor then sits inside the glyph
+    /// band, so `droppingDarkMargin` can walk into the bottom strokes the way
+    /// it does on IMG_7641 (bright under-digit glass is what normally stops
+    /// that walk on a clean synthetic).
     private func sealedPanelWithDarkBottomThroughLowerGallonsGlyphs() -> CGImage {
         let padding = 16
         let bezelWidth = 8
+        let bezelLevel: UInt8 = 40
         let image = SegmentPanel.render(
             rows: [atoms("41.01"), atoms("7.740")],
             padding: padding,
-            bezelLevel: 40,
+            bezelLevel: bezelLevel,
             bezelWidth: bezelWidth
         )
         let width = image.width
         let height = image.height
         let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
-        let darkFrom = max(bezelWidth, row2Bottom - 20)
-        let darkTo = min(height - bezelWidth, row2Bottom)
         guard let provider = image.dataProvider,
               let data = provider.data,
               let bytes = CFDataGetBytePtr(data)
@@ -2325,12 +2325,10 @@ struct OCRSevenSegment576Tests {
         for y in 0..<height {
             for x in 0..<width {
                 let pixel = bytes[y * rowBytes + x]
-                let inBand = y >= darkFrom && y <= darkTo
+                let underGallonsGlass = y >= row2Bottom && y < height - bezelWidth
                     && x >= bezelWidth && x < width - bezelWidth
-                // Vertical ink stripes (~1/3 of columns): low row mean, glass
-                // columns stay connected so the sealed pocket does not split.
-                let stripe = inBand && pixel >= 80 && x % 3 == 0
-                pixels[y * width + x] = stripe ? 22 : pixel
+                    && pixel >= 80
+                pixels[y * width + x] = underGallonsGlass ? bezelLevel : pixel
             }
         }
         return solidGrayImage(pixels: pixels, width: width, height: height)
