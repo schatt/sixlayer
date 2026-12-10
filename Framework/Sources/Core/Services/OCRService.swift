@@ -244,7 +244,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             texts: visionOutcome.recognizedLineTexts,
             boundingBoxes: baseResult.boundingBoxes
         )
-        let pipeline = applyStructuredExtraction(
+        let pipeline = structuredExtractionOutcome(
             from: baseResult,
             context: context,
             recognitionLines: recognitionLines
@@ -277,7 +277,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             recognizedTexts: baseResult.recognizedTexts,
             chosenPanelRect: baseResult.chosenPanelRect,
             deskewDegrees: baseResult.deskewDegrees,
-            fieldSegments: baseResult.fieldSegments,
+            fieldSegments: pipeline.fieldSegments,
             outcome: baseResult.outcome,
             attempts: baseResult.attempts,
             stepArtifacts: baseResult.stepArtifacts,
