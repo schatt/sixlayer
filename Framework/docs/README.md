@@ -54,6 +54,7 @@ Welcome to the SixLayer Framework documentation. This directory contains compreh
 ### 📸 OCR & Barcode Scanning
 - **[OCROverlayGuide.md](OCROverlayGuide.md)** - **NEW!** Complete guide to OCR overlay system
 - **[CoreMLStepSequenceGuide.md](CoreMLStepSequenceGuide.md)** - Client-owned single- and multi-step OCR recipes
+- **[CoreMLSharedRecipeSchemaEvaluation.md](CoreMLSharedRecipeSchemaEvaluation.md)** - Shared Codable recipe schema (#792; shipped v1)
 - **[BarcodeScanningGuide.md](BarcodeScanningGuide.md)** - **NEW!** Complete guide to barcode scanning
 - **[StructuredOCRExtractionGuide.md](StructuredOCRExtractionGuide.md)** - **NEW!** Complete guide to structured OCR data extraction
 - **[HIGVisualDesignCategoriesGuide.md](HIGVisualDesignCategoriesGuide.md)** - **NEW v5.9.0!** Complete guide to HIG-compliant visual design categories

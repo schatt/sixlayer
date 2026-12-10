@@ -191,7 +191,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                 cgImage: cgImage,
                 deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
                 localizeDigitPanel: true,
-                panelLocator: context.panelLocator,
+                panelLocator: context.ssocrPanelLocator,
                 concurrencyLimit: context.concurrencyLimit,
                 attemptDetail: context.attemptDetail
             )
@@ -313,7 +313,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             cgImage: cgImage,
             deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
             localizeDigitPanel: true,
-            panelLocator: context.panelLocator,
+            panelLocator: context.ssocrPanelLocator,
             concurrencyLimit: context.concurrencyLimit,
             attemptDetail: context.attemptDetail
         )
