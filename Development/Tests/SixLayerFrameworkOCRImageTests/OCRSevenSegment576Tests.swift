@@ -1471,9 +1471,10 @@ struct OCRSevenSegment576Tests {
     /// Scenario 7's frame is the sale glass; its price is the quotient, not a window.
     static let scenario6PumpPhoto = "fuel_purchase/scenario_6/ti_fp_s6_pump.jpg"
 
-    /// The labeled price is a region that does not overlap the sale panel.
-    /// `digitPanelRegion` stays the sale crop. The sale crop's own read is a
-    /// separate failure on this photo (`38`).
+    /// The labeled price is a listed panel that is not the sale crop.
+    /// On this photo the sale crop is the pump face, so the grade window sits
+    /// inside that rect. `digitPanelRegion` stays the sale crop. The sale
+    /// crop's own read is a separate failure (`38`).
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
     )
@@ -1482,7 +1483,9 @@ struct OCRSevenSegment576Tests {
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let sale = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
         let regions = SevenSegmentOCR.digitPanelRegions(in: image)
-        let prices = regions.filter { !Self.regionsOverlap($0, sale) }
+        // The sale crop on this photo is the pump face, so the grade window
+        // sits inside that rect. A price is any listed panel that is not the sale.
+        let prices = regions.filter { !Self.samePanel($0, sale) }
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
         var reads: [String] = []
         for region in prices {
@@ -2580,6 +2583,18 @@ struct OCRSevenSegment576Tests {
         let smaller = min(a.width * a.height, b.width * b.height)
         guard smaller > 0 else { return false }
         return shared.width * shared.height > smaller * 0.5
+    }
+
+    /// Same panel: each rect covers most of the other. A price window inside
+    /// an oversized sale crop is not the sale crop.
+    private static func samePanel(_ a: CGRect, _ b: CGRect) -> Bool {
+        let shared = a.intersection(b)
+        guard !shared.isNull, shared.width > 0, shared.height > 0 else { return false }
+        let area = shared.width * shared.height
+        let aArea = a.width * a.height
+        let bArea = b.width * b.height
+        guard aArea > 0, bArea > 0 else { return false }
+        return area > aArea * 0.8 && area > bArea * 0.8
     }
 
     private func crop(_ image: CGImage, x: Int, y: Int, width: Int, height: Int) -> CGImage {
