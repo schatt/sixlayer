@@ -3505,12 +3505,24 @@ private extension GrayBuffer {
                 let x1 = min(width - 1, opened.maxX + pad)
                 let y1 = min(height - 1, opened.maxY + pad)
                 let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
-                // TEMP #718: omit coveringSegmentInk for ink-stripe deliberate red.
+                // Search the padded box, not only the raw pocket: a glyph band
+                // that pulled dark-margin trim can also look like ink to the
+                // sealed flood and shrink the pocket above the strokes (#718).
+                let covered = coveringSegmentInk(
+                    minX: fitted.minX,
+                    minY: fitted.minY,
+                    maxX: fitted.maxX,
+                    maxY: fitted.maxY,
+                    searchMinX: x0,
+                    searchMinY: y0,
+                    searchMaxX: x1,
+                    searchMaxY: y1
+                )
                 return CGRect(
-                    x: fitted.minX,
-                    y: fitted.minY,
-                    width: fitted.maxX - fitted.minX + 1,
-                    height: fitted.maxY - fitted.minY + 1
+                    x: covered.minX,
+                    y: covered.minY,
+                    width: covered.maxX - covered.minX + 1,
+                    height: covered.maxY - covered.minY + 1
                 )
             }
     }
@@ -3555,14 +3567,29 @@ private extension GrayBuffer {
             }
         }
         guard found else { return (minX, minY, maxX, maxY) }
+        // Keep walking past the padded box while rows still hold stroke ink.
+        // A false-ink band can shrink the sealed pocket (and thus the pad)
+        // above the glyph bottoms; the strokes themselves continue below.
+        var bottom = max(maxY, inkMaxY)
+        while bottom + 1 < height {
+            let y = bottom + 1
+            let row = y * width
+            var stroke = false
+            for x in searchMinX...searchMaxX where Int(pixels[row + x]) < inkLimit {
+                stroke = true
+                break
+            }
+            if !stroke { break }
+            bottom = y
+        }
         // A couple of glass rows under the lowest stroke keep the baseline
-        // period and bottom bars readable; stay inside the search box.
-        let padBelow = min(4, max(0, searchMaxY - inkMaxY))
+        // period and bottom bars readable.
+        bottom = min(height - 1, bottom + 4)
         return (
             minX,
             min(minY, inkMinY),
             maxX,
-            max(maxY, inkMaxY + padBelow)
+            bottom
         )
     }
 
