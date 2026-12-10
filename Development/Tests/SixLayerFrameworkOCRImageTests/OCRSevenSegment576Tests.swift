@@ -1807,6 +1807,55 @@ struct OCRSevenSegment576Tests {
         #expect(segmentTexts(result) == ["32.88", "8.022"])
     }
 
+    /// #708: a price strip below the sale LCD is its own region. The chosen
+    /// panel stays the sale glass, and the localized read stays the sale rows.
+    @Test func digitPanelRegionsListsSecondSealedPanelWithoutReplacingPrimary() async throws {
+        let sale = sealedBothRowsPanel()
+        let price = SegmentPanel.render(
+            rows: [atoms("4.849")],
+            bezelLevel: 40,
+            bezelWidth: 8
+        )
+        let saleX = 180
+        let saleY = 300
+        let priceX = 180
+        let priceY = 1100
+        let frame = stamp(
+            price,
+            onto: embed(
+                sale,
+                canvasWidth: 1200,
+                canvasHeight: 1600,
+                originX: saleX,
+                originY: saleY,
+                fill: 180
+            ),
+            originX: priceX,
+            originY: priceY
+        )
+        let saleMid = CGPoint(
+            x: CGFloat(saleX) + CGFloat(sale.width) / 2,
+            y: CGFloat(saleY) + CGFloat(sale.height) / 2
+        )
+        let priceMid = CGPoint(
+            x: CGFloat(priceX) + CGFloat(price.width) / 2,
+            y: CGFloat(priceY) + CGFloat(price.height) / 2
+        )
+        let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        #expect(primary.contains(saleMid))
+        #expect(!primary.contains(priceMid))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: frame)
+        let chosen = try #require(regions.first)
+        #expect(chosen.contains(saleMid))
+        #expect(!chosen.contains(priceMid))
+        #expect(
+            regions.dropFirst().contains { $0.contains(priceMid) && !$0.contains(saleMid) },
+            "regions \(regions)"
+        )
+        let read = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(read) == ["32.88", "8.022"], "read [\(read.extractedText)]")
+    }
+
     /// #735: boxes from a localized decode normalize to the whole photo, so
     /// a consumer can draw them over the original frame. Crop-relative boxes
     /// land outside the panel.
@@ -2321,6 +2370,39 @@ struct OCRSevenSegment576Tests {
             }
         }
         return solidGrayImage(pixels: pixels, width: canvasWidth, height: canvasHeight)
+    }
+
+    /// Copy a gray panel onto an existing gray canvas. Same byte path as `embed`.
+    private func stamp(_ panel: CGImage, onto canvas: CGImage, originX: Int, originY: Int) -> CGImage {
+        let width = canvas.width
+        let height = canvas.height
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        guard let canvasProvider = canvas.dataProvider,
+              let canvasData = canvasProvider.data,
+              let canvasBytes = CFDataGetBytePtr(canvasData),
+              let panelProvider = panel.dataProvider,
+              let panelData = panelProvider.data,
+              let panelBytes = CFDataGetBytePtr(panelData)
+        else {
+            return canvas
+        }
+        let canvasRow = canvas.bytesPerRow
+        for y in 0..<height {
+            for x in 0..<width {
+                pixels[y * width + x] = canvasBytes[y * canvasRow + x]
+            }
+        }
+        let panelRow = panel.bytesPerRow
+        for y in 0..<panel.height {
+            let destY = originY + y
+            guard destY >= 0, destY < height else { continue }
+            for x in 0..<panel.width {
+                let destX = originX + x
+                guard destX >= 0, destX < width else { continue }
+                pixels[destY * width + destX] = panelBytes[y * panelRow + x]
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
     }
 
     private func solidGray(width: Int, height: Int, level: UInt8) -> CGImage {
