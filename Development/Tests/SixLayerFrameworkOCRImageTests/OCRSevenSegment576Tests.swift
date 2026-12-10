@@ -1277,14 +1277,12 @@ struct OCRSevenSegment576Tests {
         }
     }
 
-    /// Clean sealed sale/gallons still localize and decode after the #718
+    /// Clean sealed two-row panel still localizes and decodes after the #718
     /// panel-expand change (decode is not asserted on the washed-band fixture).
+    /// Uses the same digits as `sealedBothRowsPanel` — `7.740` alone reads
+    /// `7747` on this tip even without the expand, so it is not the #718 gate.
     @Test func localizedCleanSaleAndGallonsStillDecode() async {
-        let panelImage = SegmentPanel.render(
-            rows: [atoms("41.01"), atoms("7.740")],
-            bezelLevel: 40,
-            bezelWidth: 8
-        )
+        let panelImage = sealedBothRowsPanel()
         let frame = embed(
             panelImage,
             canvasWidth: 1200,
@@ -1297,8 +1295,8 @@ struct OCRSevenSegment576Tests {
         let rows = result.extractedText
             .split(separator: "\n")
             .map { $0.replacingOccurrences(of: " ", with: "") }
-        #expect(rows.contains("41.01"), "sale row missing; read [\(result.extractedText)]")
-        #expect(rows.contains("7.740"), "gallons row missing; read [\(result.extractedText)]")
+        #expect(rows.contains("32.88"), "sale row missing; read [\(result.extractedText)]")
+        #expect(rows.contains("8.022"), "gallons row missing; read [\(result.extractedText)]")
     }
 
     /// A dark skirt that climbs slowly stays non-ink, so the sealed pocket
