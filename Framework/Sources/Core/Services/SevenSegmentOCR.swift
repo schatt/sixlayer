@@ -3505,12 +3505,21 @@ private extension GrayBuffer {
                 let x1 = min(width - 1, opened.maxX + pad)
                 let y1 = min(height - 1, opened.maxY + pad)
                 let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
-                // TEMP #718: omit coveringSegmentInk for flush-bezel deliberate red.
+                let covered = coveringSegmentInk(
+                    minX: fitted.minX,
+                    minY: fitted.minY,
+                    maxX: fitted.maxX,
+                    maxY: fitted.maxY,
+                    pocketMinX: pocket.minX,
+                    pocketMinY: pocket.minY,
+                    pocketMaxX: pocket.maxX,
+                    pocketMaxY: pocket.maxY
+                )
                 return CGRect(
-                    x: fitted.minX,
-                    y: fitted.minY,
-                    width: fitted.maxX - fitted.minX + 1,
-                    height: fitted.maxY - fitted.minY + 1
+                    x: covered.minX,
+                    y: covered.minY,
+                    width: covered.maxX - covered.minX + 1,
+                    height: covered.maxY - covered.minY + 1
                 )
             }
     }
