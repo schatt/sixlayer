@@ -136,6 +136,13 @@ public struct SegmentSearchHit: Equatable, Sendable {
 }
 
 public enum SevenSegmentOCR {
+    /// Optional per-task deskew angle-trial counter for cooperative-cancel tests (#748).
+    @TaskLocal static var deskewAngleCounter: SevenSegmentLocateCropCounter?
+
+    /// Optional per-task frame-start counter for multi-frame cancel tests (#761).
+    /// Inherited by ``OCRAttemptRunner`` TaskGroup children (#771).
+    @TaskLocal static var frameDecodeCounter: SevenSegmentLocateCropCounter?
+
     /// Size of the image the frame finder searches. Callers map the rect back
     /// with `fullWidth / smallWidth` and `fullHeight / smallHeight`.
     ///
@@ -268,64 +275,493 @@ public enum SevenSegmentOCR {
     /// After localization, analysis is fitted to ``digitPanelAnalysisMaxSide``
     /// so full-resolution panel crops from the training harness do not stall
     /// in `localRange` (#654). Normalized glyph boxes stay valid (same aspect).
+    ///
+    /// **Cancellation (#748):** cooperative. If the enclosing ``Task`` is
+    /// cancelled, returns an empty result (`extractedText` empty,
+    /// `confidence` 0) and stops remaining crops / lattice work. Cancel
+    /// identity stays on the Task — not a confidence sentinel (see #757).
     public static func decode(
         cgImage: CGImage,
         deskewMaximumDegrees: Double = 3,
         localizeDigitPanel: Bool = false,
-        panelLocator: DisplayOCRPanelLocator? = nil
+        panelLocator: DisplayOCRPanelLocator? = nil,
+        concurrencyLimit: OCRConcurrencyLimit = .allCores,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) async -> OCRResult {
+        if Task.isCancelled { return cancelledOCRResult }
+        // Candidate tilts, each a full read (#721). Deskew helps some photos
+        // (s4 reads its price row only when tilted) and breaks others (s1 reads
+        // only untilted). The read with the higher quality wins; ties keep the
+        // untilted read. Prune a tilt here once it never wins on the photo set.
+        // Async entry (#771): fan-out via OCRAttemptRunner — no sync bridge.
+        let tilts: [Double] = deskewMaximumDegrees > 0 ? [0, deskewMaximumDegrees] : [0]
+        if tilts.count == 1 {
+            // Deskew limit 0 → unprefixed mask/flat/lattice only (no dualPass).
+            return decodeOnePass(
+                cgImage: cgImage,
+                deskewMaximumDegrees: tilts[0],
+                localizeDigitPanel: localizeDigitPanel,
+                panelLocator: panelLocator,
+                attemptDetail: attemptDetail
+            )
+        }
+
+        let passResults = await OCRAttemptRunner.mapBounded(
+            tilts,
+            limit: concurrencyLimit
+        ) { tilt in
+            decodeOnePass(
+                cgImage: cgImage,
+                deskewMaximumDegrees: tilt,
+                localizeDigitPanel: localizeDigitPanel,
+                panelLocator: panelLocator,
+                attemptDetail: attemptDetail
+            )
+        }
+        if Task.isCancelled {
+            return cancelledOCRResultMergingDualPassAttempts(
+                tilts: tilts,
+                passResults: passResults,
+                attemptDetail: attemptDetail
+            )
+        }
+
+        var bestIndex: Int?
+        var best: OCRResult?
+        for (index, read) in passResults.enumerated() {
+            guard let read else { continue }
+            if let current = best {
+                if prefersDeskewCandidate(read, over: current) {
+                    best = read
+                    bestIndex = index
+                }
+            } else {
+                best = read
+                bestIndex = index
+            }
+        }
+        guard let best, let bestIndex else {
+            return cancelledOCRResultMergingDualPassAttempts(
+                tilts: tilts,
+                passResults: passResults,
+                attemptDetail: attemptDetail
+            )
+        }
+        let attempts = dualPassAttemptLedger(
+            tilts: tilts,
+            passResults: passResults,
+            chosenIndex: bestIndex,
+            attemptDetail: attemptDetail
+        )
+        return withAttempts(best, attempts)
+    }
+
+    /// Build dualPass:* attempt rows; unfinished passes become `.cancelled`.
+    private static func dualPassAttemptLedger(
+        tilts: [Double],
+        passResults: [OCRResult?],
+        chosenIndex: Int?,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        hierarchyAttemptLedger(
+            prefixes: tilts.map(dualPassAttemptId(tilt:)),
+            passResults: passResults,
+            chosenIndex: chosenIndex,
+            winnerNote: "dualPass winner",
+            loserNote: "dualPass loser",
+            attemptDetail: attemptDetail
+        )
+    }
+
+    private static func cancelledOCRResultMergingDualPassAttempts(
+        tilts: [Double],
+        passResults: [OCRResult?],
+        attemptDetail: OCRAttemptDetail
     ) -> OCRResult {
+        let attempts = dualPassAttemptLedger(
+            tilts: tilts,
+            passResults: passResults,
+            chosenIndex: nil,
+            attemptDetail: attemptDetail
+        )
+        return OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
+        )
+    }
+
+    private static func dualPassAttemptId(tilt: Double) -> String {
+        let degrees = Int(tilt.rounded(.down))
+        return "dualPass:\(degrees)"
+    }
+
+    /// Shared parent+children ledger for dualPass / frame hierarchy levels (#771).
+    private static func hierarchyAttemptLedger(
+        prefixes: [String],
+        passResults: [OCRResult?],
+        chosenIndex: Int?,
+        winnerNote: String,
+        loserNote: String,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        var rows: [OCRAttemptRecord] = []
+        for (index, prefix) in prefixes.enumerated() {
+            let chosen = chosenIndex == index
+            if let read = passResults[index] {
+                rows.append(
+                    hierarchyParentRecord(
+                        id: prefix,
+                        from: read,
+                        chosen: chosen,
+                        decisionNote: chosen ? winnerNote : loserNote,
+                        attemptDetail: attemptDetail
+                    )
+                )
+                rows.append(contentsOf: prefixAttemptRows(read.attempts, prefix: prefix, attemptDetail: attemptDetail))
+            } else {
+                rows.append(
+                    OCRAttemptRecord(
+                        id: prefix,
+                        text: nil,
+                        confidence: 0,
+                        outcome: .cancelled,
+                        chosen: false
+                    )
+                )
+            }
+        }
+        return rows
+    }
+
+    /// Parent row for one hierarchy level (dualPass / frame / …) from a completed decode.
+    private static func hierarchyParentRecord(
+        id: String,
+        from result: OCRResult,
+        chosen: Bool,
+        decisionNote: String,
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRAttemptRecord {
+        let text = result.extractedText
+        let outcome: OCRAttemptOutcome
+        switch result.outcome {
+        case .success: outcome = text.isEmpty ? .noText : .success
+        case .noText: outcome = .noText
+        case .inputFailed: outcome = .inputFailed
+        case .cancelled: outcome = .cancelled
+        }
+        return attemptRecord(
+            id: id,
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: result.processingTime,
+            outcome: outcome,
+            chosen: chosen,
+            decisionNote: decisionNote,
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts,
+            attemptDetail: attemptDetail
+        )
+    }
+
+    private static func prefixAttemptRows(
+        _ rows: [OCRAttemptRecord],
+        prefix: String,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        rows.map { row in
+            attemptRecord(
+                id: "\(prefix)/\(row.id)",
+                text: row.text,
+                confidence: row.confidence,
+                duration: row.duration,
+                outcome: row.outcome,
+                chosen: row.chosen,
+                decisionNote: row.decisionNote,
+                metrics: row.metrics,
+                panelRect: row.panelRect,
+                deskewDegrees: row.deskewDegrees,
+                boundingBoxes: row.boundingBoxes,
+                structuredData: row.structuredData,
+                fieldSegments: row.fieldSegments,
+                recognizedTexts: row.recognizedTexts,
+                attemptDetail: attemptDetail
+            )
+        }
+    }
+
+    private static func attemptRecord(
+        id: String,
+        text: String?,
+        confidence: Float,
+        duration: TimeInterval?,
+        outcome: OCRAttemptOutcome,
+        chosen: Bool,
+        decisionNote: String? = nil,
+        metrics: [String: Double] = [:],
+        panelRect: DisplayOCRNormalizedBox? = nil,
+        deskewDegrees: Int? = nil,
+        boundingBoxes: [CGRect] = [],
+        structuredData: [String: String] = [:],
+        fieldSegments: [String: OCRFieldSegment] = [:],
+        recognizedTexts: [OCRRecognizedText] = [],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRAttemptRecord {
+        switch attemptDetail {
+        case .summary:
+            return OCRAttemptRecord(
+                id: id,
+                text: text,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                decisionNote: decisionNote,
+                metrics: metrics
+            )
+        case .detailed:
+            return OCRAttemptRecord(
+                id: id,
+                text: text,
+                confidence: confidence,
+                duration: duration,
+                outcome: outcome,
+                chosen: chosen,
+                decisionNote: decisionNote,
+                metrics: metrics,
+                boundingBoxes: boundingBoxes,
+                structuredData: structuredData,
+                panelRect: panelRect,
+                deskewDegrees: deskewDegrees,
+                fieldSegments: fieldSegments,
+                recognizedTexts: recognizedTexts
+            )
+        }
+    }
+
+    /// Copy a decode result with a replacement attempt ledger (#771).
+    private static func withAttempts(_ result: OCRResult, _ attempts: [OCRAttemptRecord]) -> OCRResult {
+        OCRResult(
+            extractedText: result.extractedText,
+            confidence: result.confidence,
+            boundingBoxes: result.boundingBoxes,
+            textTypes: result.textTypes,
+            processingTime: result.processingTime,
+            language: result.language,
+            structuredData: result.structuredData,
+            extractionConfidence: result.extractionConfidence,
+            missingRequiredFields: result.missingRequiredFields,
+            adjustedFields: result.adjustedFields,
+            uncategorizedExtractions: result.uncategorizedExtractions,
+            recognizedTexts: result.recognizedTexts,
+            isValid: result.isValid,
+            validationReason: result.validationReason,
+            chosenPanelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            fieldSegments: result.fieldSegments,
+            outcome: result.outcome,
+            attempts: attempts
+        )
+    }
+
+    /// Pick among untilted/tilted full reads (#721). Same digit sequence → fewer
+    /// dots wins (`3125` over tilted `31.25`). Different sequences with equal
+    /// digit count → a single-decimal price beats a no-dot soup (`31.25` over
+    /// `3625`). Otherwise keep the higher ``quality`` score.
+    private static func prefersDeskewCandidate(_ candidate: OCRResult, over best: OCRResult) -> Bool {
+        let c = candidate.extractedText
+        let b = best.extractedText
+        let cDigits = String(c.filter(\.isNumber))
+        let bDigits = String(b.filter(\.isNumber))
+        let cDots = c.filter { $0 == "." }.count
+        let bDots = b.filter { $0 == "." }.count
+        if cDigits == bDigits {
+            if cDots != bDots { return cDots < bDots }
+            return quality(candidate) > quality(best)
+        }
+        if bDots == 0, cDots == 1, cDigits.count == bDigits.count {
+            return true
+        }
+        if cDots == 0, bDots == 1, cDigits.count == bDigits.count {
+            return false
+        }
+        return quality(candidate) > quality(best)
+    }
+
+    /// One full read at a single deskew limit. See ``decode(cgImage:deskewMaximumDegrees:localizeDigitPanel:panelLocator:)``.
+    private static func decodeOnePass(
+        cgImage: CGImage,
+        deskewMaximumDegrees: Double,
+        localizeDigitPanel: Bool,
+        panelLocator: DisplayOCRPanelLocator?,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRResult {
+        let passStarted = ContinuousClock.now
+        if Task.isCancelled { return cancelledOCRResult }
         guard var gray = GrayBuffer.read(cgImage) else {
-            return OCRResult(extractedText: "", confidence: 0)
+            return OCRResult(
+                extractedText: "",
+                confidence: 0,
+                outcome: .inputFailed,
+                attempts: [
+                    OCRAttemptRecord(
+                        id: "grayBuffer",
+                        text: nil,
+                        confidence: 0,
+                        outcome: .inputFailed
+                    )
+                ]
+            )
         }
         let frame = gray
         /// Panel used for decode, in original-frame pixels (#677).
         var chosenPanelPixels: CGRect?
+        var locateAttempts: [OCRAttemptRecord] = []
         if localizeDigitPanel {
-            let modelRegion = panelLocator?.panelRegion(in: cgImage)
-            if let modelRegion, let cropped = gray.panelCrop(modelRegion) {
-                chosenPanelPixels = modelRegion
-                gray = cropped
-            } else if let region = gray.digitPanelBounds(), let cropped = gray.panelCrop(region) {
-                chosenPanelPixels = region
-                gray = cropped
+            if Task.isCancelled { return cancelledOCRResult }
+            let trainedStarted = ContinuousClock.now
+            if panelLocator != nil {
+                // Trained locator pass ran (#771). Emit a row even when unusable.
+                if let located = locatedPanel(panelLocator?.panelRegion(in: cgImage), in: gray) {
+                    chosenPanelPixels = located.region
+                    gray = located.crop
+                    locateAttempts.append(
+                        locateAttempt(
+                            id: "locate:trained",
+                            region: located.region,
+                            frameWidth: frame.width,
+                            frameHeight: frame.height,
+                            chosen: true,
+                            elapsed: ContinuousClock.now - trainedStarted
+                        )
+                    )
+                } else {
+                    locateAttempts.append(
+                        OCRAttemptRecord(
+                            id: "locate:trained",
+                            text: nil,
+                            confidence: 0,
+                            duration: durationTimeInterval(ContinuousClock.now - trainedStarted),
+                            outcome: .skipped(reason: "unusableOrDigitFree"),
+                            chosen: false
+                        )
+                    )
+                }
             }
+            if chosenPanelPixels == nil {
+                let classicalStarted = ContinuousClock.now
+                if let region = gray.digitPanelBounds(), let cropped = gray.panelCrop(region) {
+                    chosenPanelPixels = region
+                    gray = cropped
+                    locateAttempts.append(
+                        locateAttempt(
+                            id: "locate:classical",
+                            region: region,
+                            frameWidth: frame.width,
+                            frameHeight: frame.height,
+                            chosen: true,
+                            elapsed: ContinuousClock.now - classicalStarted
+                        )
+                    )
+                } else {
+                    // Classical finder ran and found no sealed panel.
+                    locateAttempts.append(
+                        OCRAttemptRecord(
+                            id: "locate:classical",
+                            text: nil,
+                            confidence: 0,
+                            duration: durationTimeInterval(ContinuousClock.now - classicalStarted),
+                            outcome: .noText,
+                            chosen: false
+                        )
+                    )
+                }
+            }
+            if Task.isCancelled { return cancelledWithAttempts(locateAttempts) }
         }
         // Huge pale pad around a small panel (training / paddedCanvas) must
         // not survive into masks — fit alone leaves tiny glyphs (#648).
+        if Task.isCancelled { return cancelledWithAttempts(locateAttempts) }
         gray = gray.trimmingUniformMargin()
         gray = gray.fitted(maxSide: digitPanelAnalysisMaxSide)
         lastDecodeAnalysisLongEdge = max(gray.width, gray.height)
-        let upright = GrayBuffer.deskew(gray, maximumDegrees: deskewMaximumDegrees)
+        let (upright, tiltDegrees, deskewAttempts) = GrayBuffer.deskewTilt(
+            gray,
+            maximumDegrees: deskewMaximumDegrees
+        )
+        var attempts: [OCRAttemptRecord] = locateAttempts + deskewAttempts
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
+        let maskStarted = ContinuousClock.now
         var fragments = GrayBuffer.fragments(in: upright)
+        let maskResult = result(fragments)
+        var maskAttempt = attemptEntry(
+            id: "mask",
+            from: maskResult,
+            elapsed: ContinuousClock.now - maskStarted,
+            attemptDetail: attemptDetail
+        )
         // The mask reader can lose or merge digits on glare, shading and
         // scratches and still report full confidence (IMG_7493 → `8818`), and
         // when it is unsure its short fragments can each look confident. The
         // flat read keeps only rows whose every glyph decodes exactly. A mask
         // read with an unreadable cell cannot veto it; any other read must be
         // beaten on the digits both are sure of (#661 / #666).
-        if useFlatReadArbitration, let sure = FlatSevenSegment.read(gray) {
-            func sureDigits(_ rows: [[OCRRecognizedText]]) -> Int {
-                rows.flatMap { $0 }.filter { $0.confidence >= oneSegmentOff }
-                    .reduce(0) { $0 + $1.text.filter(\.isNumber).count }
-            }
-            let flatFragments = sure.map { recognizedGroups($0, width: gray.width, height: gray.height) }
-            let flatSure = sureDigits(flatFragments)
-            let maskSure = sureDigits(fragments)
-            // Flat wins on more sure digits. An unknown-cell `_` in the mask
-            // is not a veto of a richer flat read (#666), but it is also not
-            // a free replace when flat only kept the surrounding digits and
-            // dropped the placeholder (#661 `8_2` → `8`).
-            if flatSure > maskSure || (fragments.isEmpty && flatSure > 0) {
-                fragments = flatFragments
+        var flatAttempt: OCRAttemptRecord?
+        var legacySourceIsFlat = false
+        if useFlatReadArbitration {
+            let flatStarted = ContinuousClock.now
+            if let sure = FlatSevenSegment.read(gray) {
+                func sureDigits(_ rows: [[OCRRecognizedText]]) -> Int {
+                    rows.flatMap { $0 }.filter { $0.confidence >= oneSegmentOff }
+                        .reduce(0) { $0 + $1.text.filter(\.isNumber).count }
+                }
+                let flatFragments = sure.map { recognizedGroups($0, in: gray) }
+                let flatResult = result(flatFragments)
+                flatAttempt = attemptEntry(
+                    id: "flat",
+                    from: flatResult,
+                    elapsed: ContinuousClock.now - flatStarted,
+                    attemptDetail: attemptDetail
+                )
+                let flatSure = sureDigits(flatFragments)
+                let maskSure = sureDigits(fragments)
+                // Flat wins on more sure digits. An unknown-cell `_` in the mask
+                // is not a veto of a richer flat read (#666), but it is also not
+                // a free replace when flat only kept the surrounding digits and
+                // dropped the placeholder (#661 `8_2` → `8`).
+                if flatSure > maskSure || (fragments.isEmpty && flatSure > 0) {
+                    fragments = flatFragments
+                    legacySourceIsFlat = true
+                }
+            } else {
+                flatAttempt = OCRAttemptRecord(
+                    id: "flat",
+                    text: nil,
+                    confidence: 0,
+                    duration: durationTimeInterval(ContinuousClock.now - flatStarted),
+                    outcome: .skipped(reason: "noSureRows")
+                )
             }
         }
+        attempts.append(maskAttempt)
+        if let flatAttempt { attempts.append(flatAttempt) }
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
         let legacy = result(fragments)
         // Photographed panels: italic digits, segment gaps, reflections and
         // uneven light defeat the fixed-pixel path above. The lattice reader
         // measures everything from the panel itself (#576 real photos).
+        let latticeStarted = ContinuousClock.now
         var rows = SevenSegmentLatticeReader.readRefined(pixels: gray.pixels, width: gray.width, height: gray.height)
-        var lattice = result(rows.map { [latticeFragment($0, width: gray.width, height: gray.height)] })
-        let cropLattice = lattice.extractedText
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
+        let cropLatticeResult = result(rows.map { [latticeFragment($0, in: gray)] })
+        // Keep `lattice` as the crop read for the ledger; `latticeForPick` is
+        // what arbitration sees after an optional whole-frame search win.
+        var latticeForPick = cropLatticeResult
         // The panel finder above can pick the wrong region of a real photo
         // (a payment screen, an ad). When the crop does not read cleanly,
         // search the whole frame for the region that reads best. Those
@@ -336,21 +772,79 @@ public enum SevenSegmentOCR {
         // row is not treated as a fragment. A sealed `88` is the whole
         // panel and the search must not replace it.
         let cropDigits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+        var frameSearchLattice: OCRResult?
+        var frameSearchAttempt: OCRAttemptRecord?
+        var latticeCameFromFrameSearch = false
         if localizeDigitPanel, !SevenSegmentLatticeReader.isConfident(rows) || cropDigits < 4 {
+            if Task.isCancelled { return cancelledWithAttempts(attempts) }
+            let searchStarted = ContinuousClock.now
             let located = SevenSegmentLatticeReader.locateAndRead(
                 pixels: frame.pixels, width: frame.width, height: frame.height
             )
-            if SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows) {
+            if Task.isCancelled { return cancelledWithAttempts(attempts) }
+            let searchResult = result(located.map { [latticeFragment($0, in: frame)] })
+            let searchWon = SevenSegmentLatticeReader.rank(located) > SevenSegmentLatticeReader.rank(rows)
+            if searchWon {
                 rows = located
-                lattice = result(located.map { [latticeFragment($0, width: frame.width, height: frame.height)] })
+                latticeForPick = searchResult
+                frameSearchLattice = searchResult
+                latticeCameFromFrameSearch = true
             }
+            frameSearchAttempt = attemptEntry(
+                id: "lattice:frameSearch",
+                from: searchResult,
+                elapsed: ContinuousClock.now - searchStarted,
+                chosen: false,
+                attemptDetail: attemptDetail
+            )
         }
+        let latticeElapsed = ContinuousClock.now - latticeStarted
+        // Always record the crop lattice so a winning frame search does not
+        // erase the crop's losing text/confidence (#771 / Greptile).
+        var latticeAttempt = attemptEntry(
+            id: "lattice",
+            from: cropLatticeResult,
+            elapsed: latticeElapsed,
+            chosen: false,
+            attemptDetail: attemptDetail
+        )
+        if Task.isCancelled { return cancelledWithAttempts(attempts) }
+        // FrameSpace already remaps crop boxes to the photo (#735), so keep
+        // legacy arbitration after a search. Only pin the panel to the whole
+        // frame when the searched lattice is the read that wins (#724).
         let picked = chooseLegacyOrLattice(
             fragments: fragments,
             legacy: legacy,
-            lattice: lattice,
+            lattice: latticeForPick,
             latticeRows: rows
         )
+        if let frameSearchLattice,
+           picked.boundingBoxes == frameSearchLattice.boundingBoxes {
+            chosenPanelPixels = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+        }
+        // Mark one chosen among mask / flat / lattice (+ frameSearch when it
+        // supplied the winning lattice read) (#771).
+        let latticeWon = picked.boundingBoxes == latticeForPick.boundingBoxes
+            && picked.extractedText == latticeForPick.extractedText
+        if latticeWon, !latticeCameFromFrameSearch {
+            latticeAttempt = withChosen(latticeAttempt, true)
+        } else if !latticeWon, legacySourceIsFlat, let flat = flatAttempt {
+            // Replace the provisional flat row appended earlier.
+            if let index = attempts.firstIndex(where: { $0.id == "flat" }) {
+                attempts[index] = withChosen(flat, true)
+            }
+        } else if !latticeWon {
+            if let index = attempts.firstIndex(where: { $0.id == "mask" }) {
+                attempts[index] = withChosen(maskAttempt, true)
+            }
+        }
+        // mask/flat already appended before lattice; append lattice (+ search).
+        attempts.append(latticeAttempt)
+        if let frameSearchAttempt {
+            // Only chosen when search both beat the crop *and* won arbitration.
+            let searchChosen = latticeCameFromFrameSearch && latticeWon
+            attempts.append(withChosen(frameSearchAttempt, searchChosen))
+        }
         let chosenPanelRect = chosenPanelPixels.map {
             DisplayOCRNormalizedBox(
                 pixelRect: $0,
@@ -358,12 +852,13 @@ public enum SevenSegmentOCR {
                 imageHeight: frame.height
             )
         }
+        let elapsed = durationTimeInterval(ContinuousClock.now - passStarted)
         return OCRResult(
             extractedText: picked.extractedText,
             confidence: picked.confidence,
             boundingBoxes: picked.boundingBoxes,
             textTypes: picked.textTypes,
-            processingTime: picked.processingTime,
+            processingTime: elapsed,
             language: picked.language,
             structuredData: picked.structuredData,
             extractionConfidence: picked.extractionConfidence,
@@ -373,11 +868,125 @@ public enum SevenSegmentOCR {
             recognizedTexts: picked.recognizedTexts,
             isValid: picked.isValid,
             validationReason: picked.validationReason,
-            chosenPanelRect: chosenPanelRect
+            chosenPanelRect: chosenPanelRect,
+            deskewDegrees: tiltDegrees,
+            attempts: attempts
         )
     }
 
+    private static func locateAttempt(
+        id: String,
+        region: CGRect,
+        frameWidth: Int,
+        frameHeight: Int,
+        chosen: Bool,
+        elapsed: Duration
+    ) -> OCRAttemptRecord {
+        let box = DisplayOCRNormalizedBox(
+            pixelRect: region,
+            imageWidth: frameWidth,
+            imageHeight: frameHeight
+        )
+        return OCRAttemptRecord(
+            id: id,
+            text: nil,
+            confidence: 1,
+            duration: durationTimeInterval(elapsed),
+            outcome: .success,
+            chosen: chosen,
+            panelRect: box
+        )
+    }
+
+    private static func withChosen(_ row: OCRAttemptRecord, _ chosen: Bool) -> OCRAttemptRecord {
+        OCRAttemptRecord(
+            id: row.id,
+            text: row.text,
+            confidence: row.confidence,
+            duration: row.duration,
+            outcome: row.outcome,
+            chosen: chosen,
+            decisionNote: row.decisionNote,
+            metrics: row.metrics,
+            boundingBoxes: row.boundingBoxes,
+            structuredData: row.structuredData,
+            panelRect: row.panelRect,
+            deskewDegrees: row.deskewDegrees,
+            fieldSegments: row.fieldSegments,
+            recognizedTexts: row.recognizedTexts
+        )
+    }
+
+    /// One within-call attempt row for ``OCRResult/attempts`` (#771).
+    private static func attemptEntry(
+        id: String,
+        from result: OCRResult,
+        elapsed: Duration,
+        chosen: Bool = false,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRAttemptRecord {
+        let text = result.extractedText
+        return attemptRecord(
+            id: id,
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: durationTimeInterval(elapsed),
+            outcome: text.isEmpty ? .noText : .success,
+            chosen: chosen,
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts,
+            attemptDetail: attemptDetail
+        )
+    }
+
+    /// Cancelled result that keeps any completed attempt rows (#771).
+    private static func cancelledWithAttempts(_ attempts: [OCRAttemptRecord]) -> OCRResult {
+        OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
+        )
+    }
+
+    private static func durationTimeInterval(_ elapsed: Duration) -> TimeInterval {
+        let parts = elapsed.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+    }
+
+    /// Empty result for cooperative Task cancellation (#748). Same shape as
+    /// other empty failures; hosts that need cancel identity check the Task.
+    static var cancelledOCRResult: OCRResult {
+        OCRResult(extractedText: "", confidence: 0, outcome: .cancelled)
+    }
+
+    /// A located panel, clamped to the image and cropped, only when the crop
+    /// reads at least one digit (#724). A model region with no digits is no
+    /// region, so the classical finder runs and the region is not reported.
+    private static func locatedPanel(_ region: CGRect?, in gray: GrayBuffer) -> (region: CGRect, crop: GrayBuffer)? {
+        guard let region,
+              let clamped = DisplayOCRPanelLocator.usableRegion(region, imageWidth: gray.width, imageHeight: gray.height),
+              let crop = gray.panelCrop(clamped)
+        else { return nil }
+        // Probe at the same analysis cap decode uses; keep the full-res crop
+        // for the returned result (Greptile P2 / #758).
+        let probe = crop.fitted(maxSide: digitPanelAnalysisMaxSide)
+        let rows = SevenSegmentLatticeReader.readRefined(
+            pixels: probe.pixels,
+            width: probe.width,
+            height: probe.height
+        )
+        guard rows.flatMap({ $0 }).contains(where: \.character.isNumber) else { return nil }
+        return (clamped, crop)
+    }
+
     /// Legacy vs lattice pick after both reads. Testable seam for #667.
+    /// FrameSpace remaps crop boxes to the whole photo (#735), so a whole-frame
+    /// search must not skip this arbitration (#724 / Greptile).
     static func chooseLegacyOrLattice(
         fragments: [[OCRRecognizedText]],
         legacy: OCRResult,
@@ -398,7 +1007,16 @@ public enum SevenSegmentOCR {
                 func information(_ text: String) -> String { text.filter { $0.isNumber && $0 != "1" } }
                 let sameDigits = information(legacy.extractedText) == information(lattice.extractedText)
                 if quality(legacy) > quality(lattice) { return legacy }
-                return quality(legacy) == quality(lattice) && sameDigits ? legacy : lattice
+                if quality(legacy) == quality(lattice) && sameDigits {
+                    // Same informative digits: keep legacy spacing unless it
+                    // invented extra decimals (`6.97.4` vs lattice `6.974` on
+                    // s7, #721).
+                    let legacyDots = legacy.extractedText.filter { $0 == "." }.count
+                    let latticeDots = lattice.extractedText.filter { $0 == "." }.count
+                    if latticeDots < legacyDots { return lattice }
+                    return legacy
+                }
+                return lattice
             }
             // Same mark-bearing guard as the non-confident branch (#661 / #667):
             // `isPlausible` rejects `_`, so without this a confident lattice that
@@ -495,33 +1113,37 @@ public enum SevenSegmentOCR {
 
     private static func latticeFragment(
         _ row: [SevenSegmentLatticeReader.Cell],
-        width: Int,
-        height: Int
+        in buffer: GrayBuffer
     ) -> OCRRecognizedText {
         let minX = row.map(\.minX).min() ?? 0
         let maxX = row.map(\.maxX).max() ?? 0
         let minY = row.map(\.minY).min() ?? 0
         let maxY = row.map(\.maxY).max() ?? 0
-        let w = Double(max(1, width))
-        let h = Double(max(1, height))
         return OCRRecognizedText(
             text: String(row.map(\.character)),
-            boundingBox: CGRect(
-                x: minX / w,
-                y: 1 - maxY / h,
-                width: max(1, maxX - minX) / w,
-                height: max(1, maxY - minY) / h
-            ),
+            boundingBox: buffer.frameBox(minX: minX, maxX: maxX, minY: minY, maxY: maxY),
             confidence: row.map(\.confidence).min() ?? 0,
             role: .segment
         )
     }
 }
 
+/// The photo decode was given, as seen from a derived buffer (#735).
+/// `transform` maps the buffer's pixel edges into frame pixel edges.
+private struct FrameSpace {
+    var transform: CGAffineTransform
+    var width: Int
+    var height: Int
+}
+
 private struct GrayBuffer {
     var pixels: [UInt8]
     var width: Int
     var height: Int
+    /// Nil for the frame itself. Crops, fits and turns compose onto the
+    /// parent's frame, so row boxes read from any crop still normalize to the
+    /// whole photo (#735).
+    var frameSpace: FrameSpace?
 
     static func read(_ image: CGImage) -> GrayBuffer? {
         let width = image.width
@@ -546,6 +1168,15 @@ private struct GrayBuffer {
     }
 
     static func deskew(_ buffer: GrayBuffer, maximumDegrees: Double) -> GrayBuffer {
+        deskewTilt(buffer, maximumDegrees: maximumDegrees).buffer
+    }
+
+    /// The deskewed buffer, whole-degree tilt applied (0 when none), and
+    /// score-only ``deskew:*`` attempt rows when the probe actually ran (#771).
+    static func deskewTilt(
+        _ buffer: GrayBuffer,
+        maximumDegrees: Double
+    ) -> (buffer: GrayBuffer, degrees: Int, attempts: [OCRAttemptRecord]) {
         // Padded single-line crops pull bezel and extra glass (#651). Trim
         // solid edge chrome, peel side glass tight (side pad invents stems),
         // and snap to the densest ink band with 4px vertical glass — enough
@@ -561,15 +1192,25 @@ private struct GrayBuffer {
         let prepared = lineCrop && !staysLine ? trimmed : tightened
         let turned = lineCrop ? prepared : standingUp(prepared)
         let limit = Int(max(0, maximumDegrees).rounded(.down))
-        guard limit > 0 else { return turned }
+        guard limit > 0 else { return (turned, 0, []) }
         let small = turned.fitted(maxSide: 280)
         let uprightScore = score(small)
         let upright = readQuality(small)
         var bestAngle = 0
         var bestScore = uprightScore
+        var probeScores: [Int: Double] = [0: Double(uprightScore)]
+        var cancelledFrom: Int?
         for angle in -limit...limit where angle != 0 {
+            // Increment (and optional test pause) before the cancel check so
+            // tests can cancel while held on the first angle (#762 Greptile).
+            SevenSegmentOCR.deskewAngleCounter?.increment()
+            if Task.isCancelled {
+                cancelledFrom = angle
+                break
+            }
             let turnedSample = small.rotated(degrees: Double(angle))
             let value = score(turnedSample)
+            probeScores[angle] = Double(value)
             // A tilt that lights an extra segment is a worse read, even when
             // the row sums vary more. Turning never changes which polarity is
             // ink, so a tilt that reads the other one is reading the glass
@@ -585,16 +1226,77 @@ private struct GrayBuffer {
                 bestAngle = angle
             }
         }
+        if cancelledFrom != nil {
+            return (
+                turned,
+                0,
+                deskewProbeAttempts(
+                    limit: limit,
+                    scores: probeScores,
+                    chosenDegrees: 0,
+                    cancelledFrom: cancelledFrom
+                )
+            )
+        }
+        var chosenDegrees = bestAngle
+        var resultBuffer = turned
         if bestAngle == 0 || uprightScore * 100 >= bestScore * 98 {
-            return turned
+            chosenDegrees = 0
+            resultBuffer = turned
+        } else {
+            let tilted = turned.rotated(degrees: Double(bestAngle))
+            // The loose mask can prefer a tilt that smears the digit rows back
+            // together. Keep the upright crop when that tilt closes the core.
+            if coreStaysOpen(turned), !coreStaysOpen(tilted) {
+                chosenDegrees = 0
+                resultBuffer = turned
+            } else {
+                chosenDegrees = bestAngle
+                resultBuffer = tilted
+            }
         }
-        let tilted = turned.rotated(degrees: Double(bestAngle))
-        // The loose mask can prefer a tilt that smears the digit rows back
-        // together. Keep the upright crop when that tilt closes the core.
-        if coreStaysOpen(turned), !coreStaysOpen(tilted) {
-            return turned
+        return (
+            resultBuffer,
+            chosenDegrees,
+            deskewProbeAttempts(
+                limit: limit,
+                scores: probeScores,
+                chosenDegrees: chosenDegrees,
+                cancelledFrom: nil
+            )
+        )
+    }
+
+    /// One score-only row per whole-degree probe (−limit…limit). No pass = no row
+    /// is handled by the caller (limit 0 returns an empty list above).
+    private static func deskewProbeAttempts(
+        limit: Int,
+        scores: [Int: Double],
+        chosenDegrees: Int,
+        cancelledFrom: Int?
+    ) -> [OCRAttemptRecord] {
+        (-limit...limit).map { angle in
+            if cancelledFrom != nil, angle != 0, scores[angle] == nil {
+                return OCRAttemptRecord(
+                    id: "deskew:\(angle)",
+                    text: nil,
+                    confidence: 0,
+                    outcome: .cancelled,
+                    chosen: false,
+                    deskewDegrees: angle
+                )
+            }
+            let value = scores[angle] ?? 0
+            return OCRAttemptRecord(
+                id: "deskew:\(angle)",
+                text: nil,
+                confidence: 0,
+                outcome: .success,
+                chosen: angle == chosenDegrees,
+                metrics: ["score": value],
+                deskewDegrees: angle
+            )
         }
-        return tilted
     }
 
     /// Lowest cell confidence, how many digits, and the polarity read as ink
@@ -1574,6 +2276,7 @@ private struct GrayBuffer {
         var horizontalLow = [Int](repeating: 255, count: pixels.count)
         var horizontalHigh = [Int](repeating: 0, count: pixels.count)
         for y in 0..<height {
+            if Task.isCancelled { return (horizontalLow, horizontalHigh) }
             let row = y * width
             for x in 0..<width {
                 let x0 = max(0, x - radius)
@@ -1594,6 +2297,7 @@ private struct GrayBuffer {
         var low = [Int](repeating: 255, count: pixels.count)
         var high = [Int](repeating: 0, count: pixels.count)
         for x in 0..<width {
+            if Task.isCancelled { return (low, high) }
             for y in 0..<height {
                 let y0 = max(0, y - radius)
                 let y1 = min(height - 1, y + radius)
@@ -1744,7 +2448,12 @@ private struct GrayBuffer {
                 output[y * newW + x] = pixels[sourceY * width + sourceX]
             }
         }
-        return GrayBuffer(pixels: output, width: newW, height: newH)
+        return derived(
+            pixels: output,
+            width: newW,
+            height: newH,
+            local: CGAffineTransform(scaleX: CGFloat(1 / ratio), y: CGFloat(1 / ratio))
+        )
     }
 
     private func rotated(degrees: Double) -> GrayBuffer {
@@ -1780,7 +2489,16 @@ private struct GrayBuffer {
                 output[y * newW + x] = pixels[sourceY * width + sourceX]
             }
         }
-        return GrayBuffer(pixels: output, width: newW, height: newH)
+        // Destination pixel -> source pixel, the same map the loop samples.
+        let local = CGAffineTransform(
+            a: CGFloat(cosine),
+            b: CGFloat(-sine),
+            c: CGFloat(sine),
+            d: CGFloat(cosine),
+            tx: CGFloat(centerX - cosine * destCenterX - sine * destCenterY),
+            ty: CGFloat(centerY + sine * destCenterX - cosine * destCenterY)
+        )
+        return derived(pixels: output, width: newW, height: newH, local: local)
     }
 
     /// Median level of the outer border. Four corner pixels are not enough
@@ -1944,7 +2662,7 @@ private struct Cell {
     }
 }
 
-private func recognizedGroups(_ cells: [Cell], width: Int, height: Int) -> [OCRRecognizedText] {
+private func recognizedGroups(_ cells: [Cell], in buffer: GrayBuffer) -> [OCRRecognizedText] {
     let pieces = GrayBuffer.group(cells)
     return pieces.map { group in
         let text = String(group.map(\.character))
@@ -1954,16 +2672,16 @@ private func recognizedGroups(_ cells: [Cell], width: Int, height: Int) -> [OCRR
             maxX: group.map(\.maxX).max() ?? 0,
             minY: group.map(\.minY).min() ?? 0,
             maxY: group.map(\.maxY).max() ?? 0,
-            width: width,
-            height: height
+            width: buffer.width,
+            height: buffer.height
         )
         return OCRRecognizedText(
             text: text,
-            boundingBox: CGRect(
-                x: CGFloat(box.minX) / CGFloat(width),
-                y: 1 - CGFloat(box.maxY) / CGFloat(height),
-                width: CGFloat(max(1, box.maxX - box.minX)) / CGFloat(width),
-                height: CGFloat(max(1, box.maxY - box.minY)) / CGFloat(height)
+            boundingBox: buffer.frameBox(
+                minX: Double(box.minX),
+                maxX: Double(box.maxX),
+                minY: Double(box.minY),
+                maxY: Double(box.maxY)
             ),
             confidence: confidence,
             role: .segment
@@ -2022,7 +2740,7 @@ private extension GrayBuffer {
             chosen = rows
         }
         return chosen.compactMap { row in
-            let texts = recognizedGroups(vetted(row, in: buffer), width: buffer.width, height: buffer.height)
+            let texts = recognizedGroups(vetted(row, in: buffer), in: buffer)
             return texts.isEmpty ? nil : texts
         }
     }
@@ -2040,7 +2758,7 @@ private extension GrayBuffer {
             sampleBand: sampleBand,
             rowFinder: rowFinder
         ).compactMap { row in
-            let texts = recognizedGroups(row, width: buffer.width, height: buffer.height)
+            let texts = recognizedGroups(row, in: buffer)
             return texts.isEmpty ? nil : texts
         }
     }
@@ -2418,6 +3136,46 @@ private extension GrayBuffer {
         return cropped
     }
 
+    /// The frame this buffer reports into. A buffer that is the frame maps to itself.
+    private var resolvedFrame: FrameSpace {
+        frameSpace ?? FrameSpace(transform: .identity, width: width, height: height)
+    }
+
+    /// A buffer cut or turned from this one. `local` maps the child's pixel
+    /// edges into this buffer's pixel edges; the result composes onto this
+    /// buffer's frame.
+    private func derived(pixels: [UInt8], width: Int, height: Int, local: CGAffineTransform) -> GrayBuffer {
+        let parent = resolvedFrame
+        return GrayBuffer(
+            pixels: pixels,
+            width: width,
+            height: height,
+            frameSpace: FrameSpace(
+                transform: local.concatenating(parent.transform),
+                width: parent.width,
+                height: parent.height
+            )
+        )
+    }
+
+    /// Normalized, bottom-left-origin box for the pixel edges of a row or
+    /// group in this buffer, measured against the whole photo (#735). Boxes
+    /// keep at least one pixel of width and height, anchored on `maxY`.
+    func frameBox(minX: Double, maxX: Double, minY: Double, maxY: Double) -> CGRect {
+        let width = max(1, maxX - minX)
+        let height = max(1, maxY - minY)
+        let frame = resolvedFrame
+        let rect = CGRect(x: minX, y: maxY - height, width: width, height: height).applying(frame.transform)
+        let frameWidth = CGFloat(max(1, frame.width))
+        let frameHeight = CGFloat(max(1, frame.height))
+        return CGRect(
+            x: rect.minX / frameWidth,
+            y: 1 - rect.maxY / frameHeight,
+            width: rect.width / frameWidth,
+            height: rect.height / frameHeight
+        )
+    }
+
     func cropped(x0: Int, y0: Int, x1: Int, y1: Int) -> GrayBuffer {
         let left = max(0, min(width, x0))
         let top = max(0, min(height, y0))
@@ -2434,7 +3192,12 @@ private extension GrayBuffer {
                 with: pixels[source..<(source + newW)]
             )
         }
-        return GrayBuffer(pixels: out, width: newW, height: newH)
+        return derived(
+            pixels: out,
+            width: newW,
+            height: newH,
+            local: CGAffineTransform(translationX: CGFloat(left), y: CGFloat(top))
+        )
     }
 
     /// Area-average into a smaller buffer. Used so the finder does not walk
@@ -2461,7 +3224,15 @@ private extension GrayBuffer {
                 out[y * targetWidth + x] = count > 0 ? UInt8(sum / count) : 0
             }
         }
-        return GrayBuffer(pixels: out, width: targetWidth, height: targetHeight)
+        return derived(
+            pixels: out,
+            width: targetWidth,
+            height: targetHeight,
+            local: CGAffineTransform(
+                scaleX: CGFloat(width) / CGFloat(targetWidth),
+                y: CGFloat(height) / CGFloat(targetHeight)
+            )
+        )
     }
 
     /// Locate a sealed LCD glass (non-ink pocket closed by bezel ink) and
@@ -2473,25 +3244,33 @@ private extension GrayBuffer {
     /// library photos do not stall in `localRange` (#650). The returned rect
     /// is mapped back to this buffer's coordinates.
     func digitPanelBounds() -> CGRect? {
+        if Task.isCancelled { return nil }
         let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        if Task.isCancelled { return nil }
         SevenSegmentOCR.lastDigitPanelAnalysisLongEdge = max(analysis.width, analysis.height)
         let raw = analysis.masks()
+        if Task.isCancelled { return nil }
         let darkPanels = analysis.sealedPanels(in: raw.dark)
+        if Task.isCancelled { return nil }
         let lightPanels = analysis.sealedPanels(in: raw.light)
         guard var found = Self.largerPanel(darkPanels.first, lightPanels.first) else { return nil }
         // The largest sealed pocket can be the whole pump face or a banner.
         // The panel is the pocket where seven-segment digits read: of the few
         // largest pockets, take the one the flat read is surest of.
+        // Fitted-scale ranking stays flat-digit + smaller-area (s1's tighter
+        // panel). Lattice ranking here preferred a wider sealed glass and
+        // broke s1 → `022` (#721). s7's disjoint `"88"` strip is corrected by
+        // the full-res fallback below.
         let candidates = Array(darkPanels.prefix(6)) + Array(lightPanels.prefix(6))
         if candidates.count > 1 {
             func digits(in rect: CGRect) -> Int {
-                guard let crop = analysis.panelCrop(rect), let rows = FlatSevenSegment.read(crop) else { return 0 }
+                guard let crop = analysis.panelCrop(rect),
+                      let rows = FlatSevenSegment.read(crop) else { return 0 }
                 return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
             }
-            // The panel shows several digits; a lone glyph is a fragment of
-            // one. A pocket replaces the default only by reading more digits.
             var best = (digits: digits(in: found), area: found.width * found.height)
             for rect in candidates where rect != found {
+                if Task.isCancelled { return nil }
                 let count = digits(in: rect)
                 let area = rect.width * rect.height
                 guard count >= 2 else { continue }
@@ -2501,7 +3280,56 @@ private extension GrayBuffer {
                 }
             }
         }
-        return mapRect(found, from: analysis)
+        let analysisPick = mapRect(found, from: analysis)
+        // Fitting to digitPanelAnalysisMaxSide can open the LCD glass to the
+        // border so it is no longer a sealed pocket, while a lower fragment
+        // still seals (s7: fitted pick is the `"88"` strip; full-res largest
+        // sealed pocket is the LCD glass, #721). Prefer full-res only when
+        // the pockets are disjoint — overlapping larger glass stole s1 (#721).
+        return preferringDisjointFullResSealedPocket(over: analysisPick)
+    }
+
+    /// When the fitted pick is a compact fragment disjoint from the full-res
+    /// largest sealed pocket, take that larger pocket (s7). Leave overlapping
+    /// fitted picks alone (s1).
+    private func preferringDisjointFullResSealedPocket(over analysisPick: CGRect) -> CGRect {
+        let fullRaw = masks()
+        guard let fullLargest = Self.largerPanel(
+            sealedPanels(in: fullRaw.dark).first,
+            sealedPanels(in: fullRaw.light).first
+        ), isLocalFrame(fullLargest) else {
+            return analysisPick
+        }
+        let fullArea = fullLargest.width * fullLargest.height
+        let analysisArea = analysisPick.width * analysisPick.height
+        guard Self.intersectionOverUnion(analysisPick, fullLargest) < 0.15,
+              fullArea >= analysisArea * 2 else {
+            return analysisPick
+        }
+        return Self.sealedPocketTopInset(fullLargest, replacing: analysisPick)
+    }
+
+    private static func intersectionOverUnion(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        let uni = a.union(b)
+        let interA = max(0 as CGFloat, inter.width) * max(0 as CGFloat, inter.height)
+        let uniA = max(0 as CGFloat, uni.width) * max(0 as CGFloat, uni.height)
+        return uniA > 0 ? interA / uniA : 0
+    }
+
+    /// Drop the top ~5% of a sealed pocket when it replaces a different fitted
+    /// pick. Lab hand panels sit below the bezel; keeping that strip invents a
+    /// glued trailing `1` on the price row (s7 `33.821`, #721).
+    private static func sealedPocketTopInset(_ rect: CGRect, replacing fitted: CGRect) -> CGRect {
+        guard intersectionOverUnion(rect, fitted) < 0.5 else { return rect }
+        let top = rect.height * 0.05
+        guard top > 4, rect.height - top > 40 else { return rect }
+        return CGRect(
+            x: rect.minX,
+            y: rect.minY + top,
+            width: rect.width,
+            height: rect.height - top
+        )
     }
 
     private static func largerPanel(_ dark: CGRect?, _ light: CGRect?) -> CGRect? {
@@ -3161,6 +3989,7 @@ private extension GrayBuffer {
                             )
                         }
                     }
+                    row = droppingTrailingOrphanDigit(row)
                     return row.isEmpty ? nil : row
                 }
             }
@@ -3187,7 +4016,35 @@ private extension GrayBuffer {
             if preferredPitch != nil {
                 row = pitchRowMarks(row, mask: glyphs, band: band, width: buffer.width)
             }
+            row = droppingTrailingOrphanDigit(row)
             return row.isEmpty ? nil : row
+        }
+    }
+
+    /// Drop a trailing digit separated from the main run by much more than the
+    /// run's own pitch. A sealed LCD-panel crop can still invent a far bezel
+    /// glyph (`6.974  8` on s7) while a tighter hand crop does not (#721).
+    private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
+        let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
+        guard digits.count >= 3 else { return row }
+        let spaced = zip(digits.dropLast(), digits.dropFirst()).map { left, right in
+            right.minX - left.maxX
+        }
+        guard spaced.count >= 2 else { return row }
+        let core = Array(spaced.dropLast())
+        let median = core.sorted()[core.count / 2]
+        let lastGap = spaced[spaced.count - 1]
+        let orphan = digits[digits.count - 1]
+        // Orphan sits well past the price/volume run (bezel / glare speck).
+        let orphanWidth = orphan.maxX - orphan.minX
+        guard lastGap > max(median + orphanWidth, (median * 3 + 1) / 2) else {
+            return row
+        }
+        return row.filter { cell in
+            !(cell.character == orphan.character
+                && cell.minX == orphan.minX
+                && cell.maxX == orphan.maxX
+                && cell.minY == orphan.minY)
         }
     }
 
@@ -5541,12 +6398,14 @@ private let oneSegmentOff: Float = 6.0 / 7.0 - 0.001
 
 private enum FlatSevenSegment {
     static func read(_ buffer: GrayBuffer) -> [[Cell]]? {
+        if Task.isCancelled { return nil }
         let small = buffer.fitted(maxSide: 480)
         guard small.width > 16, small.height > 16 else { return nil }
         let sx = Double(buffer.width) / Double(small.width)
         let sy = Double(buffer.height) / Double(small.height)
         var best: (rows: [[Cell]], digits: Int)?
         for darkInk in [false, true] {
+            if Task.isCancelled { return nil }
             guard let rows = readPolarity(small, darkInk: darkInk, sx: sx, sy: sy) else { continue }
             let digits = rows.flatMap { $0 }.filter { $0.character.isNumber }.count
             if digits > (best?.digits ?? 0) { best = (rows, digits) }
@@ -5557,16 +6416,19 @@ private enum FlatSevenSegment {
     private static func readPolarity(
         _ buffer: GrayBuffer, darkInk: Bool, sx: Double, sy: Double
     ) -> [[Cell]]? {
+        if Task.isCancelled { return nil }
         let width = buffer.width
         let height = buffer.height
         // A window wider than any stroke (a stroke is at most an eighth of
         // the panel) removes every digit; then the measured stroke sets the
         // tighter window that tracks glare.
         var flat = flattened(buffer, darkInk: darkInk, radius: max(4, height / 6))
+        if Task.isCancelled { return nil }
         var ink = threshold(flat)
         let wide = thickness(ink, width, height)
         guard wide > 0 else { return nil }
         flat = flattened(buffer, darkInk: darkInk, radius: max(4, wide * 2))
+        if Task.isCancelled { return nil }
         ink = threshold(flat)
 
         // Unslant italic digits: the shear that makes ink columns sharpest.
@@ -5574,6 +6436,7 @@ private enum FlatSevenSegment {
         var shear = 0.0
         var bestScore = -1.0
         for step in -15...15 {
+            if Task.isCancelled { return nil }
             let trial = Double(step) * 0.02
             var columns = [Double](repeating: 0, count: width)
             for y in stride(from: 0, to: height, by: 2) {
@@ -6094,7 +6957,74 @@ private enum FlatSevenSegment {
 // 7. Decimal: baseline ink in the gap between two cells, empty above.
 
 
+/// Counts locate/deskew/frame work units for the current task (#748 / #761 tests).
+/// Production hosts leave the task-local probe nil.
+///
+/// When `pauseOnAttempt` is set, that attempt sets a pause gate: **every**
+/// ``increment`` caller blocks until ``release`` (not only the designated
+/// attempt). Parallel multi-frame workers (#761) must not race ahead and
+/// finish while the test is still waiting to cancel. Sequential #748 paths
+/// only ever have one ``increment`` in flight, so behavior matches the old
+/// single-waiter semaphore. Tests poll ``isPaused`` asynchronously so they
+/// do not occupy an executor thread while waiting (Greptile on PR #762).
+final class SevenSegmentLocateCropCounter: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var _count = 0
+    private var _paused = false
+    private let pauseOnAttempt: Int?
+
+    init(pauseOnAttempt: Int? = nil) {
+        self.pauseOnAttempt = pauseOnAttempt
+    }
+
+    var count: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return _count
+    }
+
+    var isPaused: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return _paused
+    }
+
+    func increment() {
+        condition.lock()
+        _count += 1
+        let n = _count
+        if let pauseOnAttempt, n == pauseOnAttempt {
+            _paused = true
+        }
+        while _paused {
+            condition.wait()
+        }
+        condition.unlock()
+    }
+
+    /// Suspend until the worker reaches the paused attempt (does not block a thread).
+    func waitUntilPaused(timeout: TimeInterval = 120) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while ContinuousClock.now < deadline {
+            if isPaused { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return isPaused
+    }
+
+    /// Let paused ``increment`` callers continue (call after `Task.cancel()`).
+    func release() {
+        condition.lock()
+        _paused = false
+        condition.broadcast()
+        condition.unlock()
+    }
+}
+
 struct SevenSegmentLatticeReader {
+    /// Optional per-task crop-attempt counter for cooperative-cancel tests (#748).
+    @TaskLocal static var locateCropCounter: SevenSegmentLocateCropCounter?
+
     struct Cell {
         var character: Character
         var confidence: Float
@@ -6229,6 +7159,7 @@ private struct Reader {
         // like strokes and still read worse.
         var candidates: [(mask: BitMask, stroke: Double, plain: Int, score: Int)] = []
         for fraction in topHatFractions {
+            if Task.isCancelled { return [] }
             let contrast = topHat(smoothed, width: smallWidth, height: h, window: Int(Double(h) * fraction))
             let selected = contrast.filter { $0 > 0.03 }
             let cut = selected.count > 200 ? otsu(selected) : 0.2
@@ -6255,6 +7186,7 @@ private struct Reader {
         }
         var best: (key: (Int, Int, Int, Int), rows: [[SevenSegmentLatticeReader.Cell]])?
         for candidate in candidates {
+            if Task.isCancelled { return [] }
             let rows = readRows(candidate.mask, stroke: candidate.stroke)
             let rank = SevenSegmentLatticeReader.rank(rows)
             let key = (rank.0, rank.1, candidate.plain, candidate.score)
@@ -6279,6 +7211,7 @@ private struct Reader {
 
         var rows: [[SevenSegmentLatticeReader.Cell]] = []
         for band in rowBands(mask, stroke: stroke) {
+            if Task.isCancelled { return [] }
             let cells = readBand(mask, top: band.0, bottom: band.1, stroke: stroke)
             if cells.contains(where: { $0.character.isNumber }) {
                 rows.append(cells)
@@ -6816,13 +7749,46 @@ extension SevenSegmentLatticeReader {
     /// Panels show dark digits on light glass or light digits on dark glass,
     /// so both polarities are read and the better read wins (dark on a tie).
     static func readRefined(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         let dark = readRefined(pixels: pixels, width: width, height: height, darkInk: true)
+        if Task.isCancelled { return [] }
         let light = readRefined(pixels: pixels, width: width, height: height, darkInk: false)
-        return rank(light) > rank(dark) ? light : dark
+        let best = rank(light) > rank(dark) ? light : dark
+        // Sealed LCD-panel crops can keep a far bezel glyph as its own
+        // fragment (`6.974  8` on s7). Drop trailing digits past the run's
+        // pitch (#721).
+        return best.map(droppingTrailingOrphanDigit)
+    }
+
+    /// Drop a trailing digit separated from the main run by much more than the
+    /// run's own gap. Matches the GrayBuffer path used for the same s7 failure.
+    private static func droppingTrailingOrphanDigit(_ row: [Cell]) -> [Cell] {
+        let digits = row.filter { $0.character.isNumber }.sorted { $0.minX < $1.minX }
+        guard digits.count >= 3 else { return row }
+        let spaced = zip(digits.dropLast(), digits.dropFirst()).map { left, right in
+            right.minX - left.maxX
+        }
+        guard spaced.count >= 2 else { return row }
+        let core = Array(spaced.dropLast())
+        let median = core.sorted()[core.count / 2]
+        let lastGap = spaced[spaced.count - 1]
+        let orphan = digits[digits.count - 1]
+        let orphanWidth = orphan.maxX - orphan.minX
+        guard lastGap > max(median + orphanWidth, (median * 3 + 1) / 2) else {
+            return row
+        }
+        return row.filter { cell in
+            !(cell.character == orphan.character
+                && cell.minX == orphan.minX
+                && cell.maxX == orphan.maxX
+                && cell.minY == orphan.minY)
+        }
     }
 
     private static func readRefined(pixels: [UInt8], width: Int, height: Int, darkInk: Bool) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         let first = read(pixels: pixels, width: width, height: height, darkInk: darkInk)
+        if Task.isCancelled { return [] }
         guard let box = rowsBox(first, width: width, height: height) else { return first }
         let (x0, y0, x1, y1) = box
         if x0 == 0, y0 == 0, x1 == width, y1 == height { return first }
@@ -6835,11 +7801,19 @@ extension SevenSegmentLatticeReader {
     /// Find the digit panel in a whole photo: clusters of stroke-like ink are
     /// candidates, and the candidate that reads best wins. Cells are in the
     /// full image's pixel coordinates.
+    ///
+    /// Honors ``Task`` cancellation (#748): returns empty when cancelled so
+    /// remaining crops are not started.
     static func locateAndRead(pixels: [UInt8], width: Int, height: Int) -> [[Cell]] {
+        if Task.isCancelled { return [] }
         var best: [[Cell]] = []
         for box in candidateBoxes(pixels: pixels, width: width, height: height) {
             let (x0, y0, x1, y1) = box
             guard x1 - x0 >= 16, y1 - y0 >= 16 else { continue }
+            // Increment (and optional test pause) before the cancel check so
+            // tests can cancel while held on the first crop (#762 Greptile).
+            locateCropCounter?.increment()
+            if Task.isCancelled { return [] }
             let crop = cropped(pixels, width: width, x0: x0, y0: y0, x1: x1, y1: y1)
             let rows = readRefined(pixels: crop, width: x1 - x0, height: y1 - y0)
                 .map { row in row.map { $0.offset(dx: Double(x0), dy: Double(y0)) } }
@@ -6883,14 +7857,18 @@ extension SevenSegmentLatticeReader {
     /// are looked for in both polarities: dark digits on light glass and
     /// light digits on dark glass.
     private static func candidateBoxes(pixels: [UInt8], width: Int, height: Int) -> [(Int, Int, Int, Int)] {
+        if Task.isCancelled { return [] }
         let scale = 900.0 / Double(max(width, height))
         let sw = max(1, Int((Double(width) * scale).rounded()))
         let sh = max(1, Int((Double(height) * scale).rounded()))
         let dark = median3(boxResize(pixels, width: width, height: height, toWidth: sw, toHeight: sh), width: sw, height: sh)
+        if Task.isCancelled { return [] }
         let short = Double(min(sw, sh))
         var found: [(area: Int, box: (Double, Double, Double, Double))] = []
         for small in [dark, dark.map { 255 - $0 }] {
+        if Task.isCancelled { break }
         for fraction in [0.012, 0.02, 0.032] {
+            if Task.isCancelled { break }
             let stroke = max(2, short * fraction)
             let k = Int(stroke * 2.4) | 1
             let values = small.map(Double.init)
@@ -6996,6 +7974,9 @@ private func boxResize(_ source: [UInt8], width: Int, height: Int, toWidth: Int,
     let wy = weights(height, toHeight)
     var horizontal = [Double](repeating: 0, count: toWidth * height)
     for y in 0..<height {
+        if Task.isCancelled {
+            return [UInt8](repeating: 0, count: toWidth * toHeight)
+        }
         let row = y * width
         for x in 0..<toWidth {
             var sum = 0.0
@@ -7005,6 +7986,9 @@ private func boxResize(_ source: [UInt8], width: Int, height: Int, toWidth: Int,
     }
     var out = [UInt8](repeating: 0, count: toWidth * toHeight)
     for y in 0..<toHeight {
+        if Task.isCancelled {
+            return [UInt8](repeating: 0, count: toWidth * toHeight)
+        }
         for x in 0..<toWidth {
             var sum = 0.0
             for (j, weight) in wy[y] { sum += horizontal[j * toWidth + x] * weight }
@@ -7018,6 +8002,7 @@ private func median3(_ source: [UInt8], width: Int, height: Int) -> [UInt8] {
     var out = source
     var window = [UInt8](repeating: 0, count: 9)
     for y in 0..<height {
+        if Task.isCancelled { return out }
         for x in 0..<width {
             var n = 0
             for dy in -1...1 {
@@ -7048,6 +8033,7 @@ private func slidingExtreme(
         var output = input
         var deque = [Int](repeating: 0, count: count)
         for line in 0..<lines {
+            if Task.isCancelled { return output }
             var head = 0, tail = 0
             var next = 0
             for i in 0..<count {
@@ -7166,12 +8152,17 @@ private func thicknesses(_ mask: BitMask, labels: [Int], count: Int) -> [Double]
         }
         return d
     }
+    // Reuse one column buffer — the old `(0..<h).map` allocated per column
+    // and dominated self-time in the #748 profile.
+    var column = [Double](repeating: 0, count: h)
     for x in 0..<w {
-        let column = (0..<h).map { grid[$0 * w + x] }
+        if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
+        for y in 0..<h { column[y] = grid[y * w + x] }
         let done = transform(column)
         for y in 0..<h { grid[y * w + x] = done[y] }
     }
     for y in 0..<h {
+        if Task.isCancelled { return [Double](repeating: 0, count: count + 1) }
         let row = Array(grid[(y * w)..<(y * w + w)])
         let done = transform(row)
         for x in 0..<w { grid[y * w + x] = done[x] }
@@ -7449,31 +8440,98 @@ extension SevenSegmentOCR {
     /// Confidence is the smallest share of the vote that any row won. Boxes
     /// come from the one read that agrees with the most winning rows, so
     /// they share that image's coordinates.
+    ///
+    /// Cancellation (#761): when the enclosing `Task` is cancelled, remaining
+    /// frames are not started and the result is empty text with confidence
+    /// `0` (same contract as single-frame cancel, #748). In-flight frame
+    /// decodes may finish; their partial votes are discarded.
+    ///
+    /// Fan-out uses ``OCRAttemptRunner/mapBounded`` (#771) — not
+    /// `DispatchQueue.concurrentPerform` — so cancel inherits on TaskGroup
+    /// children and there is no sync bridge.
     public static func decode(
         frames: [CGImage],
         keyFrame: CGImage? = nil,
         deskewMaximumDegrees: Double = 3,
-        localizeDigitPanel: Bool = true
-    ) -> OCRResult {
+        localizeDigitPanel: Bool = true,
+        concurrencyLimit: OCRConcurrencyLimit = .allCores,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) async -> OCRResult {
+        if Task.isCancelled { return cancelledOCRResult }
         let images = (keyFrame.map { [$0] } ?? []) + frames
-        guard !images.isEmpty else { return OCRResult(extractedText: "", confidence: 0) }
-        let reads = FrameReads(images: images)
-        DispatchQueue.concurrentPerform(iterations: images.count) { index in
-            let read = decode(
-                cgImage: reads.images[index],
-                deskewMaximumDegrees: deskewMaximumDegrees,
-                localizeDigitPanel: localizeDigitPanel
-            )
-            reads.store(read, at: index)
+        guard !images.isEmpty else {
+            return OCRResult(extractedText: "", confidence: 0, outcome: .inputFailed)
         }
+        let indexed = Array(images.enumerated())
+        // Frame-level fan-out owns the worker budget. Nested dual-pass runs
+        // serially so `.cores(N)` does not become N×deskew workers (#771).
+        let passResults = await OCRAttemptRunner.mapBounded(
+            indexed,
+            limit: concurrencyLimit
+        ) { pair in
+            frameDecodeCounter?.increment()
+            return await decode(
+                cgImage: pair.element,
+                deskewMaximumDegrees: deskewMaximumDegrees,
+                localizeDigitPanel: localizeDigitPanel,
+                concurrencyLimit: .cores(1),
+                attemptDetail: attemptDetail
+            )
+        }
+        if Task.isCancelled {
+            return cancelledOCRResultMergingFrameAttempts(
+                passResults: passResults,
+                attemptDetail: attemptDetail
+            )
+        }
+
         var votes: [FrameVote] = []
-        for (index, result) in reads.results.enumerated() {
+        for (index, result) in passResults.enumerated() {
             guard let result else { continue }
             let isKey = keyFrame != nil && index == 0
-            votes.append(FrameVote(result: result, weight: isKey ? 2 : 1, isKey: isKey))
+            votes.append(FrameVote(index: index, result: result, weight: isKey ? 2 : 1, isKey: isKey))
         }
         let fallback = votes.first?.result ?? OCRResult(extractedText: "", confidence: 0)
-        return voted(votes, fallback: fallback)
+        let (votedResult, chosenIndex) = voted(votes, fallback: fallback)
+        let attempts = multiFrameAttemptLedger(
+            passResults: passResults,
+            chosenIndex: chosenIndex,
+            attemptDetail: attemptDetail
+        )
+        return withAttempts(votedResult, attempts)
+    }
+
+    /// Build `frame:N` parents + prefixed children; unfinished slots are `.cancelled`.
+    private static func multiFrameAttemptLedger(
+        passResults: [OCRResult?],
+        chosenIndex: Int?,
+        attemptDetail: OCRAttemptDetail
+    ) -> [OCRAttemptRecord] {
+        hierarchyAttemptLedger(
+            prefixes: passResults.indices.map { "frame:\($0)" },
+            passResults: passResults,
+            chosenIndex: chosenIndex,
+            winnerNote: "frame winner",
+            loserNote: "frame loser",
+            attemptDetail: attemptDetail
+        )
+    }
+
+    private static func cancelledOCRResultMergingFrameAttempts(
+        passResults: [OCRResult?],
+        attemptDetail: OCRAttemptDetail
+    ) -> OCRResult {
+        let attempts = multiFrameAttemptLedger(
+            passResults: passResults,
+            chosenIndex: nil,
+            attemptDetail: attemptDetail
+        )
+        return OCRResult(
+            extractedText: "",
+            confidence: 0,
+            outcome: .cancelled,
+            attempts: attempts
+        )
     }
 
     /// Per-row majority among reads that agree on the row count.
@@ -7484,14 +8542,14 @@ extension SevenSegmentOCR {
     /// (an unknown cell, a colon) is voted among all reads instead.
     /// A tied row goes to the key photo's read, then to the reads with more
     /// total confidence.
-    private static func voted(_ votes: [FrameVote], fallback: OCRResult) -> OCRResult {
+    private static func voted(_ votes: [FrameVote], fallback: OCRResult) -> (OCRResult, Int?) {
         var rowCounts: [Int: Double] = [:]
         for vote in votes where !vote.rows.isEmpty {
             rowCounts[vote.rows.count, default: 0] += vote.weight
         }
         // On a tie, more rows: a read that found both rows beats one that lost a row.
         guard let count = rowCounts.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key < $1.key) })?.key
-        else { return fallback }
+        else { return (fallback, votes.first?.index) }
         let voters = votes.filter { $0.rows.count == count }
         var winners: [String] = []
         var shares: [Double] = []
@@ -7513,19 +8571,20 @@ extension SevenSegmentOCR {
             let total = ballots.reduce(0) { $0 + $1.weight }
             // `order` is first-seen (key photo first), so max keeps the earliest on a full tie.
             guard let best = order.compactMap({ tally[$0] }).max(by: { $0.ranksBelow($1) }), total > 0
-            else { return fallback }
+            else { return (fallback, voters.first?.index ?? votes.first?.index) }
             winners.append(best.text)
             shares.append(best.weight / total)
         }
         let text = winners.joined(separator: "\n")
-        let (boxes, texts) = boxesFollowingVote(voters, winners: winners, shares: shares)
-        return OCRResult(
+        let (boxes, texts, chosenIndex) = boxesFollowingVote(voters, winners: winners, shares: shares)
+        let result = OCRResult(
             extractedText: text,
             confidence: Float(shares.min() ?? 0),
             boundingBoxes: boxes,
             textTypes: text.isEmpty ? [:] : [.number: text],
             recognizedTexts: texts
         )
+        return (result, chosenIndex)
     }
 
     /// Digits with at most one decimal mark, and group separators of the
@@ -7553,20 +8612,21 @@ extension SevenSegmentOCR {
         _ voters: [FrameVote],
         winners: [String],
         shares: [Double]
-    ) -> ([CGRect], [OCRRecognizedText]) {
+    ) -> ([CGRect], [OCRRecognizedText], Int?) {
         let wanted = winners.map(FrameVote.normalized)
         func agreement(_ vote: FrameVote) -> Int {
             zip(vote.rows.map(FrameVote.normalized), wanted).filter { $0 == $1 }.count
         }
         // Earliest wins a tie, so the key photo is preferred.
-        guard var base = voters.first else { return ([], []) }
+        guard var base = voters.first else { return ([], [], nil) }
         for vote in voters.dropFirst() where agreement(vote) > agreement(base) {
             base = vote
         }
         let baseRows = base.rows.map(FrameVote.normalized)
         guard let groups = rowGroups(base.result.recognizedTexts, rows: baseRows) else {
             // Fragments do not line up with rows; keep them only when they say the same.
-            return baseRows == wanted ? (base.result.boundingBoxes, base.result.recognizedTexts) : (base.result.boundingBoxes, [])
+            let texts = baseRows == wanted ? base.result.recognizedTexts : []
+            return (base.result.boundingBoxes, texts, base.index)
         }
         var texts: [OCRRecognizedText] = []
         for (index, group) in groups.enumerated() {
@@ -7584,7 +8644,7 @@ extension SevenSegmentOCR {
                 )
             )
         }
-        return (texts.map(\.boundingBox), texts)
+        return (texts.map(\.boundingBox), texts, base.index)
     }
 
     /// Split fragments into rows by their text, in reading order. Nil when
@@ -7609,12 +8669,14 @@ extension SevenSegmentOCR {
 
 /// One image's read and its weight in the vote.
 private struct FrameVote {
+    let index: Int
     let result: OCRResult
     let weight: Double
     let isKey: Bool
     let rows: [String]
 
-    init(result: OCRResult, weight: Double, isKey: Bool) {
+    init(index: Int, result: OCRResult, weight: Double, isKey: Bool) {
+        self.index = index
         self.result = result
         self.weight = weight
         self.isKey = isKey
@@ -7638,30 +8700,6 @@ private struct RowTally {
         if hasKey != other.hasKey { return !hasKey }
         if confidence != other.confidence { return confidence < other.confidence }
         return false
-    }
-}
-
-/// Reads written from concurrent decodes.
-private final class FrameReads: @unchecked Sendable {
-    let images: [CGImage]
-    private var stored: [OCRResult?]
-    private let lock = NSLock()
-
-    init(images: [CGImage]) {
-        self.images = images
-        stored = Array(repeating: nil, count: images.count)
-    }
-
-    var results: [OCRResult?] {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-
-    func store(_ result: OCRResult, at index: Int) {
-        lock.lock()
-        stored[index] = result
-        lock.unlock()
     }
 }
 

@@ -32,25 +32,6 @@ open class IntelligentFormViewPickerTests: BaseTestClass {
         )
     }
 
-    /// Helper to write a hints file to documents directory where loader can find it
-    private func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: ["NSLocalizedDescription": "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        // Use unique filename to prevent conflicts during parallel test execution
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        // Verify file exists
-        guard fileManager.fileExists(atPath: testFile.path) else {
-            throw NSError(domain: "TestError", code: 2, userInfo: ["NSLocalizedDescription": "File was not created"])
-        }
-        return (testFile, uniqueModelName)
-    }
     
     /// TDD RED PHASE: Test that DataHintsLoader parses inputType from hints file
     @Test @MainActor func testDataHintsLoaderParsesInputType() throws {
@@ -63,13 +44,13 @@ open class IntelligentFormViewPickerTests: BaseTestClass {
             ]
         ]
         
-        // Write hints file to documents directory
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModelWithEnum", json: json)
+        // Write hints file to a temp fixture folder
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModelWithEnum", json: json)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
         
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: fileURL)
         let hintsResult = loader.loadHintsResult(for: uniqueModelName)
         let hints = hintsResult.fieldHints["sizeUnit"]
         
@@ -91,13 +72,13 @@ open class IntelligentFormViewPickerTests: BaseTestClass {
             ]
         ]
         
-        // Write hints file to documents directory
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModelWithEnum", json: json)
+        // Write hints file to a temp fixture folder
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModelWithEnum", json: json)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
         
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: fileURL)
         let hintsResult = loader.loadHintsResult(for: uniqueModelName)
         let hints = hintsResult.fieldHints["sizeUnit"]
         
@@ -154,13 +135,13 @@ open class IntelligentFormViewPickerTests: BaseTestClass {
             ]
         ]
         
-        // Write hints file to documents directory
-        let (fileURL, uniqueModelName) = try writeHintsFile(modelName: "TestModelWithEnum", json: json)
+        // Write hints file to a temp fixture folder
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModelWithEnum", json: json)
         defer {
-            try? FileManager.default.removeItem(at: fileURL)
+            HintsTestFixtures.cleanup(fileURL)
         }
         
-        let loader = FileBasedDataHintsLoader()
+        let loader = HintsTestFixtures.loader(for: fileURL)
         let hintsResult = loader.loadHintsResult(for: uniqueModelName)
         let hints = hintsResult.fieldHints["name"]
         

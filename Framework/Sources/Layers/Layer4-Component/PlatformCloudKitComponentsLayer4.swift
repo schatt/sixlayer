@@ -75,7 +75,7 @@ public func platformCloudKitProgress_L4(
         }
         
         ProgressView(value: progress) {
-            Text("\(Int(progress * 100))%")
+            Text(platformPercentText(progress))
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
@@ -241,7 +241,7 @@ public func platformCloudKitStatusBadge_L4(service: CloudKitService) -> some Vie
 // MARK: - Accessibility summaries (Issue #169)
 
 private func cloudKitProgressAccessibilitySummary(progress: Double, status: CloudKitSyncStatus?) -> String {
-    let percent = Int((progress * 100).rounded(.towardZero))
+    let percent = platformWholeNumberText(progress * 100)
     // Avoid ASCII `.` in strings passed to automaticCompliance: localizeAccessibilityLabel treats
     // any substring with `.` as a potential localization key (Issue #169).
     if let status {
@@ -273,7 +273,7 @@ private func cloudKitServiceStatusAccessibilitySummary(service: CloudKitService)
     let sync = cloudKitSyncStatusAccessibilitySummary(service.syncStatus)
     var parts = ["CloudKit service status", account, sync]
     if case .syncing = service.syncStatus {
-        let p = Int((service.syncProgress * 100).rounded(.towardZero))
+        let p = platformWholeNumberText(service.syncProgress * 100)
         parts.append("Progress \(p) percent")
     }
     if service.queuedOperationCount > 0 {

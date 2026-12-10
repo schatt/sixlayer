@@ -1,0 +1,73 @@
+---
+description: Issue scratchpad — one editable Current thoughts comment for working state
+alwaysApply: true
+---
+
+# Issue Scratchpad (Current thoughts)
+
+**Precedence:** standing user instruction for issue-linked work.
+
+## Intent
+
+Chat is machine-local. The GitHub issue is the cross-machine / cross-agent handoff.
+Keep **working state** in one rolling comment; keep **durable evidence** as separate append-only comments.
+
+## When this applies
+
+Non-trivial / multi-step / pause-prone issue-linked work. Skip for one-liner chores and typo fixes.
+
+## Rule
+
+For each numbered issue under active work:
+
+1. Maintain **exactly one** scratchpad comment headed `## Current thoughts`.
+2. **Create** it early (when work starts or at first non-trivial pause).
+3. **Rewrite that comment in place** when beliefs, theories, next steps, or branch tip change — do not append a new “thoughts” comment.
+4. **Read it first** when resuming an issue (new chat, new machine, new agent).
+5. On close: rewrite once to a short “closed / see Final Record” stub, or leave the last accurate state; do not delete evidence comments.
+
+## Put in the scratchpad
+
+- Goal (one or two lines)
+- Branch / worktree / tip SHA
+- What we currently believe is true
+- Open theories (until confirmed or killed)
+- Next dig / blockers
+- Pointers to evidence comments (links), not the evidence itself
+
+## Do NOT put in the scratchpad
+
+- TDD red/green/refactor logs (own comments, with UTC timestamp)
+- Quality Check / land / close audit trail
+- Anything that must remain visible in history after a rewrite
+
+## Find / create / update
+
+- **Find:** list issue comments; use the one whose body starts with `## Current thoughts`. Never create a second.
+- **Create:** Taska `add_comment`, or `gh api repos/OWNER/REPO/issues/N/comments` with a body file. Note the comment id in the italic subtitle when useful.
+- **Update in place:** Taska has no comment-edit tool today — use `gh api -X PATCH repos/OWNER/REPO/issues/comments/COMMENT_ID` with JSON body (prefer `--input` file so Markdown stays intact). Do not post a replacement scratchpad comment.
+
+## Template
+
+## Current thoughts
+
+*(Rolling scratchpad — edit this comment in place. Durable evidence stays in its own comments. Theories live here until confirmed or killed.)*
+
+### Goal
+…
+
+### Branch / tree
+…
+
+### What we think is true
+…
+
+### Theories
+- …
+
+### Next
+…
+
+## Update cadence
+
+Rewrite at meaningful state changes and **before ending a turn / pausing** so another machine can continue without the chat.
