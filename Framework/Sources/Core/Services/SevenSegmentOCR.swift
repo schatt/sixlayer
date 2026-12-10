@@ -3486,6 +3486,9 @@ private extension GrayBuffer {
         // is not glass-sized, smaller pockets are digit counters, not panels.
         // A slow dark skirt stays non-ink, so the pocket bbox includes it
         // (#600). Trim that skirt, pad the bezel, then trim again.
+        // Dark-margin trim can also walk into a dense glyph band (#718); grow
+        // back to the pocket's segment ink so the panel does not end inside a
+        // digit row.
         guard let largest = ordered.first, glassSized(largest) else { return [] }
         return ordered
             .filter(glassSized)
@@ -3502,13 +3505,71 @@ private extension GrayBuffer {
                 let x1 = min(width - 1, opened.maxX + pad)
                 let y1 = min(height - 1, opened.maxY + pad)
                 let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
+                let covered = coveringSegmentInk(
+                    minX: fitted.minX,
+                    minY: fitted.minY,
+                    maxX: fitted.maxX,
+                    maxY: fitted.maxY,
+                    pocketMinX: pocket.minX,
+                    pocketMinY: pocket.minY,
+                    pocketMaxX: pocket.maxX,
+                    pocketMaxY: pocket.maxY
+                )
                 return CGRect(
-                    x: fitted.minX,
-                    y: fitted.minY,
-                    width: fitted.maxX - fitted.minX + 1,
-                    height: fitted.maxY - fitted.minY + 1
+                    x: covered.minX,
+                    y: covered.minY,
+                    width: covered.maxX - covered.minX + 1,
+                    height: covered.maxY - covered.minY + 1
                 )
             }
+    }
+
+    /// Expand a fitted panel so it still covers ink that sits inside the
+    /// sealed pocket. `droppingDarkMargin` can treat a dense glyph band as a
+    /// dark skirt and walk into it (#718); growing back to that ink keeps the
+    /// lowest segment runs inside the crop without a fixed bottom pad.
+    private func coveringSegmentInk(
+        minX: Int,
+        minY: Int,
+        maxX: Int,
+        maxY: Int,
+        pocketMinX: Int,
+        pocketMinY: Int,
+        pocketMaxX: Int,
+        pocketMaxY: Int
+    ) -> (minX: Int, minY: Int, maxX: Int, maxY: Int) {
+        guard pocketMaxX >= pocketMinX, pocketMaxY >= pocketMinY else {
+            return (minX, minY, maxX, maxY)
+        }
+        let insetX = max(0, (pocketMaxX - pocketMinX) / 4)
+        let insetY = max(0, (pocketMaxY - pocketMinY) / 4)
+        let glass = rectMean(
+            minX: pocketMinX + insetX,
+            minY: pocketMinY + insetY,
+            maxX: pocketMaxX - insetX,
+            maxY: pocketMaxY - insetY
+        )
+        // Strokes are well below glass. A high ceiling would pull a dark
+        // non-ink skirt back in (#600); stay near a quarter of glass.
+        let inkLimit = max(1, glass / 4)
+        var inkMinY = maxY
+        var inkMaxY = minY
+        var found = false
+        for y in pocketMinY...pocketMaxY {
+            let row = y * width
+            for x in pocketMinX...pocketMaxX where Int(pixels[row + x]) < inkLimit {
+                found = true
+                inkMinY = min(inkMinY, y)
+                inkMaxY = max(inkMaxY, y)
+            }
+        }
+        guard found else { return (minX, minY, maxX, maxY) }
+        return (
+            minX,
+            min(minY, inkMinY),
+            maxX,
+            max(maxY, inkMaxY)
+        )
     }
 
     /// Drop edges that are darker than three quarters of the interior. The
