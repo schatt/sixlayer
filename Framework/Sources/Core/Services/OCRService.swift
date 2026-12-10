@@ -1262,10 +1262,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                         return
                     }
 
-                    let elapsed = started.duration(to: .now)
-                    let parts = elapsed.components
-                    let duration = TimeInterval(parts.seconds)
-                        + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+                    let duration = OCRVisionAttemptLedger.timeInterval(started.duration(to: .now))
                     let outcome = self.processVisionResults(
                         observations: observations,
                         context: context,
