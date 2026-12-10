@@ -3505,24 +3505,12 @@ private extension GrayBuffer {
                 let x1 = min(width - 1, opened.maxX + pad)
                 let y1 = min(height - 1, opened.maxY + pad)
                 let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
-                // Search the padded box, not only the raw pocket: a glyph band
-                // that pulled dark-margin trim can also look like ink to the
-                // sealed flood and shrink the pocket above the strokes (#718).
-                let covered = coveringSegmentInk(
-                    minX: fitted.minX,
-                    minY: fitted.minY,
-                    maxX: fitted.maxX,
-                    maxY: fitted.maxY,
-                    searchMinX: x0,
-                    searchMinY: y0,
-                    searchMaxX: x1,
-                    searchMaxY: y1
-                )
+                // TEMP #718: omit coveringSegmentInk for under-glass deliberate red.
                 return CGRect(
-                    x: covered.minX,
-                    y: covered.minY,
-                    width: covered.maxX - covered.minX + 1,
-                    height: covered.maxY - covered.minY + 1
+                    x: fitted.minX,
+                    y: fitted.minY,
+                    width: fitted.maxX - fitted.minX + 1,
+                    height: fitted.maxY - fitted.minY + 1
                 )
             }
     }
