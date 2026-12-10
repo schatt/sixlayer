@@ -1245,6 +1245,45 @@ struct OCRSevenSegment576Tests {
         #expect(abs(region.minY - CGFloat(originY)) < 24)
     }
 
+    /// #718: when a dark band crosses the bottom of the gallons glyphs, the
+    /// classical finder must not end the panel inside that band. On IMG_7641
+    /// the auto panel stopped ~20 px above the glyph bottoms and `7.740`
+    /// decoded as `77` at confidence 1.0. Fixed padding is unsafe; the panel
+    /// has to cover the lowest segment runs.
+    @Test func localizedPanelCoversGallonsRowWhenDarkBandCrossesGlyphBottoms() async {
+        let panelImage = sealedPanelWithDarkBottomThroughLowerGallonsGlyphs()
+        let originX = 180
+        let originY = 420
+        let frame = embed(
+            panelImage,
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let padding = 16
+        let row2Top = padding + SegmentPanel.cellH + SegmentPanel.rowGap
+        let row2Bottom = row2Top + SegmentPanel.cellH
+        let glyphBottomInFrame = originY + row2Bottom
+
+        let region = SevenSegmentOCR.digitPanelRegion(in: frame)
+        #expect(region != nil, "classical finder must locate the sealed panel")
+        if let region {
+            #expect(
+                region.maxY >= CGFloat(glyphBottomInFrame),
+                "panel bottom \(region.maxY) clips gallons glyphs that end at \(glyphBottomInFrame)"
+            )
+        }
+
+        let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        let rows = result.extractedText
+            .split(separator: "\n")
+            .map { $0.replacingOccurrences(of: " ", with: "") }
+        #expect(rows.contains("41.01"), "sale row missing; read [\(result.extractedText)]")
+        #expect(rows.contains("7.740"), "gallons row missing; read [\(result.extractedText)]")
+    }
+
     /// A dark skirt that climbs slowly stays non-ink, so the sealed pocket
     /// includes it. The sharp bezel in `sealedBothRowsPanel` is ink and is a
     /// different edge. The returned region has to sit on the bright glass
@@ -2255,6 +2294,44 @@ struct OCRSevenSegment576Tests {
             bezelLevel: 40,
             bezelWidth: 8
         )
+    }
+
+    /// Sealed sale/gallons panel whose bright glass is darkened across the
+    /// full width through the lower ~20 px of the gallons cells (#718). That
+    /// is the shape that lets `droppingDarkMargin` walk the panel bottom into
+    /// the glyph band on IMG_7641.
+    private func sealedPanelWithDarkBottomThroughLowerGallonsGlyphs() -> CGImage {
+        let padding = 16
+        let bezelWidth = 8
+        let image = SegmentPanel.render(
+            rows: [atoms("41.01"), atoms("7.740")],
+            padding: padding,
+            bezelLevel: 40,
+            bezelWidth: bezelWidth
+        )
+        let width = image.width
+        let height = image.height
+        let row2Top = padding + SegmentPanel.cellH + SegmentPanel.rowGap
+        let row2Bottom = row2Top + SegmentPanel.cellH
+        let darkFrom = max(bezelWidth, row2Bottom - 20)
+        let darkTo = min(height - bezelWidth, height - 1)
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return image
+        }
+        let rowBytes = image.bytesPerRow
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let pixel = bytes[y * rowBytes + x]
+                let inDarkBand = y >= darkFrom && y <= darkTo
+                // Darken glass only; leave ink strokes alone.
+                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
     }
 
     /// 210×200 canvas. Glass is 98×88 at (56, 56). The skirt from 72 to 210
