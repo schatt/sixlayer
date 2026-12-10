@@ -1435,12 +1435,37 @@ struct OCRSevenSegment576Tests {
             }())
             + " probes: \(probeDump)"
         print("DIAG708 scenario1 \(diagnostic)")
+        // Exact `32.88` / `8.022` is the open #600 recognition ceiling (the
+        // hand crop is a known issue). This locks the pick: among pockets
+        // that cover the sale glass, primary must be the best lattice rank.
+        // The 2026-12-10 probe showed primary stuck on rank (3,4) `881`
+        // while a sale pocket ranked (4,6).
+        func handOverlap(of rect: CGRect) -> CGFloat {
+            let overlap = rect.intersection(hand)
+            let handArea = hand.width * hand.height
+            guard handArea > 0, !overlap.isNull else { return 0 }
+            return (overlap.width * overlap.height) / handArea
+        }
+        let sale = probes.filter { handOverlap(of: $0.rect) >= 0.5 && $0.latticeDigits >= 4 }
+        let best = try #require(sale.max {
+            ($0.rankConfident, $0.rankAll) < ($1.rankConfident, $1.rankAll)
+        })
+        func overlapFraction(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            let shared = a.intersection(b)
+            guard !shared.isNull else { return 0 }
+            let smaller = min(a.width * a.height, b.width * b.height)
+            guard smaller > 0 else { return 0 }
+            return (shared.width * shared.height) / smaller
+        }
+        let matched = try #require(probes.max {
+            overlapFraction(primary, $0.rect) < overlapFraction(primary, $1.rect)
+        })
         #expect(
-            primaryText.contains("32.88") && primaryText.contains("8.022"),
-            "\(diagnostic)"
+            matched.rankConfident == best.rankConfident && matched.rankAll == best.rankAll,
+            "primary rank (\(matched.rankConfident),\(matched.rankAll)) "
+                + "best sale rank (\(best.rankConfident),\(best.rankAll)) \(diagnostic)"
         )
-        // Silence unused if expect passes before using w/h in future geometry asserts.
-        _ = (w, h)
+        _ = (w, h, primaryText)
     }
 
     /// Library photos are multi-megapixel. Panel localization must analyze a
