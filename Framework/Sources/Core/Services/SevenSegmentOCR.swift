@@ -3564,11 +3564,14 @@ private extension GrayBuffer {
             }
         }
         guard found else { return (minX, minY, maxX, maxY) }
+        // A couple of glass rows under the lowest stroke keep the baseline
+        // period and bottom bars readable; stay inside the sealed pocket.
+        let padBelow = min(4, max(0, pocketMaxY - inkMaxY))
         return (
             minX,
             min(minY, inkMinY),
             maxX,
-            max(maxY, inkMaxY)
+            max(maxY, inkMaxY + padBelow)
         )
     }
 
