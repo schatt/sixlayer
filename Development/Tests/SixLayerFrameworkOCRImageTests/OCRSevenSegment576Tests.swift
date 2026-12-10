@@ -2296,24 +2296,24 @@ struct OCRSevenSegment576Tests {
         )
     }
 
-    /// Sealed sale/gallons panel whose glass under the gallons cell is filled
-    /// with bezel (#718). The sealed pocket floor then sits inside the glyph
-    /// band, so `droppingDarkMargin` can walk into the bottom strokes the way
-    /// it does on IMG_7641 (bright under-digit glass is what normally stops
-    /// that walk on a clean synthetic).
+    /// Sealed sale/gallons panel whose bright glass is darkened across the
+    /// full width through the lower ~20 px of the gallons cells (#718). That
+    /// is the shape that produced panel-bottom 660 vs glyph bottoms 680 under
+    /// a TEMP omit of coveringSegmentInk. Stroke ink is left alone.
     private func sealedPanelWithDarkBottomThroughLowerGallonsGlyphs() -> CGImage {
         let padding = 16
         let bezelWidth = 8
-        let bezelLevel: UInt8 = 40
         let image = SegmentPanel.render(
             rows: [atoms("41.01"), atoms("7.740")],
             padding: padding,
-            bezelLevel: bezelLevel,
+            bezelLevel: 40,
             bezelWidth: bezelWidth
         )
         let width = image.width
         let height = image.height
         let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
+        let darkFrom = max(bezelWidth, row2Bottom - 20)
+        let darkTo = min(height - bezelWidth, height - 1)
         guard let provider = image.dataProvider,
               let data = provider.data,
               let bytes = CFDataGetBytePtr(data)
@@ -2325,10 +2325,8 @@ struct OCRSevenSegment576Tests {
         for y in 0..<height {
             for x in 0..<width {
                 let pixel = bytes[y * rowBytes + x]
-                let underGallonsGlass = y >= row2Bottom && y < height - bezelWidth
-                    && x >= bezelWidth && x < width - bezelWidth
-                    && pixel >= 80
-                pixels[y * width + x] = underGallonsGlass ? bezelLevel : pixel
+                let inDarkBand = y >= darkFrom && y <= darkTo
+                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
             }
         }
         return solidGrayImage(pixels: pixels, width: width, height: height)
