@@ -2312,9 +2312,11 @@ struct OCRSevenSegment576Tests {
         let width = image.width
         let height = image.height
         let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
-        // Lowest stroke rows only — enough to clip without the expand, not
-        // enough to wash the whole gallons cell into a 7747 read.
-        let darkFrom = max(bezelWidth, row2Bottom - 8)
+        // Darken glass under the gallons cell (not inside it). The sealed
+        // pocket floor moves up to the glyph bottoms; droppingDarkMargin can
+        // then walk into the strokes. Washing glass inside the cell made a
+        // correct panel still decode as 7747.
+        let darkFrom = row2Bottom
         let darkTo = min(height - bezelWidth, height - 1)
         guard let provider = image.dataProvider,
               let data = provider.data,
@@ -2327,8 +2329,9 @@ struct OCRSevenSegment576Tests {
         for y in 0..<height {
             for x in 0..<width {
                 let pixel = bytes[y * rowBytes + x]
-                let inDarkBand = y >= darkFrom && y <= darkTo
-                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
+                let underGallons = y >= darkFrom && y <= darkTo
+                    && x >= bezelWidth && x < width - bezelWidth
+                pixels[y * width + x] = underGallons && pixel >= 80 ? 40 : pixel
             }
         }
         return solidGrayImage(pixels: pixels, width: width, height: height)
