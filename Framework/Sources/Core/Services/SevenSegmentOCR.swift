@@ -3555,32 +3555,28 @@ private extension GrayBuffer {
         // Strokes are well below glass. A high ceiling would pull a dark
         // non-ink skirt back in (#600); stay near a quarter of glass.
         let inkLimit = max(1, glass / 4)
+        func rowHasStroke(_ y: Int) -> Bool {
+            let row = y * width
+            for x in searchMinX...searchMaxX where Int(pixels[row + x]) < inkLimit {
+                return true
+            }
+            return false
+        }
         var inkMinY = maxY
         var inkMaxY = minY
         var found = false
-        for y in searchMinY...searchMaxY {
-            let row = y * width
-            for x in searchMinX...searchMaxX where Int(pixels[row + x]) < inkLimit {
-                found = true
-                inkMinY = min(inkMinY, y)
-                inkMaxY = max(inkMaxY, y)
-            }
+        for y in searchMinY...searchMaxY where rowHasStroke(y) {
+            found = true
+            inkMinY = min(inkMinY, y)
+            inkMaxY = max(inkMaxY, y)
         }
         guard found else { return (minX, minY, maxX, maxY) }
         // Keep walking past the padded box while rows still hold stroke ink.
         // A false-ink band can shrink the sealed pocket (and thus the pad)
         // above the glyph bottoms; the strokes themselves continue below.
         var bottom = max(maxY, inkMaxY)
-        while bottom + 1 < height {
-            let y = bottom + 1
-            let row = y * width
-            var stroke = false
-            for x in searchMinX...searchMaxX where Int(pixels[row + x]) < inkLimit {
-                stroke = true
-                break
-            }
-            if !stroke { break }
-            bottom = y
+        while bottom + 1 < height, rowHasStroke(bottom + 1) {
+            bottom += 1
         }
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
