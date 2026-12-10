@@ -165,7 +165,7 @@ class HarnessCatalog801Tests(unittest.TestCase):
         catalog = catalog_tool.load_catalog(catalog_path)
         strings = catalog["strings"]
         for key in HARNESS_CATALOG_KEYS:
-            self.assertIn(key, strings, key)
+            self.assertTrue(key in strings, f"missing catalog key {key!r}")
             entry = strings[key]
             self.assertEqual(entry.get("extractionState"), "manual", key)
             localizations = entry.get("localizations") or {}
