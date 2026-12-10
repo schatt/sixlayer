@@ -2313,7 +2313,10 @@ struct OCRSevenSegment576Tests {
         let height = image.height
         let row2Top = padding + SegmentPanel.cellH + SegmentPanel.rowGap
         let row2Bottom = row2Top + SegmentPanel.cellH
-        let darkFrom = max(bezelWidth, row2Bottom - 20)
+        // Only the lowest stroke rows plus the glass under them — enough for
+        // droppingDarkMargin to walk into the glyph band, without washing the
+        // whole gallons cell (that path is a different failure mode).
+        let darkFrom = max(bezelWidth, row2Bottom - 8)
         let darkTo = min(height - bezelWidth, height - 1)
         guard let provider = image.dataProvider,
               let data = provider.data,
