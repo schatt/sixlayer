@@ -202,10 +202,12 @@ public enum SevenSegmentOCR {
     }
 
     /// Digit panels in frame pixels, chosen panel first (#708).
-    /// Callers that need one panel keep using ``digitPanelRegion(in:)``.
+    /// The first rect is ``digitPanelRegion(in:)``. Later rects are other
+    /// sealed panels that read at least two digits and do not overlap it.
+    /// Choosing the first panel stays in ``digitPanelBounds()`` (#721).
     public static func digitPanelRegions(in cgImage: CGImage) -> [CGRect] {
-        guard let primary = digitPanelRegion(in: cgImage) else { return [] }
-        return [primary]
+        guard let gray = GrayBuffer.read(cgImage) else { return [] }
+        return gray.digitPanelRegions()
     }
 
     /// Rectangles the frame step can hand to a row finder. The lab ranks these.
@@ -3294,6 +3296,46 @@ private extension GrayBuffer {
         // sealed pocket is the LCD glass, #721). Prefer full-res only when
         // the pockets are disjoint — overlapping larger glass stole s1 (#721).
         return preferringDisjointFullResSealedPocket(over: analysisPick)
+    }
+
+    /// Chosen panel first, then other digit-reading sealed pockets (#708).
+    /// The chosen panel is ``digitPanelBounds()`` unchanged. Extras are
+    /// flat-digit pockets that do not overlap it. Lattice rank is not used
+    /// to pick or reorder the primary (#721).
+    func digitPanelRegions() -> [CGRect] {
+        guard let primary = digitPanelBounds() else { return [] }
+        if Task.isCancelled { return [primary] }
+        let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        if Task.isCancelled { return [primary] }
+        let raw = analysis.masks()
+        let candidates = Array(analysis.sealedPanels(in: raw.dark).prefix(6))
+            + Array(analysis.sealedPanels(in: raw.light).prefix(6))
+        func digits(in rect: CGRect) -> Int {
+            guard let crop = analysis.panelCrop(rect),
+                  let rows = FlatSevenSegment.read(crop) else { return 0 }
+            return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+        }
+        var extras: [CGRect] = []
+        for rect in candidates {
+            if Task.isCancelled { break }
+            let mapped = mapRect(rect, from: analysis)
+            guard !Self.sealedPanelsOverlap(mapped, primary) else { continue }
+            guard !extras.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
+            guard digits(in: rect) >= 2 else { continue }
+            extras.append(mapped)
+        }
+        extras.sort { $0.minY < $1.minY }
+        return [primary] + extras
+    }
+
+    /// Two pockets are the same panel when they share more than half of the
+    /// smaller one's area.
+    private static func sealedPanelsOverlap(_ a: CGRect, _ b: CGRect) -> Bool {
+        let shared = a.intersection(b)
+        guard !shared.isNull, shared.width > 0, shared.height > 0 else { return false }
+        let smaller = min(a.width * a.height, b.width * b.height)
+        guard smaller > 0 else { return false }
+        return shared.width * shared.height > smaller * 0.5
     }
 
     /// When the fitted pick is a compact fragment disjoint from the full-res
