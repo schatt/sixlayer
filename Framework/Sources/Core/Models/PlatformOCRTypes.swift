@@ -814,6 +814,13 @@ public enum OCRVisionAttemptLedger {
         "vision:\(mode.rawValue)"
     }
 
+    /// Seconds for an attempt-row duration. Same conversion as the step and seven-segment ledgers.
+    public static func timeInterval(_ elapsed: Duration) -> TimeInterval {
+        let parts = elapsed.components
+        return TimeInterval(parts.seconds)
+            + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+    }
+
     public static func record(
         mode: OCRProcessingMode,
         result: OCRResult,
@@ -833,30 +840,31 @@ public enum OCRVisionAttemptLedger {
         case .cancelled:
             attemptOutcome = .cancelled
         }
+        let detailed = OCRAttemptRecord(
+            id: attemptID(for: mode),
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: duration,
+            outcome: attemptOutcome,
+            chosen: chosen,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts
+        )
         switch attemptDetail {
+        case .detailed:
+            return detailed
         case .summary:
             return OCRAttemptRecord(
-                id: attemptID(for: mode),
-                text: text.isEmpty ? nil : text,
-                confidence: result.confidence,
-                duration: duration,
-                outcome: attemptOutcome,
-                chosen: chosen
-            )
-        case .detailed:
-            return OCRAttemptRecord(
-                id: attemptID(for: mode),
-                text: text.isEmpty ? nil : text,
-                confidence: result.confidence,
-                duration: duration,
-                outcome: attemptOutcome,
-                chosen: chosen,
-                boundingBoxes: result.boundingBoxes,
-                structuredData: result.structuredData,
-                panelRect: result.chosenPanelRect,
-                deskewDegrees: result.deskewDegrees,
-                fieldSegments: result.fieldSegments,
-                recognizedTexts: result.recognizedTexts
+                id: detailed.id,
+                text: detailed.text,
+                confidence: detailed.confidence,
+                duration: detailed.duration,
+                outcome: detailed.outcome,
+                chosen: detailed.chosen
             )
         }
     }
