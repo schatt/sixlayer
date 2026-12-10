@@ -1245,14 +1245,14 @@ struct OCRSevenSegment576Tests {
         #expect(abs(region.minY - CGFloat(originY)) < 24)
     }
 
-    /// #718: when dense gallons bottom bars sit against the bezel with almost
-    /// no glass under them, `droppingDarkMargin` can walk into that glyph band
-    /// (IMG_7641: panel stopped ~20 px above the glyph bottoms, `7.740` → `77`
-    /// at conf 1.0). The localized panel must still cover the lowest segment
-    /// runs and decode both rows.
+    /// #718: when a dark band crosses the bottom of the gallons glyphs, the
+    /// classical finder must not end the panel inside that band. On IMG_7641
+    /// the auto panel stopped ~20 px above the glyph bottoms and `7.740`
+    /// decoded as `77` at confidence 1.0. Fixed padding is unsafe; the panel
+    /// has to cover the lowest segment runs.
     @Test func localizedPanelCoversGallonsRowWhenDarkBandCrossesGlyphBottoms() async {
-        let padding = 2
-        let panelImage = sealedPanelWithGallonsFlushToBezel(padding: padding)
+        let padding = 16
+        let panelImage = sealedPanelWithDarkBottomThroughLowerGallonsGlyphs()
         let originX = 180
         let originY = 420
         let frame = embed(
@@ -2296,17 +2296,42 @@ struct OCRSevenSegment576Tests {
         )
     }
 
-    /// Sealed sale/gallons panel with almost no glass under the gallons
-    /// bottom bars (#718). Dense stroke rows at the pocket floor are what
-    /// lets `droppingDarkMargin` walk into the glyph band; glass stays glass
-    /// so the sealed pocket is not shrunk by a false ink band.
-    private func sealedPanelWithGallonsFlushToBezel(padding: Int) -> CGImage {
-        SegmentPanel.render(
+    /// Sealed sale/gallons panel whose bright glass is darkened across the
+    /// full width through the lower ~20 px of the gallons cells (#718). That
+    /// is the shape that lets `droppingDarkMargin` walk the panel bottom into
+    /// the glyph band on IMG_7641. Glass is darkened only enough to pull the
+    /// row mean down; stroke ink is left alone.
+    private func sealedPanelWithDarkBottomThroughLowerGallonsGlyphs() -> CGImage {
+        let padding = 16
+        let bezelWidth = 8
+        let image = SegmentPanel.render(
             rows: [atoms("41.01"), atoms("7.740")],
             padding: padding,
             bezelLevel: 40,
-            bezelWidth: 8
+            bezelWidth: bezelWidth
         )
+        let width = image.width
+        let height = image.height
+        let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
+        let darkFrom = max(bezelWidth, row2Bottom - 20)
+        let darkTo = min(height - bezelWidth, height - 1)
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return image
+        }
+        let rowBytes = image.bytesPerRow
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let pixel = bytes[y * rowBytes + x]
+                let inDarkBand = y >= darkFrom && y <= darkTo
+                // Darken glass only; leave ink strokes alone.
+                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
     }
 
     /// 210×200 canvas. Glass is 98×88 at (56, 56). The skirt from 72 to 210
