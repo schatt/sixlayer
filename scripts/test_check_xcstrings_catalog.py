@@ -130,5 +130,57 @@ class MainTests(unittest.TestCase):
         self.assertEqual(catalog_tool.main(["--catalog", path]), 0)
 
 
+# DisplayOCRLabelHarnessView strings that must be catalog keys (#801).
+HARNESS_CATALOG_KEYS = [
+    "Clear ROIs",
+    "Could not encode image PNG",
+    "Decode .ssocr",
+    "Discarded OCR result: labels changed while decoding",
+    "Draw",
+    "Export Label Package",
+    "Exported label package",
+    "Load Photo",
+    "Panel ROI",
+    "Panel ROI set",
+    "Photo loaded",
+    "Ready to export",
+    "Row %@",
+    "Row ROI",
+    "Row ROI added (%@)",
+]
+HARNESS_FORMAT_KEYS = {"Row %@", "Row ROI added (%@)"}
+HARNESS_LANGS = [
+    "da", "de", "de-CH", "es", "es-US", "fr", "it", "ja", "ko", "nl", "pl", "sv", "zh-Hans",
+]
+
+
+class HarnessCatalog801Tests(unittest.TestCase):
+    """The harness strings named in #801 are curated catalog entries."""
+
+    def test_harness_keys_are_manual_and_translated(self):
+        catalog_path = (
+            Path(__file__).resolve().parent.parent
+            / "Framework" / "Resources" / "Localizable.xcstrings"
+        )
+        catalog = catalog_tool.load_catalog(catalog_path)
+        strings = catalog["strings"]
+        for key in HARNESS_CATALOG_KEYS:
+            self.assertTrue(key in strings, f"missing catalog key {key!r}")
+            entry = strings[key]
+            self.assertEqual(entry.get("extractionState"), "manual", key)
+            localizations = entry.get("localizations") or {}
+            for language in HARNESS_LANGS:
+                self.assertIn(language, localizations, f"{key} [{language}]")
+                value = localizations[language]["stringUnit"]["value"]
+                self.assertTrue(value.strip(), f"{key} [{language}]")
+                if key in HARNESS_FORMAT_KEYS:
+                    self.assertIn("%@", value, f"{key} [{language}]")
+                else:
+                    self.assertNotEqual(value, key, f"{key} [{language}] is still the English source")
+            if key in HARNESS_FORMAT_KEYS:
+                english = localizations["en"]["stringUnit"]["value"]
+                self.assertEqual(english, key, key)
+
+
 if __name__ == "__main__":
     unittest.main()
