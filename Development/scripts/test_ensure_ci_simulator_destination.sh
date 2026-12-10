@@ -190,6 +190,14 @@ assert_true "device type map has Apple Watch Series 11 (46mm)" \
 assert_true "device type map has Apple Vision Pro" \
   test -n "$(ensure_ci_sim_default_device_type "visionOS")"
 
+got="$(ensure_ci_sim_default_name "iOS")"
+assert_eq "$got" "iPhone 18 Pro Max" \
+  "iOS default name is the installed Pro Max (not a missing prior generation)"
+
+got="$(ensure_ci_sim_default_device_type "iOS")"
+assert_eq "$got" "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max" \
+  "iOS default device type matches iPhone 18 Pro Max"
+
 echo
 echo "Passed: $PASS  Failed: $FAIL"
 if [[ "$FAIL" -ne 0 ]]; then
