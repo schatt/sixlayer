@@ -16,12 +16,19 @@ public struct DisplayOCRLabelHarnessView: View {
 
         public var id: String { rawValue }
 
+        /// Catalog key (`Panel ROI` / `Row ROI`) for the segmented control.
         public var title: String {
             switch self {
             case .panel: return "Panel ROI"
             case .row: return "Row ROI"
             }
         }
+    }
+
+    /// Framework catalog lookup. The key is the English source string.
+    /// App bundles may override it; otherwise the framework catalog is used.
+    private func localized(_ key: String, _ arguments: [String] = []) -> String {
+        InternationalizationService().localizedString(for: key, arguments: arguments)
     }
 
     private let deskewMaximumDegrees: Double
@@ -78,7 +85,7 @@ public struct DisplayOCRLabelHarnessView: View {
             if case .failure(let error) = result {
                 statusMessage = error.localizedDescription
             } else {
-                statusMessage = "Exported label package"
+                statusMessage = localized("Exported label package")
             }
         }
         .automaticCompliance(named: "DisplayOCRLabelHarnessView")
@@ -87,23 +94,23 @@ public struct DisplayOCRLabelHarnessView: View {
     private var controls: some View {
         platformVStackContainer(alignment: .leading, spacing: 8) {
             HStack {
-                Button("Load Photo") { showPicker = true }
+                Button(localized("Load Photo")) { showPicker = true }
                     .automaticCompliance(named: "DisplayOCRLabelLoadPhoto")
-                Picker("Draw", selection: $drawMode) {
+                Picker(localized("Draw"), selection: $drawMode) {
                     ForEach(DrawMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                        Text(localized(mode.title)).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
                 .automaticCompliance(named: "DisplayOCRLabelDrawMode")
             }
             HStack {
-                Button("Decode .ssocr") {
+                Button(localized("Decode .ssocr")) {
                     Task { await decodePanel() }
                 }
                 .disabled(image == nil || draft.panel == nil || isDecoding)
                 .automaticCompliance(named: "DisplayOCRLabelDecode")
-                Button("Clear ROIs") {
+                Button(localized("Clear ROIs")) {
                     draft.clearROIs()
                     statusMessage = nil
                 }
@@ -165,7 +172,7 @@ public struct DisplayOCRLabelHarnessView: View {
                 .frame(minHeight: 240)
                 .aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
             } else {
-                Text("Load a display photo to begin labeling.")
+                Text(localized("Load a display photo to begin labeling."))
                     .foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 180)
                     .automaticCompliance(named: "DisplayOCRLabelEmpty")
@@ -177,10 +184,10 @@ public struct DisplayOCRLabelHarnessView: View {
         Group {
             if !draft.rows.isEmpty {
                 platformVStackContainer(alignment: .leading, spacing: 8) {
-                    Text("Confirmed rows")
+                    Text(localized("Confirmed rows"))
                         .font(.headline)
                     ForEach(Array(draft.rows.indices), id: \.self) { index in
-                        TextField("Row \(index + 1)", text: binding(forRow: index))
+                        TextField(localized("Row %@", [String(index + 1)]), text: binding(forRow: index))
                             .automaticCompliance(named: "DisplayOCRLabelRowText\(index)")
                     }
                 }
@@ -189,7 +196,7 @@ public struct DisplayOCRLabelHarnessView: View {
     }
 
     private var exportControls: some View {
-        Button("Export Label Package") {
+        Button(localized("Export Label Package")) {
             exportCurrentPackage()
         }
         .disabled(image == nil || draft.panel == nil || draft.rows.isEmpty)
@@ -263,10 +270,10 @@ public struct DisplayOCRLabelHarnessView: View {
         switch drawMode {
         case .panel:
             draft.setPanel(clipped)
-            statusMessage = "Panel ROI set"
+            statusMessage = localized("Panel ROI set")
         case .row:
             draft.addRowBox(clipped)
-            statusMessage = "Row ROI added (\(draft.rows.count))"
+            statusMessage = localized("Row ROI added (%@)", [String(draft.rows.count)])
         }
     }
 
@@ -286,7 +293,7 @@ public struct DisplayOCRLabelHarnessView: View {
             statusMessage = draft.applySuggestions(
                 DisplayOCRLabelHarness.rowTexts(from: result),
                 requestGeneration: requestGeneration
-            ) ?? "Discarded OCR result: labels changed while decoding"
+            ) ?? localized("Discarded OCR result: labels changed while decoding")
         } catch {
             statusMessage = error.localizedDescription
         }
@@ -303,20 +310,20 @@ public struct DisplayOCRLabelHarnessView: View {
             rows: rows,
             deskewMaximumDegrees: deskewMaximumDegrees
         ) else {
-            statusMessage = "Could not encode image PNG"
+            statusMessage = localized("Could not encode image PNG")
             return
         }
         exportDocument = DisplayOCRLabelDocument(package: package)
         onExport(package)
         showExporter = true
-        statusMessage = "Ready to export"
+        statusMessage = localized("Ready to export")
     }
 
     private func resetLabels(keepingImage newImage: PlatformImage) {
         image = newImage
         // clearROIs bumps the generation, so a decode still running for the previous photo is discarded.
         draft.clearROIs()
-        statusMessage = "Photo loaded"
+        statusMessage = localized("Photo loaded")
     }
 
     private func binding(forRow index: Int) -> Binding<String> {
