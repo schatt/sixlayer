@@ -201,6 +201,13 @@ public enum SevenSegmentOCR {
         return gray.digitPanelBounds()
     }
 
+    /// Digit panels in frame pixels, chosen panel first (#708).
+    /// Callers that need one panel keep using ``digitPanelRegion(in:)``.
+    public static func digitPanelRegions(in cgImage: CGImage) -> [CGRect] {
+        guard let primary = digitPanelRegion(in: cgImage) else { return [] }
+        return [primary]
+    }
+
     /// Rectangles the frame step can hand to a row finder. The lab ranks these.
     /// Production decode still uses the sealed pocket only when asked.
     public static func frameCandidates(in cgImage: CGImage) -> [SegmentFrameCandidate] {
