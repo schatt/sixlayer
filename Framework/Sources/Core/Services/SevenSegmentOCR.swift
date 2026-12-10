@@ -201,10 +201,11 @@ public enum SevenSegmentOCR {
         return gray.digitPanelBounds()
     }
 
-    /// Digit panels in frame pixels, chosen panel first (#708).
-    /// The first rect is ``digitPanelRegion(in:)``. Later rects are other
-    /// sealed panels that read at least two digits and do not overlap it.
-    /// Choosing the first panel stays in ``digitPanelBounds()`` (#721).
+    /// Digit panels in frame pixels, top to bottom (#708).
+    /// The sale panel is ``digitPanelRegion(in:)``, which may not be first:
+    /// a one-line price can sit above it. Other rects are sealed pockets
+    /// whose flat read is one row of 3–5 digits. They are not fed back into
+    /// ``digitPanelBounds()`` (#721).
     public static func digitPanelRegions(in cgImage: CGImage) -> [CGRect] {
         guard let gray = GrayBuffer.read(cgImage) else { return [] }
         return gray.digitPanelRegions()
@@ -3298,34 +3299,80 @@ private extension GrayBuffer {
         return preferringDisjointFullResSealedPocket(over: analysisPick)
     }
 
-    /// Chosen panel first, then other digit-reading sealed pockets (#708).
-    /// The chosen panel is ``digitPanelBounds()`` unchanged. Extras are
-    /// flat-digit pockets that do not overlap it. Lattice rank is not used
-    /// to pick or reorder the primary (#721).
+    /// Sale panel from ``digitPanelBounds()``, plus one-line price pockets.
+    /// Prices are searched on tiles no larger than the analysis cap, with a
+    /// floor sized to a grade window. A price above the sale sorts first.
+    /// Nothing here is passed back into the sale pick (#708, #721).
     func digitPanelRegions() -> [CGRect] {
         guard let primary = digitPanelBounds() else { return [] }
         if Task.isCancelled { return [primary] }
-        let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
-        if Task.isCancelled { return [primary] }
-        let raw = analysis.masks()
-        let candidates = Array(analysis.sealedPanels(in: raw.dark).prefix(6))
-            + Array(analysis.sealedPanels(in: raw.light).prefix(6))
-        func digits(in rect: CGRect) -> Int {
-            guard let crop = analysis.panelCrop(rect),
-                  let rows = FlatSevenSegment.read(crop) else { return 0 }
-            return rows.flatMap { $0 }.filter { $0.character.isNumber }.count
+        var regions = [primary] + pricePanels(excluding: primary)
+        regions.sort { lhs, rhs in
+            if lhs.minY != rhs.minY { return lhs.minY < rhs.minY }
+            return lhs.minX < rhs.minX
         }
-        var extras: [CGRect] = []
-        for rect in candidates {
-            if Task.isCancelled { break }
-            let mapped = mapRect(rect, from: analysis)
-            guard !Self.sealedPanelsOverlap(mapped, primary) else { continue }
-            guard !extras.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
-            guard digits(in: rect) >= 2 else { continue }
-            extras.append(mapped)
+        return regions
+    }
+
+    /// Sealed pockets that read as one price row. Tiles stay at native scale
+    /// so a ~60px grade window is not shrunk under the sale-glass floor.
+    /// Full-frame `masks()` is not used here (#650).
+    private func pricePanels(excluding primary: CGRect) -> [CGRect] {
+        let tileSide = SevenSegmentOCR.digitPanelAnalysisMaxSide
+        let step = max(1, tileSide - 240)
+        let primaryArea = primary.width * primary.height
+        var found: [CGRect] = []
+        var y0 = 0
+        while y0 < height {
+            let y1 = min(height, y0 + tileSide)
+            var x0 = 0
+            while x0 < width {
+                if Task.isCancelled { return found }
+                let x1 = min(width, x0 + tileSide)
+                guard x1 - x0 > 16, y1 - y0 > 16 else { break }
+                let tile = cropped(x0: x0, y0: y0, x1: x1, y1: y1)
+                let raw = tile.masks()
+                let pockets = tile.sealedPanels(
+                    in: raw.dark,
+                    minimumAreaDivisor: 2000,
+                    minimumSide: 24,
+                    requireLargestGlass: false
+                ) + tile.sealedPanels(
+                    in: raw.light,
+                    minimumAreaDivisor: 2000,
+                    minimumSide: 24,
+                    requireLargestGlass: false
+                )
+                for pocket in pockets {
+                    let mapped = pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
+                    let area = mapped.width * mapped.height
+                    // The sale crop can be the pump face (scenario 6). Drop the
+                    // sale glass and anything close to its size. Keep a much
+                    // smaller one-line window that happens to sit inside it.
+                    // Digit holes fail ``isOneLinePrice`` (not 3–5 digits).
+                    if Self.sealedPanelsOverlap(mapped, primary) {
+                        guard primaryArea > 0, area < primaryArea * 0.15 else { continue }
+                    }
+                    guard !found.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
+                    guard tile.isOneLinePrice(pocket) else { continue }
+                    found.append(mapped)
+                }
+                if x1 >= width { break }
+                x0 += step
+            }
+            if y1 >= height { break }
+            y0 += step
         }
-        extras.sort { $0.minY < $1.minY }
-        return [primary] + extras
+        return found
+    }
+
+    /// One row, three to five digits. A two-row sale and a one-digit hole fail.
+    private func isOneLinePrice(_ rect: CGRect) -> Bool {
+        guard let crop = panelCrop(rect),
+              let rows = FlatSevenSegment.read(crop),
+              rows.count == 1 else { return false }
+        let digits = rows[0].filter { $0.character.isNumber }.count
+        return (3...5).contains(digits)
     }
 
     /// Two pockets are the same panel when they share more than half of the
@@ -3458,7 +3505,15 @@ private extension GrayBuffer {
 
     /// Every non-ink pocket the mask's ink seals off, largest first, each as a
     /// glass-plus-bezel rect. The first is the old single answer.
-    private func sealedPanels(in mask: Mask) -> [CGRect] {
+    /// `minimumAreaDivisor` and `minimumSide` are the sale-glass floor.
+    /// A price pass lowers them and does not require the largest pocket to
+    /// be glass, so a one-line window survives next to the pump face.
+    private func sealedPanels(
+        in mask: Mask,
+        minimumAreaDivisor: Int = 200,
+        minimumSide: Int = 40,
+        requireLargestGlass: Bool = true
+    ) -> [CGRect] {
         let width = mask.width
         let height = mask.height
         let count = width * height
@@ -3525,17 +3580,21 @@ private extension GrayBuffer {
         // Counter holes inside an 8 are sealed too. Require a glass-sized
         // pocket that is still clearly smaller than a full-frame photo.
         func glassSized(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
-            pocket.area >= max(400, count / 200)
+            pocket.area >= max(400, count / minimumAreaDivisor)
                 && pocket.area * 100 < count * 85
-                && pocket.maxX - pocket.minX + 1 >= 40
-                && pocket.maxY - pocket.minY + 1 >= 40
+                && pocket.maxX - pocket.minX + 1 >= minimumSide
+                && pocket.maxY - pocket.minY + 1 >= minimumSide
         }
         let ordered = pockets.sorted { $0.area > $1.area }
         // The largest pocket decides whether there is a panel at all: when it
         // is not glass-sized, smaller pockets are digit counters, not panels.
+        // The price pass turns this off so a grade window is kept when the
+        // largest pocket is the pump face.
         // A slow dark skirt stays non-ink, so the pocket bbox includes it
         // (#600). Trim that skirt, pad the bezel, then trim again.
-        guard let largest = ordered.first, glassSized(largest) else { return [] }
+        if requireLargestGlass {
+            guard let largest = ordered.first, glassSized(largest) else { return [] }
+        }
         return ordered
             .filter(glassSized)
             .map { pocket in
