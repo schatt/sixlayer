@@ -45,8 +45,8 @@ struct PanelLocatorDeprecation791Tests {
     @Test func ocrContextStoresNoPanelLocatorCompat() {
         let context = OCRContext(processingMode: .ssocr)
         let labels = Mirror(reflecting: context).children.compactMap(\.label)
-        #expect(!labels.contains("ssocrPanelLocator"))
-        #expect(!labels.contains("panelLocator"))
+        #expect(labels.contains("ssocrPanelLocator") == false)
+        #expect(labels.contains("panelLocator") == false)
     }
 
     private func testImage(width: Int, height: Int) -> CGImage {
