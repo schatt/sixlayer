@@ -673,10 +673,13 @@ public struct OCRResult: Sendable {
     /// seven-segment deskew ran. The lattice reader works on the un-deskewed crop.
     public let deskewDegrees: Int?
 
-    /// Hints field name to the recognized segment that produced it (#720).
-    /// Only fields bound to a printed label appear. Empty when the path has no segment rows.
-    /// May contain a field that range validation later removed from ``structuredData``;
-    /// each entry's text is the raw recognition, before decimal correction.
+    /// Per-field read or calculated value (#720, #756).
+    /// Label-bound segments appear when the path has segment rows. Calculation-created
+    /// fields appear when a calculation group creates them. Vision structured extraction
+    /// returns this pipeline map, including created fields (#800).
+    /// Bound text is the raw recognition, before decimal correction. Created text is the
+    /// calculated value. Range validation may drop a field from ``structuredData`` and
+    /// still leave its segment here.
     public let fieldSegments: [String: OCRFieldSegment]
 
     /// Distinct empty/success/cancel shape (#756). Orthogonal to ``confidence``.
