@@ -129,6 +129,11 @@ func runVisionRequest<T>(
 
 // MARK: - OCR Service Implementation
 
+/// Vision read substituted for `VNRecognizeTextRequest` while testing structured extraction (#800).
+protocol StructuredVisionReading: Sendable {
+    func read(context: OCRContext) async throws -> (result: OCRResult, recognizedLineTexts: [String])
+}
+
 /// Main OCR service implementation
 public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     
@@ -156,6 +161,10 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
 
     /// Reverse-geocode for optional capture-region guidance (#631). Tests inject a Fixed resolver.
     var captureRegionResolver: OCRCaptureRegionResolving = CLGeocoderOCRCaptureRegionResolver()
+
+    /// When set, Vision structured extraction uses this read instead of `VNRecognizeTextRequest`.
+    /// Production leaves it nil. Tests use it to observe ``processStructuredExtraction`` (#800).
+    var structuredVisionReader: (any StructuredVisionReading)?
 
     /// Optional EXIF GPS → capture region via `image.exif.gpsLocation` (#631). Never required.
     func contextEnrichedFromCaptureGPS(
@@ -215,16 +224,21 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         if context.processingMode == .ssocr {
             return try await processSevenSegmentStructured(image, context: context)
         }
-        let structuredStrategy = OCRStrategy(
-            supportedTextTypes: context.visionStrategySupportedTextTypes,
-            supportedLanguages: [context.language],
-            processingMode: context.processingMode
-        )
-        let visionOutcome = try await performVisionOCRIfAvailable(
-            image: image,
-            context: context,
-            strategy: structuredStrategy
-        )
+        let visionOutcome: (result: OCRResult, recognizedLineTexts: [String])
+        if let structuredVisionReader {
+            visionOutcome = try await structuredVisionReader.read(context: context)
+        } else {
+            let structuredStrategy = OCRStrategy(
+                supportedTextTypes: context.visionStrategySupportedTextTypes,
+                supportedLanguages: [context.language],
+                processingMode: context.processingMode
+            )
+            visionOutcome = try await performVisionOCRIfAvailable(
+                image: image,
+                context: context,
+                strategy: structuredStrategy
+            )
+        }
         let baseResult = visionOutcome.result
         let recognitionLines = recognitionLines(
             texts: visionOutcome.recognizedLineTexts,
