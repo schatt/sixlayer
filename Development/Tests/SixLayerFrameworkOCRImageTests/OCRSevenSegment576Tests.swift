@@ -2296,11 +2296,10 @@ struct OCRSevenSegment576Tests {
         )
     }
 
-    /// Sealed sale/gallons panel whose bright glass is darkened across the
-    /// full width through the lower ~20 px of the gallons cells (#718). That
-    /// is the shape that lets `droppingDarkMargin` walk the panel bottom into
-    /// the glyph band on IMG_7641. Glass is darkened only enough to pull the
-    /// row mean down; stroke ink is left alone.
+    /// Sealed sale/gallons panel with extra ink stripes through the lower
+    /// ~20 px of the gallons cells (#718). That drops the row mean enough for
+    /// `droppingDarkMargin` to walk into the glyph band (IMG_7641 shape)
+    /// without a full-width false-ink seal that would shrink the pocket.
     private func sealedPanelWithDarkBottomThroughLowerGallonsGlyphs() -> CGImage {
         let padding = 16
         let bezelWidth = 8
@@ -2314,7 +2313,7 @@ struct OCRSevenSegment576Tests {
         let height = image.height
         let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
         let darkFrom = max(bezelWidth, row2Bottom - 20)
-        let darkTo = min(height - bezelWidth, height - 1)
+        let darkTo = min(height - bezelWidth, row2Bottom)
         guard let provider = image.dataProvider,
               let data = provider.data,
               let bytes = CFDataGetBytePtr(data)
@@ -2326,9 +2325,12 @@ struct OCRSevenSegment576Tests {
         for y in 0..<height {
             for x in 0..<width {
                 let pixel = bytes[y * rowBytes + x]
-                let inDarkBand = y >= darkFrom && y <= darkTo
-                // Darken glass only; leave ink strokes alone.
-                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
+                let inBand = y >= darkFrom && y <= darkTo
+                    && x >= bezelWidth && x < width - bezelWidth
+                // Vertical ink stripes (~1/3 of columns): low row mean, glass
+                // columns stay connected so the sealed pocket does not split.
+                let stripe = inBand && pixel >= 80 && x % 3 == 0
+                pixels[y * width + x] = stripe ? 22 : pixel
             }
         }
         return solidGrayImage(pixels: pixels, width: width, height: height)
