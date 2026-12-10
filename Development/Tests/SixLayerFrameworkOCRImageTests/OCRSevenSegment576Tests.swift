@@ -1247,10 +1247,11 @@ struct OCRSevenSegment576Tests {
 
     /// #718: when a dark band crosses the bottom of the gallons glyphs, the
     /// classical finder must not end the panel inside that band. On IMG_7641
-    /// the auto panel stopped ~20 px above the glyph bottoms and `7.740`
-    /// decoded as `77` at confidence 1.0. Fixed padding is unsafe; the panel
-    /// has to cover the lowest segment runs.
-    @Test func localizedPanelCoversGallonsRowWhenDarkBandCrossesGlyphBottoms() async {
+    /// the auto panel stopped ~20 px above the glyph bottoms. This asserts
+    /// panel geometry only — washing glass inside the cell to force the clip
+    /// also damages decode, so sale/gallons text is checked on a clean panel
+    /// in `localizedCleanSaleAndGallonsStillDecode`.
+    @Test func localizedPanelCoversGallonsRowWhenDarkBandCrossesGlyphBottoms() {
         let padding = 16
         let panelImage = sealedPanelWithDarkBottomThroughLowerGallonsGlyphs()
         let originX = 180
@@ -1263,8 +1264,7 @@ struct OCRSevenSegment576Tests {
             originY: originY,
             fill: 180
         )
-        let row2Top = padding + SegmentPanel.cellH + SegmentPanel.rowGap
-        let row2Bottom = row2Top + SegmentPanel.cellH
+        let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
         let glyphBottomInFrame = originY + row2Bottom
 
         let region = SevenSegmentOCR.digitPanelRegion(in: frame)
@@ -1275,7 +1275,24 @@ struct OCRSevenSegment576Tests {
                 "panel bottom \(region.maxY) clips gallons glyphs that end at \(glyphBottomInFrame)"
             )
         }
+    }
 
+    /// Clean sealed sale/gallons still localize and decode after the #718
+    /// panel-expand change (decode is not asserted on the washed-band fixture).
+    @Test func localizedCleanSaleAndGallonsStillDecode() async {
+        let panelImage = SegmentPanel.render(
+            rows: [atoms("41.01"), atoms("7.740")],
+            bezelLevel: 40,
+            bezelWidth: 8
+        )
+        let frame = embed(
+            panelImage,
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: 180,
+            originY: 420,
+            fill: 180
+        )
         let result = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
         let rows = result.extractedText
             .split(separator: "\n")
@@ -2312,11 +2329,10 @@ struct OCRSevenSegment576Tests {
         let width = image.width
         let height = image.height
         let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
-        // Darken glass under the gallons cell (not inside it). The sealed
-        // pocket floor moves up to the glyph bottoms; droppingDarkMargin can
-        // then walk into the strokes. Washing glass inside the cell made a
-        // correct panel still decode as 7747.
-        let darkFrom = row2Bottom
+        // Darken glass through the lower ~20 px of the gallons cells. That is
+        // the shape that clipped panel maxY to 660 vs glyph bottoms at 680
+        // when coveringSegmentInk was omitted. Decode is not asserted here.
+        let darkFrom = max(bezelWidth, row2Bottom - 20)
         let darkTo = min(height - bezelWidth, height - 1)
         guard let provider = image.dataProvider,
               let data = provider.data,
@@ -2329,9 +2345,8 @@ struct OCRSevenSegment576Tests {
         for y in 0..<height {
             for x in 0..<width {
                 let pixel = bytes[y * rowBytes + x]
-                let underGallons = y >= darkFrom && y <= darkTo
-                    && x >= bezelWidth && x < width - bezelWidth
-                pixels[y * width + x] = underGallons && pixel >= 80 ? 40 : pixel
+                let inDarkBand = y >= darkFrom && y <= darkTo
+                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
             }
         }
         return solidGrayImage(pixels: pixels, width: width, height: height)
