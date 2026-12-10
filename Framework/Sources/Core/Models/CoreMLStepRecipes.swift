@@ -11,8 +11,10 @@ public extension CoreMLStep {
     /// Production `.ssocr` path (localize digit panel + seven-segment decode)
     /// as one runner-backed step for uniform `.step` recipes.
     ///
-    /// Matches ``OCRService``'s `.ssocr` call site: `localizeDigitPanel: true`
-    /// with optional `panelLocator`, deskew, concurrency, and attempt detail.
+    /// Matches ``OCRService``'s `.ssocr` call site on localize, deskew,
+    /// concurrency, and attempt detail. ``OCRService`` does not pass a panel
+    /// locator (#799). This recipe still accepts one so a `.step` matrix can
+    /// inject a trained localizer into the same decode primitive.
     /// Sequence-level `result.attempts` still records `step:<id>` only; peer
     /// `.ssocr` keeps the full inner ladder when that fidelity matters.
     static func ssocr(
