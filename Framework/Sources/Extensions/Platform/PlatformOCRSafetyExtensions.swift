@@ -188,6 +188,7 @@ struct SafeVisionOCRView: View {
                 attemptDetail: context.attemptDetail
             )
         }
+        let started = ContinuousClock.now
         return try await withCheckedThrowingContinuation { continuation in
             // perform(_:) can run the completion and then throw. One claim, so the
             // second path cannot resume (#574).
@@ -208,7 +209,12 @@ struct SafeVisionOCRView: View {
                         return
                     }
 
-                    let result = processVisionResults(observations, context: context)
+                    let duration = OCRVisionAttemptLedger.timeInterval(started.duration(to: .now))
+                    let result = processVisionResults(
+                        observations,
+                        context: context,
+                        duration: duration
+                    )
                     resume(.success(result))
                 }
 
@@ -241,7 +247,11 @@ struct SafeVisionOCRView: View {
         request.minimumTextHeight = context.visionMinimumTextHeight
     }
     
-    private func processVisionResults(_ observations: [VNRecognizedTextObservation], context: OCRContext) -> OCRResult {
+    private func processVisionResults(
+        _ observations: [VNRecognizedTextObservation],
+        context: OCRContext,
+        duration: TimeInterval? = nil
+    ) -> OCRResult {
         var extractedText = ""
         var boundingBoxes: [CGRect] = []
         var textTypes: [TextType: String] = [:]
@@ -290,8 +300,12 @@ struct SafeVisionOCRView: View {
             confidence: averageConfidence,
             boundingBoxes: boundingBoxes,
             textTypes: textTypes,
-            processingTime: 0.0,
+            processingTime: duration ?? 0.0,
             language: context.language
+        ).attachingVisionAttempt(
+            mode: strategy.processingMode,
+            duration: duration,
+            attemptDetail: context.attemptDetail
         )
     }
 }

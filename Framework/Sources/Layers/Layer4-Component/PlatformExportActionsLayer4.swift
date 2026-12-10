@@ -36,16 +36,13 @@ public enum ExportActionResult: Equatable, Sendable {
 public struct ExportActionOptions: Sendable {
     public var showsShare: Bool
     public var showsPrint: Bool
-    public var showsCopyPath: Bool
 
     public init(
         showsShare: Bool = true,
-        showsPrint: Bool = true,
-        showsCopyPath: Bool = false
+        showsPrint: Bool = true
     ) {
         self.showsShare = showsShare
         self.showsPrint = showsPrint
-        self.showsCopyPath = showsCopyPath
     }
 }
 
@@ -422,7 +419,7 @@ public func platformExportActions_L4(
     )
 }
 
-// MARK: - Copy Path (optional)
+// MARK: - Chooser strings
 
 private var exportActionsDialogTitle: String { "Export" }
 private var exportActionsDialogMessage: String { "What would you like to do with this file?" }

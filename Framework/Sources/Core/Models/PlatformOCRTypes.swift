@@ -759,6 +759,108 @@ public struct OCRResult: Sendable {
     public var structuredExtractionConfidence: Float {
         return extractionConfidence
     }
+
+    /// Attach a single Vision / non-ssocr attempt row (#769).
+    public func attachingVisionAttempt(
+        mode: OCRProcessingMode,
+        duration: TimeInterval? = nil,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRResult {
+        OCRResult(
+            extractedText: extractedText,
+            confidence: confidence,
+            boundingBoxes: boundingBoxes,
+            textTypes: textTypes,
+            processingTime: processingTime,
+            language: language,
+            structuredData: structuredData,
+            extractionConfidence: extractionConfidence,
+            missingRequiredFields: missingRequiredFields,
+            adjustedFields: adjustedFields,
+            uncategorizedExtractions: uncategorizedExtractions,
+            recognizedTexts: recognizedTexts,
+            isValid: isValid,
+            validationReason: validationReason,
+            chosenPanelRect: chosenPanelRect,
+            deskewDegrees: deskewDegrees,
+            fieldSegments: fieldSegments,
+            outcome: outcome,
+            attempts: [
+                OCRVisionAttemptLedger.record(
+                    mode: mode,
+                    result: self,
+                    duration: duration,
+                    attemptDetail: attemptDetail
+                )
+            ],
+            stepArtifacts: stepArtifacts,
+            stepSlotProvenance: stepSlotProvenance
+        )
+    }
+}
+
+// MARK: - Vision attempt ledger (#769)
+
+/// Builds the single within-call attempt row for Vision / non-ssocr producers (#769).
+public enum OCRVisionAttemptLedger {
+    public static func attemptID(for mode: OCRProcessingMode) -> String {
+        "vision:\(mode.rawValue)"
+    }
+
+    /// Seconds for an attempt-row duration. Same conversion as the step and seven-segment ledgers.
+    public static func timeInterval(_ elapsed: Duration) -> TimeInterval {
+        let parts = elapsed.components
+        return TimeInterval(parts.seconds)
+            + TimeInterval(parts.attoseconds) / 1_000_000_000_000_000_000
+    }
+
+    public static func record(
+        mode: OCRProcessingMode,
+        result: OCRResult,
+        duration: TimeInterval? = nil,
+        chosen: Bool = true,
+        attemptDetail: OCRAttemptDetail = .summary
+    ) -> OCRAttemptRecord {
+        let text = result.extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attemptOutcome: OCRAttemptOutcome
+        switch result.outcome {
+        case .success:
+            attemptOutcome = text.isEmpty ? .noText : .success
+        case .noText:
+            attemptOutcome = .noText
+        case .inputFailed:
+            attemptOutcome = .inputFailed
+        case .cancelled:
+            attemptOutcome = .cancelled
+        }
+        let detailed = OCRAttemptRecord(
+            id: attemptID(for: mode),
+            text: text.isEmpty ? nil : text,
+            confidence: result.confidence,
+            duration: duration,
+            outcome: attemptOutcome,
+            chosen: chosen,
+            boundingBoxes: result.boundingBoxes,
+            structuredData: result.structuredData,
+            panelRect: result.chosenPanelRect,
+            deskewDegrees: result.deskewDegrees,
+            fieldSegments: result.fieldSegments,
+            recognizedTexts: result.recognizedTexts
+        )
+        switch attemptDetail {
+        case .detailed:
+            return detailed
+        case .summary:
+            return OCRAttemptRecord(
+                id: detailed.id,
+                text: detailed.text,
+                confidence: detailed.confidence,
+                duration: detailed.duration,
+                outcome: detailed.outcome,
+                chosen: detailed.chosen
+            )
+        }
+    }
 }
 
 // MARK: - OCR Configuration
