@@ -3314,12 +3314,13 @@ private extension GrayBuffer {
         return regions
     }
 
-    /// Sealed pockets that read as one price row. Tiles stay at native scale
-    /// so a ~60px grade window is not shrunk under the sale-glass floor.
-    /// Full-frame `masks()` is not used here (#650).
+    /// Sealed pockets that read as one price row. Tiles stay small enough
+    /// that a grade-window bezel still seals, and at native scale so the
+    /// window is not shrunk under the sale-glass floor. Full-frame `masks()`
+    /// is not used here (#650).
     private func pricePanels(excluding primary: CGRect) -> [CGRect] {
-        let tileSide = SevenSegmentOCR.digitPanelAnalysisMaxSide
-        let step = max(1, tileSide - 240)
+        let tileSide = 640
+        let step = max(1, tileSide - 200)
         let primaryArea = primary.width * primary.height
         var found: [CGRect] = []
         var y0 = 0
