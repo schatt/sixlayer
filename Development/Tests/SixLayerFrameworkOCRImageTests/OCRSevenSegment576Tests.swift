@@ -1514,9 +1514,10 @@ struct OCRSevenSegment576Tests {
         let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let rects = [
-            CGRect(x: 2850, y: 1760, width: 420, height: 200),
-            CGRect(x: 2700, y: 1700, width: 700, height: 400),
-            CGRect(x: 1600, y: 1600, width: 1500, height: 600),
+            CGRect(x: 2700, y: 1400, width: 1300, height: 1300),
+            CGRect(x: 3000, y: 1500, width: 700, height: 400),
+            CGRect(x: 3200, y: 1550, width: 500, height: 280),
+            CGRect(x: 2900, y: 1600, width: 600, height: 250),
         ]
         var lines: [String] = []
         for rect in rects {
