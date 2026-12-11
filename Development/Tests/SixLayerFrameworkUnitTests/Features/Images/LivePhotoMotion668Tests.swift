@@ -1,8 +1,10 @@
 import Testing
 import Foundation
+#if !os(watchOS)
 import AVFoundation
-import CoreGraphics
 import CoreVideo
+#endif
+import CoreGraphics
 @testable import SixLayerFramework
 
 //
@@ -15,6 +17,7 @@ import CoreVideo
 //
 //  TESTING SCOPE:
 //  - Frame extraction from a movie: count, order, spread, bad input
+//  - watchOS has no AVAssetImageGenerator, so a positive count throws (#805)
 //  - Picker selection: the movie is only copied for selection callers,
 //    and a failed movie load still delivers the still image
 //
@@ -24,6 +27,7 @@ struct LivePhotoMotion668Tests {
 
     // MARK: Frame extraction
 
+    #if !os(watchOS)
     @Test func framesAreEvenlySpacedOldestFirst() async throws {
         let movie = try await TestMovie.grayRamp(frameCount: 30, framesPerSecond: 30)
         defer { try? FileManager.default.removeItem(at: movie) }
@@ -51,16 +55,31 @@ struct LivePhotoMotion668Tests {
         try #require(frames.count == 2)
         #expect(frames.allSatisfy { Int($0.size.width) == TestMovie.width && Int($0.size.height) == TestMovie.height })
     }
+    #endif
 
     @Test func zeroCountReadsNothing() async throws {
+        #if os(watchOS)
+        // No movie is written: watchOS has no AVAssetWriter, and count 0 returns before reading.
+        let movie = URL(fileURLWithPath: "/tmp/live-photo-zero-\(UUID().uuidString).mov")
+        #else
         let movie = try await TestMovie.grayRamp(frameCount: 10, framesPerSecond: 30)
         defer { try? FileManager.default.removeItem(at: movie) }
+        #endif
 
         let frames = try await LivePhotoFrames.frames(fromMovieAt: movie, count: 0)
 
         #expect(frames.isEmpty)
     }
 
+    #if os(watchOS)
+    @Test func frameExtractionIsUnavailable() async {
+        let movie = URL(fileURLWithPath: "/tmp/live-photo-unavailable-\(UUID().uuidString).mov")
+
+        await #expect(throws: LivePhotoFrameError.extractionUnavailable) {
+            _ = try await LivePhotoFrames.frames(fromMovieAt: movie, count: 3)
+        }
+    }
+    #else
     @Test func missingMovieThrows() async {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("no-such-live-photo-\(UUID().uuidString).mov")
@@ -69,6 +88,7 @@ struct LivePhotoMotion668Tests {
             _ = try await LivePhotoFrames.frames(fromMovieAt: missing, count: 3)
         }
     }
+    #endif
 
     // MARK: Picker selection
 
@@ -125,6 +145,7 @@ enum TestMovie {
     static let width = 64
     static let height = 48
 
+    #if !os(watchOS)
     static func grayRamp(frameCount: Int, framesPerSecond: Int32) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("live-photo-668-\(UUID().uuidString).mov")
@@ -183,6 +204,7 @@ enum TestMovie {
         }
         return buffer
     }
+    #endif
 
     static func solidImage(gray: UInt8) -> PlatformImage {
         let space = CGColorSpaceCreateDeviceGray()
@@ -195,6 +217,7 @@ enum TestMovie {
         return PlatformImage(cgImage: context.makeImage()!)
     }
 
+    #if !os(watchOS)
     /// Mean luminance 0–255 of the image's centre.
     static func meanGray(_ image: PlatformImage) -> Double {
         #if os(macOS)
@@ -213,4 +236,5 @@ enum TestMovie {
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
         return Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count)
     }
+    #endif
 }
