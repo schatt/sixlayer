@@ -1506,6 +1506,30 @@ struct OCRSevenSegment576Tests {
         )
     }
 
+    /// Temporary probe: can a hand crop of the Regular window be read at all?
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
+    )
+    func scenario6RegularWindowCropProbe() async throws {
+        let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
+        let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let rects = [
+            CGRect(x: 2850, y: 1760, width: 420, height: 200),
+            CGRect(x: 2700, y: 1700, width: 700, height: 400),
+            CGRect(x: 1600, y: 1600, width: 1500, height: 600),
+        ]
+        var lines: [String] = []
+        for rect in rects {
+            let crop = try #require(image.cropping(to: rect))
+            let region = SevenSegmentOCR.digitPanelRegion(in: crop)
+            let read = await SevenSegmentOCR.decode(
+                cgImage: crop, localizeDigitPanel: false
+            ).extractedText
+            lines.append("\(rect) panel \(String(describing: region)) raw [\(read)]")
+        }
+        #expect(Bool(false), "\(lines.joined(separator: " || "))")
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
