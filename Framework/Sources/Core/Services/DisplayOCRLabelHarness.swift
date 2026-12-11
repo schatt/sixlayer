@@ -163,6 +163,18 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
     ///   reliable when OCR finds every drawn row, so a count mismatch is reported.
     /// - Never removes boxes or user text. Only empty rows receive suggestions.
     public mutating func applySuggestions(_ texts: [String], requestGeneration: Int) -> String? {
+        applySuggestions(texts, requestGeneration: requestGeneration) { key, arguments in
+            InternationalizationService().localizedString(for: key, arguments: arguments)
+        }
+    }
+
+    /// Fills empty rows from OCR text and returns a catalog status string (#803).
+    /// `localize` receives the catalog key and its format arguments (rows, then boxes).
+    mutating func applySuggestions(
+        _ texts: [String],
+        requestGeneration: Int,
+        localize: (_ key: String, _ arguments: [String]) -> String
+    ) -> String? {
         guard requestGeneration == generation else { return nil }
 
         let boxedIndices = rows.indices
@@ -189,21 +201,14 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
         }
 
         if texts.isEmpty {
-            return "Decode returned no rows; boxes and text kept"
+            return localize("Decode returned no rows; boxes and text kept", [])
         }
         if texts.count != boxedIndices.count {
-            return "OCR found \(texts.count) row(s) for \(boxedIndices.count) box(es); check pairing"
+            return localize(
+                "OCR found %@ row(s) for %@ box(es); check pairing",
+                [String(texts.count), String(boxedIndices.count)]
+            )
         }
-        return "Decoded \(texts.count) row(s)"
-    }
-
-    /// Localizer argument is ignored until the notices go through the catalog (#803).
-    mutating func applySuggestions(
-        _ texts: [String],
-        requestGeneration: Int,
-        localize: (_ key: String, _ arguments: [String]) -> String
-    ) -> String? {
-        _ = localize
-        return applySuggestions(texts, requestGeneration: requestGeneration)
+        return localize("Decoded %@ row(s)", [String(texts.count)])
     }
 }
