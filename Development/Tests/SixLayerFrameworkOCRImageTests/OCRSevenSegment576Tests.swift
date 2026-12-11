@@ -1513,31 +1513,19 @@ struct OCRSevenSegment576Tests {
     func scenario6RegularWindowCropProbe() async throws {
         let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
-        let rects = [
-            CGRect(x: 980, y: 2940, width: 520, height: 200),
-            CGRect(x: 1500, y: 2940, width: 520, height: 200),
-            CGRect(x: 2050, y: 2940, width: 520, height: 200),
-            CGRect(x: 800, y: 2850, width: 1900, height: 500),
-        ]
+        let base = CGRect(x: 1097, y: 3017, width: 186, height: 79)
+        let rects = [0, 8, 16, 24, 40].map { pad in
+            base.insetBy(dx: CGFloat(-pad), dy: CGFloat(-pad))
+        }
         var lines: [String] = ["image \(image.width)x\(image.height)"]
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
         for rect in rects {
-            let crop = try #require(image.cropping(to: rect))
-            let region = SevenSegmentOCR.digitPanelRegion(in: crop)
+            let cropRect = rect.intersection(bounds).integral
+            let crop = try #require(image.cropping(to: cropRect))
             let raw = await SevenSegmentOCR.decode(
                 cgImage: crop, localizeDigitPanel: false
             ).extractedText
-            let local = await SevenSegmentOCR.decode(
-                cgImage: crop, localizeDigitPanel: true
-            ).extractedText
-            var panelRead = ""
-            if let region, let panel = crop.cropping(to: region) {
-                panelRead = await SevenSegmentOCR.decode(
-                    cgImage: panel, localizeDigitPanel: false
-                ).extractedText
-            }
-            lines.append(
-                "\(rect) panel \(String(describing: region)) raw [\(raw)] local [\(local)] panelRead [\(panelRead)]"
-            )
+            lines.append("\(cropRect) raw [\(raw)]")
         }
         #expect(Bool(false), "\(lines.joined(separator: " || "))")
     }
