@@ -3319,17 +3319,19 @@ private extension GrayBuffer {
     /// window is not shrunk under the sale-glass floor. Full-frame `masks()`
     /// is not used here (#650).
     private func pricePanels(excluding primary: CGRect) -> [CGRect] {
-        let tileSide = 640
-        let step = max(1, tileSide - 200)
+        let tileW = 520
+        let tileH = 240
+        let stepX = 320
+        let stepY = 140
         let primaryArea = primary.width * primary.height
         var found: [CGRect] = []
         var y0 = 0
         while y0 < height {
-            let y1 = min(height, y0 + tileSide)
+            let y1 = min(height, y0 + tileH)
             var x0 = 0
             while x0 < width {
                 if Task.isCancelled { return found }
-                let x1 = min(width, x0 + tileSide)
+                let x1 = min(width, x0 + tileW)
                 guard x1 - x0 > 16, y1 - y0 > 16 else { break }
                 let tile = cropped(x0: x0, y0: y0, x1: x1, y1: y1)
                 let raw = tile.masks()
@@ -3337,12 +3339,14 @@ private extension GrayBuffer {
                     in: raw.dark,
                     minimumAreaDivisor: 2000,
                     minimumSide: 24,
-                    requireLargestGlass: false
+                    requireLargestGlass: false,
+                    trimDarkMargin: false
                 ) + tile.sealedPanels(
                     in: raw.light,
                     minimumAreaDivisor: 2000,
                     minimumSide: 24,
-                    requireLargestGlass: false
+                    requireLargestGlass: false,
+                    trimDarkMargin: false
                 )
                 for pocket in pockets {
                     let mapped = pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
@@ -3350,30 +3354,36 @@ private extension GrayBuffer {
                     // The sale crop can be the pump face (scenario 6). Drop the
                     // sale glass and anything close to its size. Keep a much
                     // smaller one-line window that happens to sit inside it.
-                    // Digit holes fail ``isOneLinePrice`` (not 3–5 digits).
+                    // Digit holes are smaller than a price row and fail the shape gate.
                     if Self.sealedPanelsOverlap(mapped, primary) {
                         guard primaryArea > 0, area < primaryArea * 0.15 else { continue }
                     }
                     guard !found.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
-                    guard tile.isOneLinePrice(pocket) else { continue }
+                    guard tile.keepAsPriceWindow(pocket) else { continue }
                     found.append(mapped)
                 }
                 if x1 >= width { break }
-                x0 += step
+                x0 += stepX
             }
             if y1 >= height { break }
-            y0 += step
+            y0 += stepY
         }
         return found
     }
 
-    /// One row, three to five digits. A two-row sale and a one-digit hole fail.
-    private func isOneLinePrice(_ rect: CGRect) -> Bool {
+    /// A wide short rect. Keep it when the flat read is missing or is one
+    /// price row. A two-row read is the sale glass, not a grade window.
+    private func keepAsPriceWindow(_ rect: CGRect) -> Bool {
+        let width = rect.width
+        let height = rect.height
+        guard width > height,
+              height >= 36, height <= 180,
+              width >= 100, width <= 480 else { return false }
         guard let crop = panelCrop(rect),
-              let rows = FlatSevenSegment.read(crop),
-              rows.count == 1 else { return false }
+              let rows = FlatSevenSegment.read(crop) else { return true }
+        guard rows.count == 1 else { return false }
         let digits = rows[0].filter { $0.character.isNumber }.count
-        return (3...5).contains(digits)
+        return digits == 0 || (3...5).contains(digits)
     }
 
     /// Two pockets are the same panel when they share more than half of the
@@ -3513,7 +3523,8 @@ private extension GrayBuffer {
         in mask: Mask,
         minimumAreaDivisor: Int = 200,
         minimumSide: Int = 40,
-        requireLargestGlass: Bool = true
+        requireLargestGlass: Bool = true,
+        trimDarkMargin: Bool = true
     ) -> [CGRect] {
         let width = mask.width
         let height = mask.height
@@ -3599,18 +3610,27 @@ private extension GrayBuffer {
         return ordered
             .filter(glassSized)
             .map { pocket in
-                let opened = droppingDarkMargin(
-                    minX: pocket.minX,
-                    minY: pocket.minY,
-                    maxX: pocket.maxX,
-                    maxY: pocket.maxY
+                let bounds = (
+                    minX: pocket.minX, minY: pocket.minY, maxX: pocket.maxX, maxY: pocket.maxY
                 )
-                let pad = max(12, min(opened.maxX - opened.minX + 1, opened.maxY - opened.minY + 1) / 16)
+                let opened = trimDarkMargin
+                    ? droppingDarkMargin(
+                        minX: bounds.minX,
+                        minY: bounds.minY,
+                        maxX: bounds.maxX,
+                        maxY: bounds.maxY
+                    )
+                    : bounds
+                let pad = trimDarkMargin
+                    ? max(12, min(opened.maxX - opened.minX + 1, opened.maxY - opened.minY + 1) / 16)
+                    : 8
                 let x0 = max(0, opened.minX - pad)
                 let y0 = max(0, opened.minY - pad)
                 let x1 = min(width - 1, opened.maxX + pad)
                 let y1 = min(height - 1, opened.maxY + pad)
-                let fitted = droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
+                let fitted = trimDarkMargin
+                    ? droppingDarkMargin(minX: x0, minY: y0, maxX: x1, maxY: y1)
+                    : (minX: x0, minY: y0, maxX: x1, maxY: y1)
                 return CGRect(
                     x: fitted.minX,
                     y: fitted.minY,
