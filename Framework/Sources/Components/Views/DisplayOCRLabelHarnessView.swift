@@ -6,9 +6,14 @@
 //
 
 import SwiftUI
+#if !os(tvOS) && !os(watchOS)
 import UniformTypeIdentifiers
+#endif
 
 /// Interactive harness: load a photo, draw panel/row ROIs, run ``OCRProcessingMode/ssocr``, confirm text, export.
+///
+/// System file export uses ``fileExporter`` where ``FileDocument`` exists (iOS, macOS, visionOS).
+/// tvOS and watchOS deliver the package only through `onExport`.
 public struct DisplayOCRLabelHarnessView: View {
     public enum DrawMode: String, CaseIterable, Identifiable, Sendable {
         case panel
@@ -43,8 +48,10 @@ public struct DisplayOCRLabelHarnessView: View {
     @State private var dragCurrent: CGPoint?
     @State private var isDecoding = false
     @State private var statusMessage: String?
+    #if !os(tvOS) && !os(watchOS)
     @State private var exportDocument = DisplayOCRLabelDocument.placeholder
     @State private var showExporter = false
+    #endif
 
     public init(
         deskewMaximumDegrees: Double = 3,
@@ -76,6 +83,7 @@ public struct DisplayOCRLabelHarnessView: View {
                 showPicker = false
             }
         }
+        #if !os(tvOS) && !os(watchOS)
         .fileExporter(
             isPresented: $showExporter,
             document: exportDocument,
@@ -88,6 +96,7 @@ public struct DisplayOCRLabelHarnessView: View {
                 statusMessage = localized("Exported label package")
             }
         }
+        #endif
         .automaticCompliance(named: "DisplayOCRLabelHarnessView")
     }
 
@@ -313,10 +322,14 @@ public struct DisplayOCRLabelHarnessView: View {
             statusMessage = localized("Could not encode image PNG")
             return
         }
-        exportDocument = DisplayOCRLabelDocument(package: package)
         onExport(package)
+        #if !os(tvOS) && !os(watchOS)
+        exportDocument = DisplayOCRLabelDocument(package: package)
         showExporter = true
         statusMessage = localized("Ready to export")
+        #else
+        statusMessage = localized("Exported label package")
+        #endif
     }
 
     private func resetLabels(keepingImage newImage: PlatformImage) {
@@ -334,7 +347,9 @@ public struct DisplayOCRLabelHarnessView: View {
     }
 }
 
+#if !os(tvOS) && !os(watchOS)
 /// FileDocument wrapper so ``fileExporter`` can write the JSON package.
+/// Unavailable on tvOS and watchOS, where ``FileDocument`` does not exist.
 public struct DisplayOCRLabelDocument: FileDocument {
     public static var readableContentTypes: [UTType] { [.json] }
 
@@ -366,3 +381,4 @@ public struct DisplayOCRLabelDocument: FileDocument {
         return .init(regularFileWithContents: data)
     }
 }
+#endif
