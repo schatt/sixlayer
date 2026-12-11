@@ -1523,10 +1523,21 @@ struct OCRSevenSegment576Tests {
         for rect in rects {
             let crop = try #require(image.cropping(to: rect))
             let region = SevenSegmentOCR.digitPanelRegion(in: crop)
-            let read = await SevenSegmentOCR.decode(
+            let raw = await SevenSegmentOCR.decode(
                 cgImage: crop, localizeDigitPanel: false
             ).extractedText
-            lines.append("\(rect) panel \(String(describing: region)) raw [\(read)]")
+            let local = await SevenSegmentOCR.decode(
+                cgImage: crop, localizeDigitPanel: true
+            ).extractedText
+            var panelRead = ""
+            if let region, let panel = crop.cropping(to: region) {
+                panelRead = await SevenSegmentOCR.decode(
+                    cgImage: panel, localizeDigitPanel: false
+                ).extractedText
+            }
+            lines.append(
+                "\(rect) panel \(String(describing: region)) raw [\(raw)] local [\(local)] panelRead [\(panelRead)]"
+            )
         }
         #expect(Bool(false), "\(lines.joined(separator: " || "))")
     }
