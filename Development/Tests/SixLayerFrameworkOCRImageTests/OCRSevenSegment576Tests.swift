@@ -1514,12 +1514,12 @@ struct OCRSevenSegment576Tests {
         let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let rects = [
-            CGRect(x: 2700, y: 1400, width: 1300, height: 1300),
-            CGRect(x: 3000, y: 1500, width: 700, height: 400),
-            CGRect(x: 3200, y: 1550, width: 500, height: 280),
-            CGRect(x: 2900, y: 1600, width: 600, height: 250),
+            CGRect(x: 980, y: 2940, width: 520, height: 200),
+            CGRect(x: 1500, y: 2940, width: 520, height: 200),
+            CGRect(x: 2050, y: 2940, width: 520, height: 200),
+            CGRect(x: 800, y: 2850, width: 1900, height: 500),
         ]
-        var lines: [String] = []
+        var lines: [String] = ["image \(image.width)x\(image.height)"]
         for rect in rects {
             let crop = try #require(image.cropping(to: rect))
             let region = SevenSegmentOCR.digitPanelRegion(in: crop)
