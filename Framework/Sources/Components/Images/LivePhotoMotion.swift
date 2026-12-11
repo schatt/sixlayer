@@ -61,13 +61,14 @@ public enum LivePhotoFrames {
     /// movie, which keeps clear of the first and last frames. Throws when the
     /// movie cannot be read. watchOS throws ``LivePhotoFrameError/extractionUnavailable``
     /// for a positive count, because `AVAssetImageGenerator` is not in that SDK.
+    #if os(watchOS)
+    public static func frames(fromMovieAt _: URL, count: Int) async throws -> [PlatformImage] {
+        guard count > 0 else { return [] }
+        throw LivePhotoFrameError.extractionUnavailable
+    }
+    #else
     public static func frames(fromMovieAt url: URL, count: Int) async throws -> [PlatformImage] {
         guard count > 0 else { return [] }
-        #if os(watchOS)
-        // Deliberate red (#805): an empty success is the wrong result.
-        _ = url
-        return []
-        #else
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
         let generator = AVAssetImageGenerator(asset: asset)
@@ -81,8 +82,8 @@ public enum LivePhotoFrames {
             images.append(PlatformImage(cgImage: cgImage))
         }
         return images
-        #endif
     }
+    #endif
 
     static func sampleTimes(duration: CMTime, count: Int) -> [CMTime] {
         let seconds = max(0, duration.seconds.isFinite ? duration.seconds : 0)
