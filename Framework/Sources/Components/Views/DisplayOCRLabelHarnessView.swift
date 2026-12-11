@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
 ///
 /// System file export uses ``fileExporter`` where ``FileDocument`` exists (iOS, macOS, visionOS).
 /// tvOS and watchOS deliver the package only through `onExport`.
+/// ROI drawing uses ``DragGesture``, which is unavailable on tvOS.
 public struct DisplayOCRLabelHarnessView: View {
     public enum DrawMode: String, CaseIterable, Identifiable, Sendable {
         case panel
@@ -44,8 +45,10 @@ public struct DisplayOCRLabelHarnessView: View {
     @State private var showPicker = false
     @State private var drawMode: DrawMode = .panel
     @State private var draft = DisplayOCRLabelDraft()
+    #if !os(tvOS)
     @State private var dragStart: CGPoint?
     @State private var dragCurrent: CGPoint?
+    #endif
     @State private var isDecoding = false
     @State private var statusMessage: String?
     #if !os(tvOS) && !os(watchOS)
@@ -110,7 +113,9 @@ public struct DisplayOCRLabelHarnessView: View {
                         Text(localized(mode.title)).tag(mode)
                     }
                 }
+                #if !os(watchOS)
                 .pickerStyle(.segmented)
+                #endif
                 .automaticCompliance(named: "DisplayOCRLabelDrawMode")
             }
             HStack {
@@ -160,6 +165,7 @@ public struct DisplayOCRLabelHarnessView: View {
                                 )
                             }
                         }
+                        #if !os(tvOS)
                         if let dragStart, let dragCurrent {
                             let live = normalizedRect(
                                 from: dragStart,
@@ -174,9 +180,12 @@ public struct DisplayOCRLabelHarnessView: View {
                                 containerSize: containerSize
                             )
                         }
+                        #endif
                     }
                     .contentShape(Rectangle())
+                    #if !os(tvOS)
                     .gesture(dragGesture(imageSize: imageSize, containerSize: containerSize))
+                    #endif
                 }
                 .frame(minHeight: 240)
                 .aspectRatio(max(image.size.width, 1) / max(image.size.height, 1), contentMode: .fit)
@@ -231,6 +240,7 @@ public struct DisplayOCRLabelHarnessView: View {
             .allowsHitTesting(false)
     }
 
+    #if !os(tvOS)
     private func dragGesture(imageSize: CGSize, containerSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
@@ -285,6 +295,7 @@ public struct DisplayOCRLabelHarnessView: View {
             statusMessage = localized("Row ROI added (%@)", [String(draft.rows.count)])
         }
     }
+    #endif
 
     @MainActor
     private func decodePanel() async {
