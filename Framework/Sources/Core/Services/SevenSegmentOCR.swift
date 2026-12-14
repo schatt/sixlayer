@@ -3300,8 +3300,8 @@ private extension GrayBuffer {
     }
 
     /// Sale panel from ``digitPanelBounds()``, plus one-line price pockets.
-    /// Prices are searched on tiles no larger than the analysis cap, with a
-    /// floor sized to a grade window. A price above the sale sorts first.
+    /// Prices are searched on the analysis fit, then on native tiles only
+    /// when that fit seals nothing. A price above the sale sorts first.
     /// Nothing here is passed back into the sale pick (#708, #721).
     func digitPanelRegions() -> [CGRect] {
         guard let primary = digitPanelBounds() else { return [] }
@@ -3314,10 +3314,52 @@ private extension GrayBuffer {
         return regions
     }
 
-    /// Sealed pockets that read as one price row. Tiles stay at the analysis
-    /// cap so a full-frame `masks()` is not used (#650), and at native scale
-    /// so a one-line window is not shrunk under the sale-glass floor.
+    /// Sealed pockets that read as one price row. The fitted analysis image
+    /// is one mask (#650). Native tiles are only the fallback for a bezel
+    /// that fitting opens.
     private func pricePanels(excluding primary: CGRect) -> [CGRect] {
+        let fitted = fittedPricePanels(excluding: primary)
+        if !fitted.isEmpty { return fitted }
+        return tiledPricePanels(excluding: primary)
+    }
+
+    /// One-line pockets on the analysis fit, mapped back to this buffer and
+    /// opened by the native ink ring. The sale-glass side floor is not
+    /// applied: fitting shrinks a one-line window under it.
+    private func fittedPricePanels(excluding primary: CGRect) -> [CGRect] {
+        let analysis = fitted(maxSide: SevenSegmentOCR.digitPanelAnalysisMaxSide)
+        let raw = analysis.masks()
+        let speckFloor = max(analysis.width * analysis.height, 1)
+        let pockets = analysis.sealedPanels(
+            in: raw.dark,
+            minimumAreaDivisor: speckFloor,
+            minimumSide: 1,
+            requireLargestGlass: false,
+            trimDarkMargin: false
+        ) + analysis.sealedPanels(
+            in: raw.light,
+            minimumAreaDivisor: speckFloor,
+            minimumSide: 1,
+            requireLargestGlass: false,
+            trimDarkMargin: false
+        )
+        var found: [CGRect] = []
+        for pocket in pockets {
+            guard pocket.width > pocket.height else { continue }
+            let nativeHole = mapRect(pocket, from: analysis)
+            guard !Self.sealedPanelsOverlap(nativeHole, primary) else { continue }
+            let opened = includingInkRing(nativeHole)
+            guard keepAsPriceWindow(opened) else { continue }
+            guard !Self.sealedPanelsOverlap(opened, primary) else { continue }
+            guard !found.contains(where: { Self.sealedPanelsOverlap($0, opened) }) else { continue }
+            found.append(opened)
+        }
+        return found
+    }
+
+    /// Native tiles at the analysis cap. Used when the fit does not seal the
+    /// window. Full-frame `masks()` is not used (#650).
+    private func tiledPricePanels(excluding primary: CGRect) -> [CGRect] {
         let tileSide = SevenSegmentOCR.digitPanelAnalysisMaxSide
         let step = max(1, tileSide / 2)
         let speckFloor = max(width * height, 1)
