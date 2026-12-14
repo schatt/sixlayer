@@ -6811,7 +6811,12 @@ private enum FlatSevenSegment {
             return best >= 0.5
         }
         var pattern = SevenSegmentPattern()
-        if horizontal(0.25, 0.75, 0.0, 0.15) { pattern.insert(.a) }
+        // A bar across the top of the cell that does not meet either upper
+        // stem is the bezel, not segment a. A 4 under that bar was matching
+        // the tailless-9 variant (a,b,c,f,g) and reading as 9 (#708).
+        let topLit = horizontal(0.25, 0.75, 0.0, 0.15)
+        let topJoinsStem = vertical(0.0, 0.45, 0.08, 0.22) || vertical(0.55, 1.0, 0.08, 0.22)
+        if topLit && topJoinsStem { pattern.insert(.a) }
         if vertical(0.55, 1.0, 0.12, 0.42) { pattern.insert(.b) }
         if vertical(0.5, 1.0, 0.58, 0.88) { pattern.insert(.c) }
         if horizontal(0.25, 0.75, 0.85, 1.0) { pattern.insert(.d) }
