@@ -1140,8 +1140,7 @@ public enum SevenSegmentOCR {
     /// Clipped glyphs can still match templates at 1.0; this marks uncertainty.
     static let cropEdgeConfidenceCap: Float = 0.5
 
-    /// Lower confidence when the glyph band touches the crop edge. Stub for
-    /// #718 red: returns `confidence` unchanged until the green implementation.
+    /// Lower confidence when the glyph band touches the crop edge (#718).
     static func confidenceCappedForCropEdge(
         _ confidence: Float,
         minX: Int,
@@ -1151,7 +1150,12 @@ public enum SevenSegmentOCR {
         width: Int,
         height: Int
     ) -> Float {
-        confidence
+        guard width > 0, height > 0, confidence > cropEdgeConfidenceCap else {
+            return confidence
+        }
+        let touchesEdge = minY <= 0 || maxY >= height - 1
+            || minX <= 0 || maxX >= width - 1
+        return touchesEdge ? min(confidence, cropEdgeConfidenceCap) : confidence
     }
 }
 
