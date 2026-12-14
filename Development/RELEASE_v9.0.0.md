@@ -140,7 +140,7 @@ Pump price-per-gallon recovery from a full frame, when the two-line sale/gallons
 
 A client on v8.8.2 should compile against this tag and then run its OCR and hints tests. Search for `panelLocator:` on `OCRContext` and move that value into `panelRegionStepSequence` or `SevenSegmentOCR.decode`. Search for `showsCopyPath` and delete the argument. Search for `OCRResult.filtered` and replace it with a host-side read of `attempts`. Any `OCRFieldSegment` literal that omitted `confidence` needs an explicit score. If the app loaded `.hints` files from the Documents folder without passing `searchDirectories`, pass that directory or move the files into the bundle `Hints/` directory. Modes other than `.step` ignore `stepSequence`, so a recipe left on a `.ssocr` context does nothing until `processingMode` is `.step`.
 
-Secondary-platform hosts should treat watchOS movie-frame extraction as unavailable (`LivePhotoFrameError.extractionUnavailable`) and should not expect `DisplayOCRLabelDocument` or `.fileExporter` on tvOS or watchOS. Those platforms still receive the label package through `onExport`.
+Secondary-platform hosts should treat watchOS movie-frame extraction as unavailable (`LivePhotoFrameError.extractionUnavailable`) and should not expect `DisplayOCRLabelDocument` or `.fileExporter` on tvOS or watchOS. Those platforms still receive the label package through `onExport`. Catalog keys added for suggestion status and the label harness are English source strings; other languages stay `needs_review` until translated.
 
 ## 📚 References
 
