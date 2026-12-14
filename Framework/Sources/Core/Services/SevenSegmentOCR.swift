@@ -1119,12 +1119,39 @@ public enum SevenSegmentOCR {
         let maxX = row.map(\.maxX).max() ?? 0
         let minY = row.map(\.minY).min() ?? 0
         let maxY = row.map(\.maxY).max() ?? 0
+        let cellConfidence = row.map(\.confidence).min() ?? 0
         return OCRRecognizedText(
             text: String(row.map(\.character)),
             boundingBox: buffer.frameBox(minX: minX, maxX: maxX, minY: minY, maxY: maxY),
-            confidence: row.map(\.confidence).min() ?? 0,
+            confidence: confidenceCappedForCropEdge(
+                cellConfidence,
+                minX: Int(minX.rounded(.down)),
+                maxX: Int(maxX.rounded(.up)),
+                minY: Int(minY.rounded(.down)),
+                maxY: Int(maxY.rounded(.up)),
+                width: buffer.width,
+                height: buffer.height
+            ),
             role: .segment
         )
+    }
+
+    /// Ceiling applied when a lattice row's box touches the crop (#718).
+    /// Clipped glyphs can still match templates at 1.0; this marks uncertainty.
+    static let cropEdgeConfidenceCap: Float = 0.5
+
+    /// Lower confidence when the glyph band touches the crop edge. Stub for
+    /// #718 red: returns `confidence` unchanged until the green implementation.
+    static func confidenceCappedForCropEdge(
+        _ confidence: Float,
+        minX: Int,
+        maxX: Int,
+        minY: Int,
+        maxY: Int,
+        width: Int,
+        height: Int
+    ) -> Float {
+        confidence
     }
 }
 
