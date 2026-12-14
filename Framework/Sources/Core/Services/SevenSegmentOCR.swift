@@ -3349,17 +3349,28 @@ private extension GrayBuffer {
                     trimDarkMargin: false
                 )
                 for pocket in pockets {
-                    let mapped = pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
+                    guard pocket.width > pocket.height,
+                          pocket.height >= 36, pocket.height <= 180,
+                          pocket.width >= 100, pocket.width <= 480 else { continue }
+                    let tileBounds = CGRect(
+                        x: 0, y: 0,
+                        width: CGFloat(tile.width), height: CGFloat(tile.height)
+                    )
+                    // A tight glass reads as `9849` and drops the decimal.
+                    // Forty pixels of surround is what lets the flat reader
+                    // see one price row (`9.849` on scenario 6's Regular).
+                    let padded = pocket.insetBy(dx: -40, dy: -40).intersection(tileBounds)
+                    guard padded.width > 8, padded.height > 8 else { continue }
+                    guard tile.keepAsPriceWindow(padded) else { continue }
+                    let mapped = padded.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
                     let area = mapped.width * mapped.height
                     // The sale crop can be the pump face (scenario 6). Drop the
                     // sale glass and anything close to its size. Keep a much
                     // smaller one-line window that happens to sit inside it.
-                    // Digit holes are smaller than a price row and fail the shape gate.
                     if Self.sealedPanelsOverlap(mapped, primary) {
                         guard primaryArea > 0, area < primaryArea * 0.15 else { continue }
                     }
                     guard !found.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
-                    guard tile.keepAsPriceWindow(pocket) else { continue }
                     found.append(mapped)
                 }
                 if x1 >= width { break }
@@ -3371,19 +3382,14 @@ private extension GrayBuffer {
         return found
     }
 
-    /// A wide short rect. Keep it when the flat read is missing or is one
-    /// price row. A two-row read is the sale glass, not a grade window.
+    /// One row of three to five digits. An empty flat read is not a price:
+    /// stickers and bezels match the shape and were flooding the list.
     private func keepAsPriceWindow(_ rect: CGRect) -> Bool {
-        let width = rect.width
-        let height = rect.height
-        guard width > height,
-              height >= 36, height <= 180,
-              width >= 100, width <= 480 else { return false }
         guard let crop = panelCrop(rect),
-              let rows = FlatSevenSegment.read(crop) else { return true }
-        guard rows.count == 1 else { return false }
+              let rows = FlatSevenSegment.read(crop),
+              rows.count == 1 else { return false }
         let digits = rows[0].filter { $0.character.isNumber }.count
-        return digits == 0 || (3...5).contains(digits)
+        return (3...5).contains(digits)
     }
 
     /// Two pockets are the same panel when they share more than half of the
