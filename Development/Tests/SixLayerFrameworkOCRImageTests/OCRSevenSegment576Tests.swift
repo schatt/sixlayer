@@ -1472,8 +1472,8 @@ struct OCRSevenSegment576Tests {
     static let scenario6PumpPhoto = "fuel_purchase/scenario_6/ti_fp_s6_pump.jpg"
 
     /// The labeled price is a listed panel that is not the sale crop.
-    /// On this photo the sale crop is the pump face, so the grade window sits
-    /// inside that rect. `digitPanelRegion` stays the sale crop. The sale
+    /// On this photo the sale crop is the pump face and the grade windows
+    /// sit below it. `digitPanelRegion` stays the sale crop. The sale
     /// crop's own read is a separate failure (`38`).
     @Test(
         .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
@@ -1483,8 +1483,8 @@ struct OCRSevenSegment576Tests {
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let sale = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
         let regions = SevenSegmentOCR.digitPanelRegions(in: image)
-        // The sale crop on this photo is the pump face, so the grade window
-        // sits inside that rect. A price is any listed panel that is not the sale.
+        // The grade windows sit below the sale crop. A price is any listed
+        // panel that is not that crop.
         let prices = regions.filter { !Self.samePanel($0, sale) }
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
         var reads: [String] = []
