@@ -1941,6 +1941,52 @@ struct OCRSevenSegment576Tests {
         #expect(segmentTexts(read) == ["32.88", "8.022"], "read [\(read.extractedText)]")
     }
 
+    /// A one-line price wider than the tile overlap, sitting across a tile
+    /// boundary, is still listed. One grid of 1600-pixel tiles stepped by
+    /// 800 cuts that glass on both sides (#708, Greptile on PR 809).
+    @Test func widePriceAcrossATileBoundaryIsListed() async throws {
+        let sale = sealedBothRowsPanel()
+        let rendered = SegmentPanel.render(
+            rows: [atoms("4.849")],
+            padding: 2,
+            bezelLevel: 40,
+            bezelWidth: 4
+        )
+        let factor = max(2, (1100 + rendered.width - 1) / rendered.width)
+        let price = enlargeGray(rendered, factor: factor)
+        let priceX = 700
+        let priceY = 80
+        let frame = stamp(
+            price,
+            onto: embed(
+                sale,
+                canvasWidth: 3200,
+                canvasHeight: 2400,
+                originX: 400,
+                originY: 1400,
+                fill: 180
+            ),
+            originX: priceX,
+            originY: priceY
+        )
+        let priceMid = CGPoint(
+            x: CGFloat(priceX) + CGFloat(price.width) / 2,
+            y: CGFloat(priceY) + CGFloat(price.height) / 2
+        )
+        let saleMid = CGPoint(
+            x: 400 + CGFloat(sale.width) / 2,
+            y: 1400 + CGFloat(sale.height) / 2
+        )
+        let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        #expect(primary.contains(saleMid))
+        #expect(!primary.contains(priceMid))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: frame)
+        #expect(
+            regions.contains { $0.contains(priceMid) && !Self.regionsOverlap($0, primary) },
+            "price \(price.width)x\(price.height) at \(priceX),\(priceY) regions \(regions)"
+        )
+    }
+
     /// #735: boxes from a localized decode normalize to the whole photo, so
     /// a consumer can draw them over the original frame. Crop-relative boxes
     /// land outside the panel.
@@ -2572,6 +2618,28 @@ struct OCRSevenSegment576Tests {
                     }
                 }
                 output[y * width + x] = count > 0 ? UInt8(sum / count) : 0
+            }
+        }
+        return solidGrayImage(pixels: output, width: width, height: height)
+    }
+
+    private func enlargeGray(_ image: CGImage, factor: Int) -> CGImage {
+        guard factor > 1 else { return image }
+        let width = image.width * factor
+        let height = image.height * factor
+        var output = [UInt8](repeating: 0, count: width * height)
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return solidGrayImage(pixels: output, width: width, height: height)
+        }
+        let rowBytes = image.bytesPerRow
+        for y in 0..<height {
+            for x in 0..<width {
+                let sx = min(image.width - 1, x / factor)
+                let sy = min(image.height - 1, y / factor)
+                output[y * width + x] = bytes[sy * rowBytes + sx]
             }
         }
         return solidGrayImage(pixels: output, width: width, height: height)
