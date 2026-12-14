@@ -159,7 +159,6 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
 
     /// Applies OCR rows (top to bottom) as suggestions.
     /// - Parameter locale: Catalog locale for the status notice. Defaults to the current locale.
-    ///   Ignored until the notice lookup uses it (#803).
     /// - Returns: a status notice, or nil when the request is stale and was discarded.
     /// - Pairing: OCR row `i` goes to the `i`-th drawn box from the top. This is only
     ///   reliable when OCR finds every drawn row, so a count mismatch is reported.
@@ -169,9 +168,8 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
         requestGeneration: Int,
         locale: Locale = .current
     ) -> String? {
-        _ = locale
-        return applySuggestions(texts, requestGeneration: requestGeneration) { key, arguments in
-            InternationalizationService().localizedString(for: key, arguments: arguments)
+        applySuggestions(texts, requestGeneration: requestGeneration) { key, arguments in
+            InternationalizationService(locale: locale).localizedString(for: key, arguments: arguments)
         }
     }
 
