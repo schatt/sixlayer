@@ -17,9 +17,9 @@ ensure_ci_sim_default_device_type() {
     local platform_family="$1"
     case "$platform_family" in
         tvOS) printf '%s\n' "com.apple.CoreSimulator.SimDeviceType.Apple-TV-1080p" ;;
-        watchOS) printf '%s\n' "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-46mm" ;;
+        watchOS) printf '%s\n' "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm" ;;
         visionOS) printf '%s\n' "com.apple.CoreSimulator.SimDeviceType.Apple-Vision-Pro" ;;
-        iOS) printf '%s\n' "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max" ;;
+        iOS) printf '%s\n' "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max" ;;
         *) printf '%s\n' "" ;;
     esac
 }
@@ -28,9 +28,9 @@ ensure_ci_sim_default_name() {
     local platform_family="$1"
     case "$platform_family" in
         tvOS) printf '%s\n' "Apple TV" ;;
-        watchOS) printf '%s\n' "Apple Watch Series 11 (46mm)" ;;
+        watchOS) printf '%s\n' "Apple Watch Series 12 (46mm)" ;;
         visionOS) printf '%s\n' "Apple Vision Pro" ;;
-        iOS) printf '%s\n' "iPhone 17 Pro Max" ;;
+        iOS) printf '%s\n' "iPhone 18 Pro Max" ;;
         *) printf '%s\n' "" ;;
     esac
 }

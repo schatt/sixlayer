@@ -56,7 +56,7 @@ xcodebuild test \
   -project SixLayerFramework.xcodeproj \
   -scheme SLF-iOS-UnitTests \
   -destination "$DEST"
-# Optional preferred name: ensure-ci-simulator-destination.sh iOS "iPhone 17 Pro Max"
+# Optional preferred name: ensure-ci-simulator-destination.sh iOS "iPhone 18 Pro Max"
 # Do not rely on bare name=…,OS:latest — missing devices / non-latest runtimes fail (#429 / #493).
 ```
 
