@@ -47,13 +47,26 @@ public struct PlatformPhotoSelection: Sendable {
     }
 }
 
+/// Why ``LivePhotoFrames/frames(fromMovieAt:count:)`` did not return frames.
+public enum LivePhotoFrameError: Error, Equatable, Sendable {
+    /// watchOS has no `AVAssetImageGenerator`, so a movie cannot be sampled.
+    case extractionUnavailable
+}
+
 /// Frames from a Live Photo movie.
 public enum LivePhotoFrames {
     /// `count` frames spread evenly over the movie, oldest first, upright.
     ///
     /// Each frame comes from the middle of one of `count` equal slices of the
     /// movie, which keeps clear of the first and last frames. Throws when the
-    /// movie cannot be read.
+    /// movie cannot be read. watchOS throws ``LivePhotoFrameError/extractionUnavailable``
+    /// for a positive count, because `AVAssetImageGenerator` is not in that SDK.
+    #if os(watchOS)
+    public static func frames(fromMovieAt _: URL, count: Int) async throws -> [PlatformImage] {
+        guard count > 0 else { return [] }
+        throw LivePhotoFrameError.extractionUnavailable
+    }
+    #else
     public static func frames(fromMovieAt url: URL, count: Int) async throws -> [PlatformImage] {
         guard count > 0 else { return [] }
         let asset = AVURLAsset(url: url)
@@ -70,6 +83,7 @@ public enum LivePhotoFrames {
         }
         return images
     }
+    #endif
 
     static func sampleTimes(duration: CMTime, count: Int) -> [CMTime] {
         let seconds = max(0, duration.seconds.isFinite ? duration.seconds : 0)
