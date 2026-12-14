@@ -1,12 +1,21 @@
 # 🚀 Six-Layer Framework Release History
 
-## 📍 **Current Release: v8.8.2** 🚀
+## 📍 **Current Release: v9.0.0** 🚀
 
-**Release Date**: November 26, 2026
-**Status**: Patch release
-**Previous Release**: v8.8.1 - Patch release
-**Note**: DynamicStepperField range/display fixes (#562), form-draft docs (#683), and Display OCR lab extraction (#706). See [RELEASE_v8.8.2.md](RELEASE_v8.8.2.md).
-**Next Release**: v8.8.3
+**Release Date**: December 14, 2026
+**Status**: Major release
+**Previous Release**: v8.8.2 - Patch release
+**Note**: `OCRProcessingMode.step` and removal of `OCRContext.panelLocator` (#773, #799). See [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md).
+**Next Release**: v9.0.1
+
+---
+
+## 🎯 **v9.0.0 - Core ML step OCR** (December 14, 2026)
+
+### **What's in v9.0.0:**
+- Major release (`OCRProcessingMode.step`, `OCRContext.panelLocator` removed, OCR attempt ledger; see [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md)).
+
+**See [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md) for complete release notes.**
 
 ---
 
