@@ -48,4 +48,47 @@ struct DisplayOCRSuggestionStatus803Tests {
 
         #expect(notice == "L10N|Decoded %@ row(s)|1")
     }
+
+    @Test func publicEmptyNoticeUsesGermanCatalog() {
+        var draft = DisplayOCRLabelDraft()
+        draft.addRowBox(box)
+        let generation = draft.generation
+
+        let notice = draft.applySuggestions(
+            [],
+            requestGeneration: generation,
+            locale: Locale(identifier: "de")
+        )
+
+        #expect(notice == "Dekodierung lieferte keine Zeilen; Boxen und Text bleiben erhalten")
+    }
+
+    @Test func publicMismatchNoticeUsesGermanCatalog() {
+        var draft = DisplayOCRLabelDraft()
+        draft.addRowBox(box)
+        draft.addRowBox(CGRect(x: 0.1, y: 0.6, width: 0.6, height: 0.15))
+        let generation = draft.generation
+
+        let notice = draft.applySuggestions(
+            ["32.88"],
+            requestGeneration: generation,
+            locale: Locale(identifier: "de")
+        )
+
+        #expect(notice == "OCR hat 1 Zeile(n) für 2 Box(en) gefunden; Paarung prüfen")
+    }
+
+    @Test func publicMatchedNoticeUsesGermanCatalog() {
+        var draft = DisplayOCRLabelDraft()
+        draft.addRowBox(box)
+        let generation = draft.generation
+
+        let notice = draft.applySuggestions(
+            ["32.88"],
+            requestGeneration: generation,
+            locale: Locale(identifier: "de")
+        )
+
+        #expect(notice == "1 Zeile(n) dekodiert")
+    }
 }
