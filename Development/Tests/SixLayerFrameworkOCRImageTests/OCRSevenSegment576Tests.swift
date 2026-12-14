@@ -1277,6 +1277,33 @@ struct OCRSevenSegment576Tests {
         }
     }
 
+    /// #718: a row whose glyph box touches the crop edge must not keep full
+    /// cell confidence. Clipped glyphs can still match templates at 1.0.
+    @Test func cropEdgeTouchCapsRowConfidence() {
+        let capped = SevenSegmentOCR.confidenceCappedForCropEdge(
+            1.0,
+            minX: 10,
+            maxX: 80,
+            minY: 90,
+            maxY: 99,
+            width: 100,
+            height: 100
+        )
+        #expect(capped <= SevenSegmentOCR.cropEdgeConfidenceCap)
+        #expect(capped < 1.0)
+
+        let interior = SevenSegmentOCR.confidenceCappedForCropEdge(
+            1.0,
+            minX: 10,
+            maxX: 80,
+            minY: 20,
+            maxY: 60,
+            width: 100,
+            height: 100
+        )
+        #expect(interior == 1.0)
+    }
+
     /// Clean sealed two-row panel still localizes and decodes after the #718
     /// panel-expand change (decode is not asserted on the washed-band fixture).
     /// Uses the same digits as `sealedBothRowsPanel` — `7.740` alone reads
