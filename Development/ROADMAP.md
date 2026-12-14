@@ -1,8 +1,8 @@
 # 🚀 Six-Layer Framework Development Roadmap
 
 **Purpose**: Track planned upcoming work and future enhancements.  
-**Last Updated**: November 26, 2026  
-**Current Release**: v8.8.2
+**Last Updated**: December 14, 2026  
+**Current Release**: v9.0.0
 
 > **Note**: This roadmap tracks planned work. For active todos, see [`todos.md`](../todos.md). For release history, see [`RELEASES.md`](RELEASES.md).
 
@@ -10,9 +10,9 @@
 
 ## 📍 **Current Status**
 
-**Last Release**: v8.8.2 (DynamicStepperField range and display fixes #562; form-draft docs #683; Display OCR lab code moved to `display-ocr-lab` #706)
-**Current Phase**: Patch Release
-**Next Phase**: secondary-platform capability spine (not in v8.8.2)
+**Last Release**: v9.0.0 (Core ML step OCR #773; `OCRContext.panelLocator` removed #799)
+**Current Phase**: Major Release
+**Next Phase**: full-frame pump price-per-gallon strip (not in v9.0.0)
 
 ### ✅ **Recently Completed**
 - **Configurable Vision `minimumTextHeight`** (#288) - Pump-friendly default `0.003` and `OCRContext.visionMinimumTextHeight` for full-resolution pump LCD OCR

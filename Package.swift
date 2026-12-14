@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// SixLayerFramework v8.8.2 - Patch: DynamicStepperField range fixes (#562), form-draft docs (#683), Display OCR lab extraction (#706)
+// SixLayerFramework v9.0.0 - Major: OCRProcessingMode.step and CoreML step sequences (#773); OCRContext.panelLocator removed (#799)
 // The swift-tools-version declares the minimum version of Swift required to build this package.
 
 import PackageDescription
