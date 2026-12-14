@@ -1514,7 +1514,7 @@ struct OCRSevenSegment576Tests {
         let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let base = CGRect(x: 1097, y: 3017, width: 186, height: 79)
-        let rects = [0, 8, 16, 24, 40].map { pad -> CGRect in
+        let rects = [0, 40].map { pad -> CGRect in
             let inset = CGFloat(pad)
             return base.insetBy(dx: -inset, dy: -inset)
         }
@@ -1523,10 +1523,13 @@ struct OCRSevenSegment576Tests {
         for rect in rects {
             let cropRect = rect.intersection(bounds).integral
             let crop = try #require(image.cropping(to: cropRect))
-            let raw = await SevenSegmentOCR.decode(
+            let result = await SevenSegmentOCR.decode(
                 cgImage: crop, localizeDigitPanel: false
-            ).extractedText
-            lines.append("\(cropRect) raw [\(raw)]")
+            )
+            let attempts = result.attempts.map { attempt in
+                "\(attempt.id)\(attempt.chosen ? "*" : "")[\(attempt.text ?? "")]"
+            }.joined(separator: " ")
+            lines.append("\(cropRect) [\(result.extractedText)] \(attempts)")
         }
         #expect(Bool(false), "\(lines.joined(separator: " || "))")
     }
