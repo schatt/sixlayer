@@ -1514,8 +1514,9 @@ struct OCRSevenSegment576Tests {
         let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
         let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
         let base = CGRect(x: 1097, y: 3017, width: 186, height: 79)
-        let rects = [0, 8, 16, 24, 40].map { pad in
-            base.insetBy(dx: CGFloat(-pad), dy: CGFloat(-pad))
+        let rects = [0, 8, 16, 24, 40].map { pad -> CGRect in
+            let inset = CGFloat(pad)
+            return base.insetBy(dx: -inset, dy: -inset)
         }
         var lines: [String] = ["image \(image.width)x\(image.height)"]
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
