@@ -3314,72 +3314,97 @@ private extension GrayBuffer {
         return regions
     }
 
-    /// Sealed pockets that read as one price row. Tiles stay small enough
-    /// that a grade-window bezel still seals, and at native scale so the
-    /// window is not shrunk under the sale-glass floor. Full-frame `masks()`
-    /// is not used here (#650).
+    /// Sealed pockets that read as one price row. Tiles stay at the analysis
+    /// cap so a full-frame `masks()` is not used (#650), and at native scale
+    /// so a one-line window is not shrunk under the sale-glass floor.
     private func pricePanels(excluding primary: CGRect) -> [CGRect] {
-        let tileW = 520
-        let tileH = 240
-        let stepX = 320
-        let stepY = 140
-        let primaryArea = primary.width * primary.height
+        let tileSide = SevenSegmentOCR.digitPanelAnalysisMaxSide
+        let step = max(1, tileSide / 2)
+        let speckFloor = max(width * height, 1)
         var found: [CGRect] = []
         var y0 = 0
         while y0 < height {
-            let y1 = min(height, y0 + tileH)
+            let y1 = min(height, y0 + tileSide)
             var x0 = 0
             while x0 < width {
                 if Task.isCancelled { return found }
-                let x1 = min(width, x0 + tileW)
+                let x1 = min(width, x0 + tileSide)
                 guard x1 - x0 > 16, y1 - y0 > 16 else { break }
                 let tile = cropped(x0: x0, y0: y0, x1: x1, y1: y1)
                 let raw = tile.masks()
                 let pockets = tile.sealedPanels(
                     in: raw.dark,
-                    minimumAreaDivisor: 2000,
-                    minimumSide: 24,
+                    minimumAreaDivisor: speckFloor,
                     requireLargestGlass: false,
                     trimDarkMargin: false
                 ) + tile.sealedPanels(
                     in: raw.light,
-                    minimumAreaDivisor: 2000,
-                    minimumSide: 24,
+                    minimumAreaDivisor: speckFloor,
                     requireLargestGlass: false,
                     trimDarkMargin: false
                 )
                 for pocket in pockets {
-                    guard pocket.width > pocket.height,
-                          pocket.height >= 36, pocket.height <= 180,
-                          pocket.width >= 100, pocket.width <= 480 else { continue }
-                    let tileBounds = CGRect(
-                        x: 0, y: 0,
-                        width: CGFloat(tile.width), height: CGFloat(tile.height)
-                    )
-                    // A tight glass reads as `9849` and drops the decimal.
-                    // Forty pixels of surround is what lets the flat reader
-                    // see one price row (`9.849` on scenario 6's Regular).
-                    let padded = pocket.insetBy(dx: -40, dy: -40).intersection(tileBounds)
-                    guard padded.width > 8, padded.height > 8 else { continue }
-                    guard tile.keepAsPriceWindow(padded) else { continue }
-                    let mapped = padded.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
-                    let area = mapped.width * mapped.height
-                    // The sale crop can be the pump face (scenario 6). Drop the
-                    // sale glass and anything close to its size. Keep a much
-                    // smaller one-line window that happens to sit inside it.
-                    if Self.sealedPanelsOverlap(mapped, primary) {
-                        guard primaryArea > 0, area < primaryArea * 0.15 else { continue }
-                    }
+                    let opened = tile.includingInkRing(pocket)
+                    guard tile.keepAsPriceWindow(opened) else { continue }
+                    let mapped = opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
+                    guard !Self.sealedPanelsOverlap(mapped, primary) else { continue }
                     guard !found.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
                     found.append(mapped)
                 }
                 if x1 >= width { break }
-                x0 += stepX
+                x0 += step
             }
             if y1 >= height { break }
-            y0 += stepY
+            y0 += step
         }
         return found
+    }
+
+    /// The glass hole stops at the ink. Expand by the dark ring measured
+    /// around the hole, then by that ring again, so the strokes sit inside
+    /// the crop instead of on its edge.
+    private func includingInkRing(_ hole: CGRect) -> CGRect {
+        let ring = outwardDarkRun(hole)
+        let margin = CGFloat(ring * 2)
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+        return hole.insetBy(dx: -margin, dy: -margin).intersection(bounds)
+    }
+
+    /// Median run of pixels darker than the hole, walking out from its edges.
+    private func outwardDarkRun(_ hole: CGRect) -> Int {
+        let x0 = max(0, Int(hole.minX.rounded(.down)))
+        let y0 = max(0, Int(hole.minY.rounded(.down)))
+        let x1 = min(width - 1, max(x0, Int(hole.maxX.rounded(.up)) - 1))
+        let y1 = min(height - 1, max(y0, Int(hole.maxY.rounded(.up)) - 1))
+        guard x1 > x0, y1 > y0 else { return 1 }
+        let glass = rectMean(minX: x0, minY: y0, maxX: x1, maxY: y1)
+        let dark = glass * 3 / 4
+        func run(x: Int, y: Int, dx: Int, dy: Int) -> Int {
+            var count = 0
+            var cx = x + dx
+            var cy = y + dy
+            while cx >= 0, cy >= 0, cx < width, cy < height {
+                if Int(pixels[cy * width + cx]) >= dark { break }
+                count += 1
+                cx += dx
+                cy += dy
+            }
+            return count
+        }
+        let xs = [x0, (x0 + x1) / 2, x1]
+        let ys = [y0, (y0 + y1) / 2, y1]
+        var samples: [Int] = []
+        for x in xs {
+            samples.append(run(x: x, y: y0, dx: 0, dy: -1))
+            samples.append(run(x: x, y: y1, dx: 0, dy: 1))
+        }
+        for y in ys {
+            samples.append(run(x: x0, y: y, dx: -1, dy: 0))
+            samples.append(run(x: x1, y: y, dx: 1, dy: 0))
+        }
+        let positive = samples.filter { $0 > 0 }.sorted()
+        guard !positive.isEmpty else { return 1 }
+        return max(1, positive[positive.count / 2])
     }
 
     /// One row of three to five digits. An empty flat read is not a price:
@@ -3629,7 +3654,7 @@ private extension GrayBuffer {
                     : bounds
                 let pad = trimDarkMargin
                     ? max(12, min(opened.maxX - opened.minX + 1, opened.maxY - opened.minY + 1) / 16)
-                    : 8
+                    : 0
                 let x0 = max(0, opened.minX - pad)
                 let y0 = max(0, opened.minY - pad)
                 let x1 = min(width - 1, opened.maxX + pad)
