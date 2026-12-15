@@ -82,7 +82,7 @@ public struct OCROverlayView: View {
             }
             
             let i18n = InternationalizationService()
-            Text(i18n.localizedString(for: "SixLayerFramework.ocr.disambiguation.confidence", arguments: [String(Int(result.confidence * 100))]))
+            Text(i18n.localizedString(for: "SixLayerFramework.ocr.disambiguation.confidence", arguments: [platformWholeNumberText(Double(result.confidence) * 100)]))
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .automaticCompliance(named: "ConfidenceScore")

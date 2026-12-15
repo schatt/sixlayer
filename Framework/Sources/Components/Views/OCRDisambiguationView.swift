@@ -42,7 +42,7 @@ public struct OCRDisambiguationView: View {
                                 .font(.body)
                                 .bold()
                             
-                            Text(i18n.localizedString(for: "SixLayerFramework.ocr.disambiguation.confidence", arguments: [String(Int(candidate.confidence * 100))]))
+                            Text(i18n.localizedString(for: "SixLayerFramework.ocr.disambiguation.confidence", arguments: [platformWholeNumberText(Double(candidate.confidence) * 100)]))
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             

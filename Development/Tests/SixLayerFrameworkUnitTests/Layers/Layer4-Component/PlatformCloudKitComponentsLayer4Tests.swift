@@ -97,6 +97,21 @@ final class PlatformCloudKitComponentsLayer4Tests {
         BaseTestClass.expectViewSubjectTypeContains(view, rootViewName: "Button<Label<Text, Image>>")
     }
     
+    // MARK: - Non-finite progress (#726)
+
+    @Test func testPlatformCloudKitProgress_nonFiniteProgressDoesNotTrap() {
+        _ = platformCloudKitProgress_L4(progress: .nan)
+        _ = platformCloudKitProgress_L4(progress: .infinity)
+    }
+
+    @Test func testPlatformCloudKitServiceStatus_nonFiniteSyncProgressDoesNotTrap() {
+        let delegate = TestCloudKitDelegate()
+        let service = CloudKitService(delegate: delegate)
+        service.syncStatus = .syncing
+        service.syncProgress = .nan
+        _ = platformCloudKitServiceStatus_L4(service: service)
+    }
+    
     // MARK: - Status Badge Tests
     
     @Test func testPlatformCloudKitStatusBadge() async {

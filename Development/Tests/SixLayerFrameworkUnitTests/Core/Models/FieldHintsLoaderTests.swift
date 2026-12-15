@@ -12,24 +12,15 @@ import Foundation
 @Suite("Field Hints Loader")
 struct FieldHintsLoaderTests {
 
-    /// Write a unique `.hints` file under Documents/Hints, run `body`, then delete the file.
+    /// Write a unique `.hints` file into a temp fixture folder, run `body`, then remove the fixture.
     private func withHintsResult<T>(
         modelName: String,
         json: [String: Any],
         _ body: (DataHintsResult) throws -> T
     ) throws -> T {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: [NSLocalizedDescriptionKey: "No documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        defer { try? fileManager.removeItem(at: testFile) }
-        return try body(FileBasedDataHintsLoader().loadHintsResult(for: uniqueModelName))
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: modelName, json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
+        return try body(HintsTestFixtures.loader(for: testFile).loadHintsResult(for: uniqueModelName))
     }
 
     // MARK: - JSON Parsing
@@ -240,5 +231,77 @@ struct FieldHintsLoaderTests {
             #expect(result.fieldHints["username"]?.expectedLength == 20)
             #expect(result.fieldHints["email"]?.displayWidth == "wide")
         }
+    }
+
+    // MARK: - Injected search directories (#714)
+
+    private func uniqueEntityName(_ prefix: String) -> String {
+        "\(prefix)_\(UUID().uuidString.prefix(8))"
+    }
+
+    /// BUSINESS PURPOSE: A library can carry its own `.hints` recipes (#714)
+    /// TESTING SCOPE: `searchDirectories` is consulted, with no bundle or Documents copy present
+    /// METHODOLOGY: Write `{folder}/{name}.hints` into an injected folder and load it by name
+    @Test func injectedSearchDirectoryResolvesHintsFile() throws {
+        let folder = try HintsTestFixtures.makeHintsFolder()
+        defer { HintsTestFixtures.removeRoot(ofHintsFolder: folder) }
+        let name = uniqueEntityName("Hints714Injected")
+        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["total"]]], named: name, in: folder)
+
+        let loader = FileBasedDataHintsLoader(searchDirectories: [folder])
+
+        #expect(loader.loadHintsResult(for: name).fieldHints["total"]?.ocrHints == ["total"])
+    }
+
+    /// BUSINESS PURPOSE: Precedence is deterministic when several library folders are supplied (#714)
+    /// TESTING SCOPE: Earlier entries in `searchDirectories` win over later ones
+    @Test func injectedSearchDirectoriesAreCheckedInOrder() throws {
+        let first = try HintsTestFixtures.makeHintsFolder()
+        let second = try HintsTestFixtures.makeHintsFolder()
+        defer {
+            HintsTestFixtures.removeRoot(ofHintsFolder: first)
+            HintsTestFixtures.removeRoot(ofHintsFolder: second)
+        }
+        let name = uniqueEntityName("Hints714Order")
+        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["first"]]], named: name, in: first)
+        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["second"]]], named: name, in: second)
+
+        let forward = FileBasedDataHintsLoader(searchDirectories: [first, second])
+        let reversed = FileBasedDataHintsLoader(searchDirectories: [second, first])
+
+        #expect(forward.loadHintsResult(for: name).fieldHints["total"]?.ocrHints == ["first"])
+        #expect(reversed.loadHintsResult(for: name).fieldHints["total"]?.ocrHints == ["second"])
+    }
+
+    /// BUSINESS PURPOSE: `hasHints` must agree with `loadHintsResult` for injected folders (#714)
+    @Test func hasHintsHonorsInjectedSearchDirectories() throws {
+        let folder = try HintsTestFixtures.makeHintsFolder()
+        defer { HintsTestFixtures.removeRoot(ofHintsFolder: folder) }
+        let name = uniqueEntityName("Hints714Has")
+        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["total"]]], named: name, in: folder)
+
+        #expect(FileBasedDataHintsLoader(searchDirectories: [folder]).hasHints(for: name) == true)
+        #expect(FileBasedDataHintsLoader().hasHints(for: name) == false)
+    }
+
+    /// BUSINESS PURPOSE: `entityName` is caller-influenced; it must not escape the search folder (#714 security note)
+    /// TESTING SCOPE: `../` in a name must not resolve a `.hints` file that sits beside `Hints/`
+    /// METHODOLOGY: Positive control proves the folder works; the traversal name must then yield nothing
+    @Test func rejectsEntityNamesThatEscapeTheSearchDirectory() throws {
+        let folder = try HintsTestFixtures.makeHintsFolder()
+        let root = folder.deletingLastPathComponent()
+        defer { HintsTestFixtures.removeRoot(ofHintsFolder: folder) }
+        let legit = uniqueEntityName("Hints714Legit")
+        let escape = uniqueEntityName("Hints714Escape")
+        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["legit"]]], named: legit, in: folder)
+        try HintsTestFixtures.writeHints(["total": ["ocrHints": ["escape"]]], named: escape, in: root)
+
+        let loader = FileBasedDataHintsLoader(searchDirectories: [folder])
+
+        // Positive control: a plain name in the injected folder resolves
+        #expect(loader.loadHintsResult(for: legit).fieldHints["total"]?.ocrHints == ["legit"])
+        // Traversal must not reach root/{escape}.hints
+        #expect(loader.loadHintsResult(for: "../\(escape)").fieldHints.isEmpty)
+        #expect(loader.hasHints(for: "../\(escape)") == false)
     }
 }

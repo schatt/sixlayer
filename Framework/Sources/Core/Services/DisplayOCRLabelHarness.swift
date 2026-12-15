@@ -158,11 +158,28 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
     }
 
     /// Applies OCR rows (top to bottom) as suggestions.
+    /// - Parameter locale: Catalog locale for the status notice. Defaults to the current locale.
     /// - Returns: a status notice, or nil when the request is stale and was discarded.
     /// - Pairing: OCR row `i` goes to the `i`-th drawn box from the top. This is only
     ///   reliable when OCR finds every drawn row, so a count mismatch is reported.
     /// - Never removes boxes or user text. Only empty rows receive suggestions.
-    public mutating func applySuggestions(_ texts: [String], requestGeneration: Int) -> String? {
+    public mutating func applySuggestions(
+        _ texts: [String],
+        requestGeneration: Int,
+        locale: Locale = .current
+    ) -> String? {
+        applySuggestions(texts, requestGeneration: requestGeneration) { key, arguments in
+            InternationalizationService(locale: locale).localizedString(for: key, arguments: arguments)
+        }
+    }
+
+    /// Fills empty rows from OCR text and returns a catalog status string (#803).
+    /// `localize` receives the catalog key and its format arguments (rows, then boxes).
+    mutating func applySuggestions(
+        _ texts: [String],
+        requestGeneration: Int,
+        localize: (_ key: String, _ arguments: [String]) -> String
+    ) -> String? {
         guard requestGeneration == generation else { return nil }
 
         let boxedIndices = rows.indices
@@ -189,11 +206,14 @@ public struct DisplayOCRLabelDraft: Equatable, Sendable {
         }
 
         if texts.isEmpty {
-            return "Decode returned no rows; boxes and text kept"
+            return localize("Decode returned no rows; boxes and text kept", [])
         }
         if texts.count != boxedIndices.count {
-            return "OCR found \(texts.count) row(s) for \(boxedIndices.count) box(es); check pairing"
+            return localize(
+                "OCR found %@ row(s) for %@ box(es); check pairing",
+                [String(texts.count), String(boxedIndices.count)]
+            )
         }
-        return "Decoded \(texts.count) row(s)"
+        return localize("Decoded %@ row(s)", [String(texts.count)])
     }
 }

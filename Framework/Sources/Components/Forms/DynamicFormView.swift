@@ -189,6 +189,7 @@ public struct DynamicFormView: View {
     let onEntityCreated: ((Any) -> Void)?
     let onError: ((Error) -> Void)?
     let entityType: Any.Type?
+    let hintsRegistry: DataHintsRegistry
 
     /// Optional binding for host to trigger batch OCR with target image field and scope (Issue #188).
     /// When the host sets this to a non-nil value, the form shows the image picker and runs batch OCR
@@ -203,14 +204,17 @@ public struct DynamicFormView: View {
     ///   - onError: Optional callback for errors (called if entity creation or save fails)
     ///   - entityType: Optional SwiftData entity type (required for SwiftData entity creation)
     ///   - batchOCRRequest: Optional binding to trigger batch OCR with target field and scope (e.g. "Scan front" / "Scan back")
+    ///   - hintsRegistry: Where hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
     public init(
         configuration: DynamicFormConfiguration,
         onSubmit: @escaping ([String: Any]) -> Void,
         onEntityCreated: ((Any) -> Void)? = nil,
         onError: ((Error) -> Void)? = nil,
         entityType: Any.Type? = nil,
-        batchOCRRequest: Binding<BatchOCRRequest?>? = nil
+        batchOCRRequest: Binding<BatchOCRRequest?>? = nil,
+        hintsRegistry: DataHintsRegistry = .standard
     ) {
+        self.hintsRegistry = hintsRegistry
         self.onSubmit = onSubmit
         self.onEntityCreated = onEntityCreated
         self.onError = onError
@@ -218,7 +222,7 @@ public struct DynamicFormView: View {
         self.batchOCRRequest = batchOCRRequest
 
         // Auto-load hints if modelName provided (Issue #71)
-        let effectiveConfiguration = configuration.applyingHints()
+        let effectiveConfiguration = configuration.applyingHints(hintsRegistry: hintsRegistry)
 
         // Store effective configuration (with hints applied if applicable)
         self.configuration = effectiveConfiguration
@@ -237,7 +241,8 @@ public struct DynamicFormView: View {
                     showImagePicker: .constant(false),
                     isProcessingOCR: .constant(false),
                     ocrError: .constant(nil),
-                    batchOCRRequest: batchOCRRequest ?? .constant(nil)
+                    batchOCRRequest: batchOCRRequest ?? .constant(nil),
+                    hintsRegistry: hintsRegistry
                 )
             },
             hosted: {
@@ -247,7 +252,8 @@ public struct DynamicFormView: View {
                     onEntityCreated: onEntityCreated,
                     onError: onError,
                     entityType: entityType,
-                    batchOCRRequest: batchOCRRequest
+                    batchOCRRequest: batchOCRRequest,
+                    hintsRegistry: hintsRegistry
                 )
             }
         )
@@ -263,6 +269,7 @@ private struct DynamicFormViewHostedState: View {
     let onError: ((Error) -> Void)?
     let entityType: Any.Type?
     var batchOCRRequest: Binding<BatchOCRRequest?>?
+    let hintsRegistry: DataHintsRegistry
 
     @Environment(\.dynamicFormState) private var injectedFormState
     @StateObject private var internalFormState: DynamicFormState
@@ -276,8 +283,10 @@ private struct DynamicFormViewHostedState: View {
         onEntityCreated: ((Any) -> Void)?,
         onError: ((Error) -> Void)?,
         entityType: Any.Type?,
-        batchOCRRequest: Binding<BatchOCRRequest?>?
+        batchOCRRequest: Binding<BatchOCRRequest?>?,
+        hintsRegistry: DataHintsRegistry
     ) {
+        self.hintsRegistry = hintsRegistry
         self.configuration = configuration
         self.onSubmit = onSubmit
         self.onEntityCreated = onEntityCreated
@@ -298,7 +307,8 @@ private struct DynamicFormViewHostedState: View {
             showImagePicker: $showImagePicker,
             isProcessingOCR: $isProcessingOCR,
             ocrError: $ocrError,
-            batchOCRRequest: batchOCRRequest ?? .constant(nil)
+            batchOCRRequest: batchOCRRequest ?? .constant(nil),
+            hintsRegistry: hintsRegistry
         )
     }
 }
@@ -318,6 +328,8 @@ struct DynamicFormViewInner: View {
     @Binding var isProcessingOCR: Bool
     @Binding var ocrError: String?
     @Binding var batchOCRRequest: BatchOCRRequest?
+    /// Where entity-creation hints are read (#719).
+    var hintsRegistry: DataHintsRegistry = .standard
 
     /// Pending target/scope for the current batch OCR run (set when host triggers via batchOCRRequest or nil for single button).
     @State private var pendingBatchOCRTarget: BatchOCRRequest?
@@ -656,8 +668,7 @@ struct DynamicFormViewInner: View {
         let context = managedObjectContext
         
         // Load hints to get type information (for filtering hidden fields)
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: entityName)
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: entityName)
         let fieldHints = hintsResult.fieldHints
         
         // Use shared utility (now throws on error)
@@ -679,8 +690,7 @@ struct DynamicFormViewInner: View {
         let context = try SwiftDataContextAccess.requireInstalledContext(in: environment)
         
         // Load hints to get type information (for filtering hidden fields)
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: configuration.modelName ?? "")
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: configuration.modelName ?? "")
         let fieldHints = hintsResult.fieldHints
         
         // Use shared utility (now throws on error)
@@ -1137,7 +1147,7 @@ public struct FormProgressIndicator: View {
         .background(Color.gray.opacity(0.1))
         .cornerRadius(8)
         .automaticCompliance(named: "FormProgressIndicator")
-        .accessibilityLabel("Form progress: \(Int(progress.percentage * 100)) percent complete, \(progress.completed) of \(progress.total) required fields filled")
+        .accessibilityLabel("Form progress: \(platformWholeNumberText(progress.percentage * 100)) percent complete, \(progress.completed) of \(progress.total) required fields filled")
         .accessibilityValue("\(progress.completed) of \(progress.total) fields completed")
     }
 }

@@ -129,6 +129,11 @@ func runVisionRequest<T>(
 
 // MARK: - OCR Service Implementation
 
+/// Vision read substituted for `VNRecognizeTextRequest` while testing structured extraction (#800).
+protocol StructuredVisionReading: Sendable {
+    func read(context: OCRContext) async throws -> (result: OCRResult, recognizedLineTexts: [String])
+}
+
 /// Main OCR service implementation
 public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     
@@ -144,13 +149,22 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     
     // MARK: - Initialization
     
-    public init() {}
+    /// Hints source for `.hints`-driven extraction (#714). Default matches pre-injection behavior.
+    private let hintsLoader: DataHintsLoader
+
+    public init(hintsLoader: DataHintsLoader = FileBasedDataHintsLoader.standard) {
+        self.hintsLoader = hintsLoader
+    }
 
     /// Counts `VNRecognizeTextRequest` values created by this instance.
     private(set) var visionTextRecognitionRequestCount = 0
 
     /// Reverse-geocode for optional capture-region guidance (#631). Tests inject a Fixed resolver.
     var captureRegionResolver: OCRCaptureRegionResolving = CLGeocoderOCRCaptureRegionResolver()
+
+    /// When set, Vision structured extraction uses this read instead of `VNRecognizeTextRequest`.
+    /// Production leaves it nil. Tests use it to observe ``processStructuredExtraction`` (#800).
+    var structuredVisionReader: (any StructuredVisionReading)?
 
     /// Optional EXIF GPS → capture region via `image.exif.gpsLocation` (#631). Never required.
     func contextEnrichedFromCaptureGPS(
@@ -173,17 +187,21 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         context: OCRContext,
         strategy: OCRStrategy
     ) async throws -> OCRResult {
+        if strategy.processingMode == .step {
+            return try await processStepSequence(image, context: context)
+        }
         if strategy.processingMode == .ssocr {
             guard let cgImage = getCGImage(from: image) else {
                 throw OCRError.invalidImage
             }
             // Localize the digit panel so production full/resized pump frames
             // can feed .ssocr without a hand-tuned crop (#596).
-            return SevenSegmentOCR.decode(
+            return await SevenSegmentOCR.decode(
                 cgImage: cgImage,
                 deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
                 localizeDigitPanel: true,
-                panelLocator: context.panelLocator
+                concurrencyLimit: context.concurrencyLimit,
+                attemptDetail: context.attemptDetail
             )
         }
         return try await performVisionOCRIfAvailable(
@@ -200,36 +218,39 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     ) async throws -> OCRResult {
         // Optional EXIF GPS → capture region for decimal locale (#631). Never required.
         let context = await contextEnrichedFromCaptureGPS(context, image: image)
+        if context.processingMode == .step {
+            return try await processStepSequence(image, context: context)
+        }
         if context.processingMode == .ssocr {
             return try await processSevenSegmentStructured(image, context: context)
         }
-        let structuredStrategy = OCRStrategy(
-            supportedTextTypes: context.visionStrategySupportedTextTypes,
-            supportedLanguages: [context.language],
-            processingMode: context.processingMode
-        )
-        let visionOutcome = try await performVisionOCRIfAvailable(
-            image: image,
-            context: context,
-            strategy: structuredStrategy
-        )
+        let visionOutcome: (result: OCRResult, recognizedLineTexts: [String])
+        if let structuredVisionReader {
+            visionOutcome = try await structuredVisionReader.read(context: context)
+        } else {
+            let structuredStrategy = OCRStrategy(
+                supportedTextTypes: context.visionStrategySupportedTextTypes,
+                supportedLanguages: [context.language],
+                processingMode: context.processingMode
+            )
+            visionOutcome = try await performVisionOCRIfAvailable(
+                image: image,
+                context: context,
+                strategy: structuredStrategy
+            )
+        }
         let baseResult = visionOutcome.result
         let recognitionLines = recognitionLines(
             texts: visionOutcome.recognizedLineTexts,
             boundingBoxes: baseResult.boundingBoxes
         )
-        let pipeline = applyStructuredExtraction(
+        let pipeline = structuredExtractionOutcome(
             from: baseResult,
             context: context,
             recognitionLines: recognitionLines
         )
-        let structuredData = pipeline.structuredData
-        let adjustedFields = pipeline.adjustedFields
-        let extractionConfidence = pipeline.extractionConfidence
-        let missingFields = pipeline.missingRequiredFields
-        
         let structuredValues = Set(
-            structuredData.values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            pipeline.structuredData.values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         )
         let uncategorized = OCRUncategorizedExtractionBuilder.build(
             recognizedLines: visionOutcome.recognizedLineTexts,
@@ -243,11 +264,49 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             textTypes: baseResult.textTypes,
             processingTime: baseResult.processingTime,
             language: baseResult.language,
-            structuredData: structuredData,
-            extractionConfidence: extractionConfidence,
-            missingRequiredFields: missingFields,
-            adjustedFields: adjustedFields,
-            uncategorizedExtractions: uncategorized
+            structuredData: pipeline.structuredData,
+            extractionConfidence: pipeline.extractionConfidence,
+            missingRequiredFields: pipeline.missingRequiredFields,
+            adjustedFields: pipeline.adjustedFields,
+            uncategorizedExtractions: uncategorized,
+            recognizedTexts: baseResult.recognizedTexts,
+            chosenPanelRect: baseResult.chosenPanelRect,
+            deskewDegrees: baseResult.deskewDegrees,
+            fieldSegments: pipeline.fieldSegments,
+            outcome: baseResult.outcome,
+            attempts: baseResult.attempts,
+            stepArtifacts: baseResult.stepArtifacts,
+            stepSlotProvenance: baseResult.stepSlotProvenance
+        )
+    }
+
+    private func processStepSequence(
+        _ image: PlatformImage,
+        context: OCRContext
+    ) async throws -> OCRResult {
+        guard let sequence = context.stepSequence else {
+            throw CoreMLStepSequenceError.missingSequence
+        }
+        guard let cgImage = getCGImage(from: image) else {
+            throw OCRError.invalidImage
+        }
+        return try await sequence.execute(
+            image: cgImage,
+            fillFromMode: { [self] mode, _ in
+                guard mode != .step else {
+                    throw CoreMLStepSequenceError.invalidFillMode
+                }
+                return try await processImage(
+                    image,
+                    context: context,
+                    strategy: OCRStrategy(
+                        supportedTextTypes: context.visionStrategySupportedTextTypes,
+                        supportedLanguages: [context.language],
+                        processingMode: mode
+                    )
+                )
+            },
+            attemptDetail: context.attemptDetail
         )
     }
 
@@ -258,11 +317,12 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         guard let cgImage = getCGImage(from: image) else {
             throw OCRError.invalidImage
         }
-        let decoded = SevenSegmentOCR.decode(
+        let decoded = await SevenSegmentOCR.decode(
             cgImage: cgImage,
             deskewMaximumDegrees: context.segmentDeskewMaximumDegrees,
             localizeDigitPanel: true,
-            panelLocator: context.panelLocator
+            concurrencyLimit: context.concurrencyLimit,
+            attemptDetail: context.attemptDetail
         )
         var labels = context.suppliedLabelFragments
         if labels.isEmpty {
@@ -277,9 +337,12 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             textTypes: decoded.textTypes,
             language: context.language,
             recognizedTexts: merged,
-            chosenPanelRect: decoded.chosenPanelRect
+            chosenPanelRect: decoded.chosenPanelRect,
+            deskewDegrees: decoded.deskewDegrees,
+            outcome: decoded.outcome,
+            attempts: decoded.attempts
         )
-        let pipeline = applyStructuredExtraction(
+        let pipeline = structuredExtractionOutcome(
             from: base,
             context: context,
             recognitionLines: merged
@@ -305,7 +368,11 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             adjustedFields: pipeline.adjustedFields,
             uncategorizedExtractions: uncategorized,
             recognizedTexts: merged,
-            chosenPanelRect: decoded.chosenPanelRect
+            chosenPanelRect: decoded.chosenPanelRect,
+            deskewDegrees: decoded.deskewDegrees,
+            fieldSegments: pipeline.fieldSegments,
+            outcome: decoded.outcome,
+            attempts: decoded.attempts
         )
     }
     
@@ -333,6 +400,15 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     
     // MARK: - Structured Extraction
     
+    /// Pipeline result plus the segment each hints field was bound to (#720).
+    internal struct StructuredExtractionOutcome {
+        let structuredData: [String: String]
+        let adjustedFields: [String: String]
+        let extractionConfidence: Float
+        let missingRequiredFields: [String]
+        let fieldSegments: [String: OCRFieldSegment]
+    }
+
     /// Applies hints-based structured extraction to existing OCR text (unit tests and pipeline reuse).
     internal func applyStructuredExtraction(
         from baseResult: OCRResult,
@@ -344,16 +420,33 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         extractionConfidence: Float,
         missingRequiredFields: [String]
     ) {
-        var structuredData = extractStructuredData(
+        let outcome = structuredExtractionOutcome(
             from: baseResult,
             context: context,
             recognitionLines: recognitionLines
         )
+        return (outcome.structuredData, outcome.adjustedFields, outcome.extractionConfidence, outcome.missingRequiredFields)
+    }
+
+    /// Full structured extraction outcome, including segment boxes for bound fields (#720).
+    internal func structuredExtractionOutcome(
+        from baseResult: OCRResult,
+        context: OCRContext,
+        recognitionLines: [OCRRecognitionLine]? = nil
+    ) -> StructuredExtractionOutcome {
+        let extracted = extractStructuredData(
+            from: baseResult,
+            context: context,
+            recognitionLines: recognitionLines
+        )
+        var structuredData = extracted.data
+        var fieldSegments = extracted.segments
         var adjustedFields: [String: String] = [:]
         
         let (correctedData, decimalAdjustments) = correctDecimalPlacement(in: structuredData, context: context)
         structuredData = correctedData
         adjustedFields.merge(decimalAdjustments) { _, new in new }
+        applyAdjustmentDiscount(to: &fieldSegments, adjustedFieldIds: decimalAdjustments.keys)
         
         let (validatedData, rangeWarnings) = validateFieldRanges(in: structuredData, context: context)
         structuredData = validatedData
@@ -362,7 +455,12 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         }
         
         if context.extractionMode == .automatic || context.extractionMode == .hybrid {
-            let (calculatedData, calculatedAdjustments) = applyCalculationGroups(to: structuredData, context: context)
+            let (calculatedData, calculatedAdjustments) = applyCalculationGroups(
+                to: structuredData,
+                context: context,
+                fieldSegments: &fieldSegments,
+                fallbackConfidence: baseResult.confidence
+            )
             structuredData = calculatedData
             adjustedFields.merge(calculatedAdjustments) { _, new in new }
         }
@@ -372,7 +470,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             extractionConfidence = min(extractionConfidence, 0.5)
         }
         let missingFields = findMissingRequiredFields(structuredData, context: context)
-        return (structuredData, adjustedFields, extractionConfidence, missingFields)
+        return StructuredExtractionOutcome(
+            structuredData: structuredData,
+            adjustedFields: adjustedFields,
+            extractionConfidence: extractionConfidence,
+            missingRequiredFields: missingFields,
+            fieldSegments: fieldSegments
+        )
     }
     
     private func recognitionLines(texts: [String], boundingBoxes: [CGRect]) -> [OCRRecognitionLine]? {
@@ -386,16 +490,18 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         from result: OCRResult,
         context: OCRContext,
         recognitionLines: [OCRRecognitionLine]? = nil
-    ) -> [String: String] {
+    ) -> (data: [String: String], segments: [String: OCRFieldSegment]) {
         let patterns = getPatterns(for: context)
         if let recognitionLines, recognitionLines.contains(where: { $0.role == .segment }) {
-            return OCRSegmentLabelBinding.assign(fragments: recognitionLines, patterns: patterns)
+            let segments = OCRSegmentLabelBinding.assignSegments(fragments: recognitionLines, patterns: patterns)
+            return (segments.mapValues(\.text), segments)
         }
-        return OCRLabelAnchoredExtraction.extract(
+        let data = OCRLabelAnchoredExtraction.extract(
             from: result.extractedText,
             patterns: patterns,
             recognitionLines: recognitionLines
         )
+        return (data, [:])
     }
     
     private func getPatterns(for context: OCRContext) -> [String: String] {
@@ -440,8 +546,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             return [:] // No hints file loading - developer doesn't need/want hints
         }
         
-        let loader = FileBasedDataHintsLoader()
-        let hintsResult = loader.loadHintsResult(for: entityName, locale: OCRDecimalLocale.resolve(context: context))
+        let hintsResult = hintsLoader.loadHintsResult(for: entityName, locale: OCRDecimalLocale.resolve(context: context))
         
         var patterns: [String: String] = [:]
         
@@ -506,8 +611,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         var hintsCalculationGroups: [String: [CalculationGroup]] = [:]
         var hintsFractionDigits: [String: Int] = [:]
         if let entityName = context.entityName {
-            let loader = FileBasedDataHintsLoader()
-            let hintsResult = loader.loadHintsResult(for: entityName, locale: locale)
+            let hintsResult = hintsLoader.loadHintsResult(for: entityName, locale: locale)
             for (fieldId, fieldHints) in hintsResult.fieldHints {
                 if let range = fieldHints.expectedRange {
                     hintsRanges[fieldId] = range
@@ -848,8 +952,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         // Get hints file ranges if entityName is provided
         var hintsRanges: [String: ValueRange] = [:]
         if let entityName = context.entityName {
-            let loader = FileBasedDataHintsLoader()
-            let hintsResult = loader.loadHintsResult(for: entityName, locale: locale)
+            let hintsResult = hintsLoader.loadHintsResult(for: entityName, locale: locale)
             for (fieldId, fieldHints) in hintsResult.fieldHints {
                 if let range = fieldHints.expectedRange {
                     hintsRanges[fieldId] = range
@@ -883,8 +986,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                 // Check if calculation groups confirm this value (makes it less questionable)
                 var confirmedByCalculation = false
                 if let entityName = context.entityName {
-                    let loader = FileBasedDataHintsLoader()
-                    let hintsResult = loader.loadHintsResult(for: entityName, locale: locale)
+                    let hintsResult = hintsLoader.loadHintsResult(for: entityName, locale: locale)
                     if let fieldHints = hintsResult.fieldHints[fieldId],
                        let calculationGroups = fieldHints.calculationGroups {
                         // Try to calculate this field from related fields
@@ -934,26 +1036,16 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         return (validatedData, rangeWarnings)
     }
     
-    /// Get the expected range for a field (override first, then hints file)
-    private func getExpectedRange(for fieldId: String, context: OCRContext) -> ValueRange? {
-        // Check override first
-        if let overrideRange = context.fieldRanges?[fieldId] {
-            return overrideRange
-        }
-        
-        // Check hints file
-        guard let entityName = context.entityName else {
-            return nil
-        }
-        
-        let loader = FileBasedDataHintsLoader()
-        let hintsResult = loader.loadHintsResult(for: entityName, locale: OCRDecimalLocale.resolve(context: context))
-        return hintsResult.fieldHints[fieldId]?.expectedRange
-    }
-    
-    /// Apply calculation groups to derive missing field values
+    /// Apply calculation groups to derive missing field values.
+    /// Created fields get ``OCRFieldSegment/confidence`` = product of dependency
+    /// confidences (#756); missing segment confidences fall back to `fallbackConfidence`.
     /// Returns: (calculated data, adjustments map: fieldId -> description)
-    private func applyCalculationGroups(to structuredData: [String: String], context: OCRContext) -> ([String: String], [String: String]) {
+    private func applyCalculationGroups(
+        to structuredData: [String: String],
+        context: OCRContext,
+        fieldSegments: inout [String: OCRFieldSegment],
+        fallbackConfidence: Float
+    ) -> ([String: String], [String: String]) {
         var result = structuredData
         var adjustments: [String: String] = [:]
         
@@ -963,9 +1055,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             return (result, [:]) // No calculation groups - developer doesn't need/want hints
         }
         
-        let loader = FileBasedDataHintsLoader()
         let locale = OCRDecimalLocale.resolve(context: context)
-        let hintsResult = loader.loadHintsResult(for: entityName, locale: locale)
+        let hintsResult = hintsLoader.loadHintsResult(for: entityName, locale: locale)
         
         // Collect all calculation groups, sorted by priority
         var allGroups: [(fieldId: String, group: CalculationGroup)] = []
@@ -1011,14 +1102,54 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                     fieldValues: result,
                     locale: locale
                 ) {
-                    result[targetField] = String(calculatedValue)
+                    let text = String(calculatedValue)
+                    result[targetField] = text
                     let formula = group.formula
                     adjustments[targetField] = "Calculated from formula: \(formula) = \(String(format: "%.2f", calculatedValue))"
+                    fieldSegments[targetField] = calculatedFieldSegment(
+                        text: text,
+                        dependentFields: group.dependentFields,
+                        fieldSegments: fieldSegments,
+                        fallbackConfidence: fallbackConfidence
+                    )
                 }
             }
         }
         
         return (result, adjustments)
+    }
+
+    /// Created-field confidence = product of dependency field confidences (#756).
+    /// Uses `fallbackConfidence` when a dependency has no bound ``OCRFieldSegment``.
+    private func calculatedFieldSegment(
+        text: String,
+        dependentFields: [String],
+        fieldSegments: [String: OCRFieldSegment],
+        fallbackConfidence: Float
+    ) -> OCRFieldSegment {
+        let inputConfidences = dependentFields.map { dep in
+            fieldSegments[dep]?.confidence ?? fallbackConfidence
+        }
+        return OCRFieldSegment(
+            text: text,
+            boundingBox: .zero,
+            confidence: OCRConfidenceComposition.product(of: inputConfidences)
+        )
+    }
+
+    /// Discount bound field confidence after a value-changing adjustment (#756).
+    private func applyAdjustmentDiscount(
+        to fieldSegments: inout [String: OCRFieldSegment],
+        adjustedFieldIds: Dictionary<String, String>.Keys
+    ) {
+        for fieldId in adjustedFieldIds {
+            guard let segment = fieldSegments[fieldId] else { continue }
+            fieldSegments[fieldId] = OCRFieldSegment(
+                text: segment.text,
+                boundingBox: segment.boundingBox,
+                confidence: OCRConfidenceComposition.afterAdjustment(segment.confidence)
+            )
+        }
     }
     
     /// Evaluate a calculation group formula.
@@ -1123,7 +1254,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
         context: OCRContext,
         strategy: OCRStrategy
     ) async throws -> (result: OCRResult, recognizedLineTexts: [String]) {
-        
+        let started = ContinuousClock.now
         return try await withCheckedThrowingContinuation { continuation in
             runVisionRequest(onResume: { continuation.resume(with: $0) }) { resume in
                 self.visionTextRecognitionRequestCount += 1
@@ -1138,10 +1269,12 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
                         return
                     }
 
+                    let duration = OCRVisionAttemptLedger.timeInterval(started.duration(to: .now))
                     let outcome = self.processVisionResults(
                         observations: observations,
                         context: context,
-                        strategy: strategy
+                        strategy: strategy,
+                        duration: duration
                     )
                     resume(.success(outcome))
                 }
@@ -1161,7 +1294,7 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     ) {
         // Configure recognition level
         switch strategy.processingMode {
-        case .fast, .standard, .accurate, .neural, .ssocr:
+        case .fast, .standard, .accurate, .neural, .ssocr, .step:
             switch strategy.processingMode.serviceVisionRecognition {
             case .fast:
                 request.recognitionLevel = .fast
@@ -1187,7 +1320,8 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     private func processVisionResults(
         observations: [VNRecognizedTextObservation],
         context: OCRContext,
-        strategy: OCRStrategy
+        strategy: OCRStrategy,
+        duration: TimeInterval? = nil
     ) -> (result: OCRResult, recognizedLineTexts: [String]) {
         
         // Sort observations by position (top to bottom, left to right) for proper reading order
@@ -1260,9 +1394,13 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
             confidence: averageConfidence,
             boundingBoxes: boundingBoxes,
             textTypes: textTypes,
-            processingTime: 0.0, // Will be set by caller
+            processingTime: duration ?? 0.0,
             language: context.language,
             uncategorizedExtractions: []
+        ).attachingVisionAttempt(
+            mode: strategy.processingMode,
+            duration: duration,
+            attemptDetail: context.attemptDetail
         )
         return (result, recognizedLineTexts)
     }

@@ -3,7 +3,8 @@
 // The pump photos stay in schatt/CarManager. Do not copy them into this repo.
 // Build the framework, then compile this file against it from the repo root:
 //
-//   swiftc -O -F build/derived/Build/Products/Debug -framework SixLayerFramework \
+//   swiftc -O -parse-as-library \
+//     -F build/derived/Build/Products/Debug -framework SixLayerFramework \
 //     -o build/decode_washed_lcd Development/scripts/decode_washed_lcd.swift
 //   DYLD_FRAMEWORK_PATH=build/derived/Build/Products/Debug \
 //     build/decode_washed_lcd <photo.jpg> [x y w h]
@@ -15,6 +16,9 @@ import CoreGraphics
 import Foundation
 import SixLayerFramework
 
+@main
+enum DecodeWashedLCD {
+static func main() async {
 let args = CommandLine.arguments
 guard args.count == 2 || args.count == 6 || args.count == 7 else {
     fputs("usage: decode_washed_lcd <image> [x y w h [degrees]]\n", stderr)
@@ -94,7 +98,7 @@ guard let provider = CGDataProvider(data: data),
 }
 
 let started = Date()
-let result = SevenSegmentOCR.decode(
+let result = await SevenSegmentOCR.decode(
     cgImage: gray,
     deskewMaximumDegrees: args.count == 7 ? Double(args[6]) ?? 3 : 3
 )
@@ -107,4 +111,6 @@ print("---")
 for item in result.recognizedTexts {
     let box = item.boundingBox
     print("\(item.role) \(item.confidence) \(item.text) @\(box.minX),\(box.minY) \(box.width)x\(box.height)")
+}
+}
 }

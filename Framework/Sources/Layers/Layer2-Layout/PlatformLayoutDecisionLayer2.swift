@@ -351,7 +351,7 @@ private func cardLayoutDeviceColumnLimit(deviceType: DeviceType) -> Int {
 }
 
 private func maximumCardColumnsForWidth(_ screenWidth: CGFloat, minimumCellWidth: CGFloat = 158) -> Int {
-    max(1, Int(floor(screenWidth / minimumCellWidth)))
+    max(1, Int(saturatingTruncating: floor(Double(screenWidth / minimumCellWidth))) ?? 1)
 }
 
 /// Row height for responsive demo cards: uses viewport budget when height is finite; otherwise 120pt default.

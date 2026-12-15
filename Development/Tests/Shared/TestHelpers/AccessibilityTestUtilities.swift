@@ -1262,7 +1262,8 @@ public enum AccessibilityTestUtilities {
             expectedPattern: expectedPattern,
             platform: platform,
             componentName: componentName,
-            recordFailureIssues: false
+            recordFailureIssues: false,
+            includeSyntheticSignals: false
         )
     }
 
@@ -1980,7 +1981,8 @@ public enum AccessibilityTestUtilities {
         componentName: String,
         testHIGCompliance: Bool = true,
         exposeContentAccessibility: Bool = true,
-        recordFailureIssues: Bool = true
+        recordFailureIssues: Bool = true,
+        includeSyntheticSignals: Bool = true
     ) -> Bool {
         // Prefer task-local config when the test wrapped work in `runWithTaskLocalConfig`.
         // When @TaskLocal is unset, use the same resolution as the framework (`taskLocal ?? shared`).
@@ -2028,7 +2030,10 @@ public enum AccessibilityTestUtilities {
             allSignals.append(contentsOf: viewInspectorIdentifiers)
             if let directIdentifier { allSignals.append(directIdentifier) }
             if let inspectButtonIdentifier { allSignals.append(inspectButtonIdentifier) }
-            allSignals.append(contentsOf: syntheticAutomaticComplianceIdentifiers(view: view, config: config))
+            let syntheticAutomaticIdentifiers = includeSyntheticSignals
+                ? syntheticAutomaticComplianceIdentifiers(view: view, config: config)
+                : []
+            allSignals.append(contentsOf: syntheticAutomaticIdentifiers)
             var seenSignals = Set<String>()
             let uniqueSignals = allSignals.filter { seenSignals.insert($0).inserted }
             
@@ -2045,7 +2050,8 @@ public enum AccessibilityTestUtilities {
                 return true
             }
 
-            if syntheticModifierIdentifiers(
+            if includeSyntheticSignals,
+               syntheticModifierIdentifiers(
                 view: view,
                 config: config,
                 expectedPattern: expectedPattern,
@@ -2053,11 +2059,6 @@ public enum AccessibilityTestUtilities {
             )
                 .contains(where: { matchesExpectedPattern($0, expectedPattern: expectedPattern) }) {
                 // Swift Testing treats recorded issues as failures (#271) — pass without Issue.record.
-                return true
-            }
-
-            if syntheticAutomaticComplianceIdentifiers(view: view, config: config)
-                .contains(where: { matchesExpectedPattern($0, expectedPattern: expectedPattern) }) {
                 return true
             }
 

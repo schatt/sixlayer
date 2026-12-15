@@ -583,11 +583,24 @@ YourApp/
 
 ### Where Hints Are Stored
 
-1. **App Bundle** (primary): `Hints/User.hints`
-2. **Documents Directory** (runtime): `~/Documents/Hints/User.hints`
-3. **Root Level** (backward compat): `User.hints`
+1. **Injected folders** (opt-in): each URL in `FileBasedDataHintsLoader(searchDirectories:)`, searched first, in order
+2. **App Bundle** (default): `Hints/User.hints`
+3. **Root Level** (backward compat): `User.hints` in the bundle
 
 6Layer checks in this order and uses the first file found.
+
+The user's Documents folder is **not** searched by default. An app that keeps hints there passes that
+folder in `searchDirectories` and gives the registry to the views that should use it:
+
+```swift
+let documentsHints = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("Hints", isDirectory: true)
+let registry = DataHintsRegistry(
+    loader: FileBasedDataHintsLoader(searchDirectories: [documentsHints]),
+    cachePolicy: .inMemory
+)
+IntelligentFormView.generateForm(for: User.self, hintsRegistry: registry)
+```
 
 ---
 
@@ -595,30 +608,32 @@ YourApp/
 
 ### How Caching Works
 
+Hints are read through a `DataHintsRegistry`. Its `cachePolicy` decides whether results are kept:
+
+- `.inMemory` (the default for `DataHintsRegistry.standard`): the first non-empty read per model is cached
+  in that registry instance; later reads return it.
+- `.none` (the default for `DataHintsRegistry(loader:)`): every read goes to disk, so edits to a `.hints`
+  file are visible immediately. Tests use this.
+
+Caches belong to a registry instance; there is no process-wide cache.
+
 ```swift
-// First call: loads from file
-let hints1 = loadHintsFromFile(for: "User")  
-
-// Second call: returns cached
-let hints2 = loadHintsFromFile(for: "User")  
-
-// hints1 === hints2 (same reference)
+let registry = DataHintsRegistry(loader: FileBasedDataHintsLoader.standard, cachePolicy: .inMemory)
+let first = registry.loadHintsResultSynchronously(for: "User")   // reads the file
+let second = registry.loadHintsResultSynchronously(for: "User")  // served from the registry's cache
 ```
 
 ### Performance Characteristics
 
-- **Load Time**: File I/O only on first access
-- **Memory**: Cached for lifetime of app
-- **Scalability**: Performance doesn't degrade with more hints
-- **Thread Safety**: Cached on MainActor
+- **Load Time**: with `.inMemory`, file I/O only on first access per registry
+- **Memory**: bounded by the number of distinct models read through that registry
+- **Thread Safety**: registries are `Sendable`; the cache lock guards only the dictionary and is never held during file I/O
 
 ### Cache Management
 
-Cache is managed automatically. To clear (if needed):
-
 ```swift
-// In a real implementation, would provide API for this
-hintsCache.clearCache(for: "User")
+await registry.clearCache(for: "User")
+await registry.clearAllCache()
 ```
 
 ---
@@ -631,7 +646,7 @@ hintsCache.clearCache(for: "User")
 # All field hints tests
 swift test --filter FieldDisplayHintsTests
 swift test --filter FieldHintsLoaderTests
-swift test --filter FieldHintsDRYTests
+swift test --filter HintsCachePolicyTests
 swift test --filter FieldHintsIntegrationTests
 
 # All at once
@@ -642,7 +657,7 @@ swift test --filter FieldHints
 
 ✅ Basic functionality  
 ✅ Hints loading from files  
-✅ Caching behavior  
+✅ Caching behavior (`HintsCachePolicyTests`; `.inMemory` vs `.none`)  
 ✅ Multiple models  
 ✅ Hints merging  
 ✅ Integration workflow  

@@ -1166,22 +1166,17 @@ public struct DynamicStepperField: View {
     static func resolvedRange(for field: DynamicFormField) -> ClosedRange<Double> {
         if let expectedRange = field.displayHints?.expectedRange,
            expectedRange.min.isFinite, expectedRange.max.isFinite {
-            return orderedRange(expectedRange.min, expectedRange.max)
+            return .ordered(expectedRange.min, expectedRange.max)
         }
         let lower = finiteBound(field.metadata?["min"], default: 0.0)
         let upper = finiteBound(field.metadata?["max"], default: 100.0)
-        return orderedRange(lower, upper)
+        return .ordered(lower, upper)
     }
 
     /// NaN and infinity are not valid stepper bounds; `Double(String)` accepts "nan"/"inf",
     /// and NaN bounds trap `ClosedRange` construction (#562).
     private static func finiteBound(_ text: String?, default fallback: Double) -> Double {
-        guard let text, let value = Double(text), value.isFinite else { return fallback }
-        return value
-    }
-
-    private static func orderedRange(_ a: Double, _ b: Double) -> ClosedRange<Double> {
-        Swift.min(a, b)...Swift.max(a, b)
+        Double.finite(parsing: text) ?? fallback
     }
 
     private var step: Double {
@@ -1792,10 +1787,22 @@ public struct DynamicRangeField: View {
         self.formState = formState
     }
 
+    /// The slider's value (0...100). Non-finite or unparsable text is 0, and finite values are
+    /// clamped to the slider's range, so the value is always safe to display or convert (#710).
+    static func sliderValue(stored: String?, defaultValue: String?) -> Double {
+        guard let parsed = Double.finite(parsing: stored ?? defaultValue) else { return 0 }
+        return Swift.min(Swift.max(parsed, 0), 100)
+    }
+
+    /// Accessibility value for the slider; shares the whole-number rule with the gauge (#710).
+    static func accessibilityValue(for value: Double) -> String {
+        "\(platformWholeNumberText(value)) percent"
+    }
+
     public var body: some View {
         platformVStackContainer(alignment: .leading) {
             let sliderValue = Binding(
-                get: { Double((formState.getValue(for: field.id) as String?) ?? field.defaultValue ?? "0") ?? 0 },
+                get: { Self.sliderValue(stored: formState.getValue(for: field.id) as String?, defaultValue: field.defaultValue) },
                 set: { formState.setValue(String($0), for: field.id) }
             )
             #if os(tvOS)
@@ -1804,13 +1811,13 @@ public struct DynamicRangeField: View {
                 .progressViewStyle(.linear)
                 .automaticCompliance(
                     identifierElementType: "Slider",
-                    accessibilityValue: "\(Int(sliderValue.wrappedValue)) percent"
+                    accessibilityValue: Self.accessibilityValue(for: sliderValue.wrappedValue)
                 )
             #else
             Slider(value: sliderValue, in: 0...100)
                 .automaticCompliance(
                     identifierElementType: "Slider",
-                    accessibilityValue: "\(Int(sliderValue.wrappedValue)) percent"  // Issue #165: Current value with range context
+                    accessibilityValue: Self.accessibilityValue(for: sliderValue.wrappedValue)  // Issue #165: Current value with range context
                 )
             #endif
         }
@@ -2340,16 +2347,14 @@ public struct DynamicGaugeField: View {
         return 0.0
     }
     
-    /// Get the range from metadata or default to 0...100
-    private var range: ClosedRange<Double> {
-        let min = Double(field.metadata?["min"] ?? "0") ?? 0.0
-        let max = Double(field.metadata?["max"] ?? "100") ?? 100.0
-        
-        // Ensure valid range
-        if min > max {
-            return 0.0...100.0
+    /// Resolves the gauge range, value, and label text (#710). Bounds come from the `min` /
+    /// `max` metadata; a missing, unparsable, or non-finite bound falls back to 0 / 100
+    /// (`.nan` means "no bound" to ``PlatformGaugeDisplay``), and inverted bounds are ordered.
+    static func display(for field: DynamicFormField, value: Double) -> PlatformGaugeDisplay {
+        func bound(_ key: String) -> Double {
+            field.metadata?[key].flatMap { Double($0) } ?? .nan
         }
-        return min...max
+        return PlatformGaugeDisplay(value: value, min: bound("min"), max: bound("max"))
     }
     
     /// Get gauge style from metadata or default to linear
@@ -2363,47 +2368,48 @@ public struct DynamicGaugeField: View {
     }
     
     public var body: some View {
+        let display = Self.display(for: field, value: value)
         platformVStackContainer(alignment: .leading, spacing: 8) {
             #if !os(tvOS)
             // Package platforms require iOS 17+ / macOS 15+ — Gauge is unconditional (#340).
             if gaugeStyle == "circular" {
-                Gauge(value: value, in: range) {
+                Gauge(value: display.value, in: display.range) {
                     // Optional gauge label
                     if let label = gaugeLabel {
                         Text(label)
                     }
                 } currentValueLabel: {
-                    Text("\(Int(value))")
+                    Text(display.valueText)
                 } minimumValueLabel: {
-                    Text("\(Int(range.lowerBound))")
+                    Text(display.minText)
                 } maximumValueLabel: {
-                    Text("\(Int(range.upperBound))")
+                    Text(display.maxText)
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
                 .automaticCompliance(named: "Gauge")
             } else {
-                Gauge(value: value, in: range) {
+                Gauge(value: display.value, in: display.range) {
                     // Optional gauge label
                     if let label = gaugeLabel {
                         Text(label)
                     }
                 } currentValueLabel: {
-                    Text("\(Int(value))")
+                    Text(display.valueText)
                 } minimumValueLabel: {
-                    Text("\(Int(range.lowerBound))")
+                    Text(display.minText)
                 } maximumValueLabel: {
-                    Text("\(Int(range.upperBound))")
+                    Text(display.maxText)
                 }
                 .gaugeStyle(.linearCapacity)
                 .automaticCompliance(named: "Gauge")
             }
             #else
             // tvOS: Gauge is unavailable; use ProgressView fallback unconditionally.
-            ProgressView(value: value, total: range.upperBound)
+            ProgressView(value: display.value, total: display.range.upperBound)
                 .progressViewStyle(.linear)
                 .automaticCompliance(named: "ProgressView")
 
-            Text("\(Int(value)) / \(Int(range.upperBound))")
+            Text("\(display.valueText) / \(display.maxText)")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .automaticCompliance(named: "GaugeValueLabel")

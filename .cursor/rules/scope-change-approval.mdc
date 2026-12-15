@@ -1,0 +1,35 @@
+---
+description: Scope changes need clear call-out and explicit user approval; narrowing must track the deferred remainder.
+alwaysApply: true
+---
+
+# Scope Change Approval
+
+**Precedence:** standing user instruction.
+
+## Intent
+
+Agents must not silently rewrite acceptance to match what they shipped. Scope changes are operator decisions.
+
+## Rule
+
+1. **Call out the change.** Before narrowing, expanding, dropping, or reinterpreting acceptance (issue body, checkboxes, “Done” bar, Final Record), state in chat **and** on the issue:
+   - what the **current** accepted scope is (quote or paraphrase),
+   - what you propose to change,
+   - why,
+   - what remains unfinished if the change is accepted.
+2. **Wait for clear approval.** Do **not** rewrite acceptance, mark milestones done by redefinition, or close the issue until the user explicitly approves the new scope. A green slice note, a body edit, or “not this slice” in a TDD comment is **not** approval.
+3. **Narrowing requires a remainder ticket.** If approved scope is smaller than the prior acceptance, the deferred portion of that acceptance must be tracked **before** the parent can close:
+   - prefer **in scope** (same issue / same `wip/`) or a **child** that keeps the parent open when the remainder is still required for the original product claim;
+   - if the user chooses to defer and close the parent, open an **own follow-up issue** that states the deferred acceptance, link it from the parent, and name the leftover bucket per [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc).
+4. **Forbidden:** interpreting “and/or”, “optional later”, or milestone ordering as license to drop a half and close without steps 1–3. Closing with the unfinished half only listed under Final Record “Out” is not enough.
+
+## Example (anti-pattern → required)
+
+- **Bad (#609-class):** Phase C said “panel localizer and/or digit classifier”; agent ships panel only, rewrites the body to “shipped: panel localizer”, puts digit classifier under “Out”, closes. No ask, no remainder issue.
+- **Good:** Stop; propose “ship panel localizer now; defer digit classifier / full CoreML OCR”; wait for approval; if deferring, open a follow-up (or keep parent open via child) that carries the deferred acceptance, then close only if the leftover gates allow.
+
+## Related
+
+- Leftover buckets / close gates: [github-issue-workflow.mdc](mdc:.cursor/rules/github-issue-workflow.mdc)
+- Observed defects while working: [no-silent-known-bugs.mdc](mdc:.cursor/rules/no-silent-known-bugs.mdc)

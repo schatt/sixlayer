@@ -25,6 +25,8 @@ struct DisplayOCRLabelHarnessL1Smoke609Tests {
         }
     }
 
+    /// `DisplayOCRLabelDocument` conforms to `FileDocument`, which exists on iOS, macOS, and visionOS only (#804).
+    #if !os(tvOS) && !os(watchOS)
     @Test func labelDocumentPreservesPackageForJSONExport() throws {
         let package = DisplayOCRLabelPackage(
             imagePNGData: Data([1, 2, 3]),
@@ -37,4 +39,5 @@ struct DisplayOCRLabelHarnessL1Smoke609Tests {
         #expect(decoded == package)
         #expect(DisplayOCRLabelDocument.placeholder.package.rows.isEmpty)
     }
+    #endif
 }

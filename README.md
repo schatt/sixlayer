@@ -27,7 +27,7 @@ Navigate to the `Framework/` directory and use it as a Swift Package:
 ```swift
 // In your Package.swift
 dependencies: [
-    .package(url: "https://github.com/schatt/sixlayer.git", from: "8.8.2")
+    .package(url: "https://github.com/schatt/sixlayer.git", from: "9.0.0")
 ]
 ```
 
@@ -41,9 +41,12 @@ dependencies: [
 
 The framework is distributed as a Swift Package from the `Framework/` directory. This ensures that only the essential framework code is included when other projects consume it.
 
-## 🆕 Latest Release: v8.8.2
+## 🆕 Latest Release: v9.0.0
 
-### **Patch release**
+### **Major release**
+🎯 **Major**: `OCRProcessingMode.step` with client-owned `CoreMLStepSequence` (#773); `OCRContext.panelLocator` removed (#799); OCR attempt ledger (#756, #771); `digitPanelRegions` for a one-line price beside the sale panel (#708). See [RELEASE_v9.0.0.md](Development/RELEASE_v9.0.0.md).
+
+### **Previous Release: v8.8.2 - Patch release**
 🔧 **Patch**: DynamicStepperField range and display fixes (#562); form-draft docs (#683); Display OCR training/lab code moved to `display-ocr-lab` (#706). See [RELEASE_v8.8.2.md](Development/RELEASE_v8.8.2.md).
 
 ### **Previous Release: v8.8.1 - Patch release**
@@ -349,9 +352,9 @@ These guides contain critical information about the Layer 1 Semantic Intent phil
 
 ## 📋 Current Status
 
-**Version**: v8.8.2 (Patch)
-**Phase**: Patch release
-**Next**: v8.8.2
+**Version**: v9.0.0 (Major)
+**Phase**: Major release
+**Next**: v9.0.1
 
 ## 🤝 Contributing
 

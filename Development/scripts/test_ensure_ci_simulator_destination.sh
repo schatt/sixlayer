@@ -185,10 +185,24 @@ assert_eq "$got" "watchOS Simulator" "watchOS xcode platform label"
 
 assert_true "device type map has Apple TV" \
   test -n "$(ensure_ci_sim_default_device_type "tvOS")"
-assert_true "device type map has Apple Watch Series 11 (46mm)" \
-  test -n "$(ensure_ci_sim_default_device_type "watchOS")"
+got="$(ensure_ci_sim_default_name "watchOS")"
+assert_eq "$got" "Apple Watch Series 12 (46mm)" \
+  "watchOS default name is the installed Series 12 46mm"
+
+got="$(ensure_ci_sim_default_device_type "watchOS")"
+assert_eq "$got" "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-12-46mm" \
+  "watchOS default device type matches Series 12 46mm"
+
 assert_true "device type map has Apple Vision Pro" \
   test -n "$(ensure_ci_sim_default_device_type "visionOS")"
+
+got="$(ensure_ci_sim_default_name "iOS")"
+assert_eq "$got" "iPhone 18 Pro Max" \
+  "iOS default name is the installed Pro Max (not a missing prior generation)"
+
+got="$(ensure_ci_sim_default_device_type "iOS")"
+assert_eq "$got" "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max" \
+  "iOS default device type matches iPhone 18 Pro Max"
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

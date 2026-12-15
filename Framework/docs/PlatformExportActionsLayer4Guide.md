@@ -31,7 +31,6 @@ public struct ExportActionPayload: @unchecked Sendable {
 public struct ExportActionOptions: Sendable {
     public var showsShare: Bool = true
     public var showsPrint: Bool = true       // auto-disabled when not printable
-    public var showsCopyPath: Bool = false
 }
 
 public enum ExportActionResult: Equatable, Sendable {

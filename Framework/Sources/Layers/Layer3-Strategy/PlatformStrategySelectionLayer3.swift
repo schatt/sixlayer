@@ -246,7 +246,7 @@ private func calculateOptimalColumns(
     case .advanced: baseWidth = 400
     }
     
-    let columns = max(1, Int(width / baseWidth))
+    let columns = max(1, Int(saturatingTruncating: Double(width / baseWidth)) ?? 1)
     return min(columns, device == .mac ? 6 : 4)
 }
 

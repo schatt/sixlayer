@@ -110,10 +110,11 @@ public struct IntelligentFormView {
 
     static func initialDataFormHintsLookup<T>(
         dataType: T.Type,
-        initialData: T
+        initialData: T,
+        hintsRegistry: DataHintsRegistry = .standard
     ) -> InitialDataFormHintsLookup {
         let modelName = DataIntrospectionEngine.hintsModelName(for: dataType)
-        let analysis = DataIntrospectionEngine.analyze(initialData)
+        let analysis = DataIntrospectionEngine.analyze(initialData, hintsRegistry: hintsRegistry)
         return InitialDataFormHintsLookup(
             modelName: modelName,
             analysis: analysis
@@ -161,6 +162,7 @@ public struct IntelligentFormView {
     ///   - autoBind: Whether to automatically create a DataBinder (default: true, ignored for type-only forms)
     ///   - inputHandlingManager: Optional input handling manager
     ///   - selectAllOnBeginEditing: When true, text-entry fields in this form select their entire contents on begin editing. Default false (caret at end). Form-level opt-in; not a FieldDisplayHints key.
+    ///   - hintsRegistry: Where field/section hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
     ///   - customFieldView: Custom view builder for field rendering
     ///   - onSubmit: Callback when form is submitted. For type-only forms, receives a dictionary of field values.
     ///   - onCancel: Callback when form is cancelled
@@ -172,6 +174,7 @@ public struct IntelligentFormView {
         autoBind: Bool = true,
         inputHandlingManager: InputHandlingManager? = nil,
         selectAllOnBeginEditing: Bool = false,
+        hintsRegistry: DataHintsRegistry = .standard,
         @ViewBuilder customFieldView: @escaping (String, Any, FieldType) -> some View = { _, _, _ in EmptyView() },
         onSubmit: @escaping (T) -> Void = { _ in },
         onCancel: @escaping () -> Void = { }
@@ -180,14 +183,13 @@ public struct IntelligentFormView {
         if initialData == nil {
             let modelName = DataIntrospectionEngine.hintsModelName(for: dataType)
             
-            if let analysis = DataIntrospectionEngine.analyzeFromType(dataType, modelName: modelName) {
+            if let analysis = DataIntrospectionEngine.analyzeFromType(dataType, modelName: modelName, hintsRegistry: hintsRegistry) {
                 // Type-only form generation: use hints-only analysis
                 // Hints are fully declarative, so we can generate the form entirely from hints
                 let formStrategy = determineFormStrategy(analysis: analysis)
                 
                 // Load hints for the model type
-                let hintsLoader = FileBasedDataHintsLoader()
-                let hintsResult = hintsLoader.loadHintsResult(for: modelName)
+                let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: modelName)
                 let fieldHints = hintsResult.fieldHints
                 
                 // Generate form content from hints (no instance data needed)
@@ -303,7 +305,7 @@ Text(i18n.localizedString(for: "SixLayerFramework.form.title"))
         
         // initialData is non-nil here. Analyze that value, not the optional wrapper.
         let data = initialData!
-        let lookup = initialDataFormHintsLookup(dataType: dataType, initialData: data)
+        let lookup = initialDataFormHintsLookup(dataType: dataType, initialData: data, hintsRegistry: hintsRegistry)
         let analysis = lookup.analysis
         let formStrategy = determineFormStrategy(analysis: analysis)
         
@@ -319,8 +321,7 @@ Text(i18n.localizedString(for: "SixLayerFramework.form.title"))
         
         // Load hints for the model type (same resolution as analysis above)
         let modelName = lookup.modelName
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: modelName)
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: modelName)
         let fieldHints = hintsResult.fieldHints
         
         let content = withAnalysisContext(analysis) {
@@ -435,6 +436,7 @@ Text(i18n.localizedString(for: "SixLayerFramework.form.title"))
     ///   - autoBind: Whether to automatically create a DataBinder (default: true)
     ///   - inputHandlingManager: Optional input handling manager
     ///   - selectAllOnBeginEditing: When true, text-entry fields in this form select their entire contents on begin editing. Default false (caret at end). Form-level opt-in; not a FieldDisplayHints key.
+    ///   - hintsRegistry: Where field/section hints are read (#719). Defaults to ``DataHintsRegistry/standard``.
     ///   - customFieldView: Custom view builder for field rendering
     ///   - onUpdate: Callback when form is updated
     ///   - onCancel: Callback when form is cancelled
@@ -447,13 +449,14 @@ Text(i18n.localizedString(for: "SixLayerFramework.form.title"))
         autoBind: Bool = true,
         inputHandlingManager: InputHandlingManager? = nil,
         selectAllOnBeginEditing: Bool = false,
+        hintsRegistry: DataHintsRegistry = .standard,
         @ViewBuilder customFieldView: @escaping (String, Any, FieldType) -> some View = { _, _, _ in EmptyView() },
         onUpdate: @escaping (T) -> Void = { _ in },
         onCancel: @escaping () -> Void = { },
         isDraft: Bool = false,
         autoSaveInterval: TimeInterval = 30.0
     ) -> some View {
-        let analysis = DataIntrospectionEngine.analyze(data)
+        let analysis = DataIntrospectionEngine.analyze(data, hintsRegistry: hintsRegistry)
         let formStrategy = determineFormStrategy(analysis: analysis)
         
         // Auto-create dataBinder if enabled and not provided
@@ -468,8 +471,7 @@ Text(i18n.localizedString(for: "SixLayerFramework.form.title"))
         
         // Load hints for the model type
         let modelName = DataIntrospectionEngine.hintsModelName(for: type(of: data))
-        let hintsLoader = FileBasedDataHintsLoader()
-        let hintsResult = hintsLoader.loadHintsResult(for: modelName)
+        let hintsResult = hintsRegistry.loadHintsResultSynchronously(for: modelName)
         let fieldHints = hintsResult.fieldHints
         
         let content = withAnalysisContext(analysis) {

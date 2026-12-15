@@ -23,7 +23,7 @@ The release script's unit gate passed macOS (`SLF-macOS-UnitTests`) and iOS (`SL
 
 `OCRProcessingMode.ssocr` (raw value `"ssocr"`, display name "Seven-segment") decodes a panel of digits and marks. It is not a Vision recognition level, and there is no combined mode.
 
-`processImage` with `.ssocr` reads segments and does not create `VNRecognizeTextRequest`. `processStructuredExtraction` decodes the segments and, unless the caller passed `suppliedLabelFragments`, runs one Vision label pass. Vision does not supply the digit characters. If that label pass throws, the segment result is still returned. The 0.35 observation drop and `OCRResult.filtered(by:)` stay off this path.
+`processImage` with `.ssocr` reads segments and does not create `VNRecognizeTextRequest`. `processStructuredExtraction` decodes the segments and, unless the caller passed `suppliedLabelFragments`, runs one Vision label pass. Vision does not supply the digit characters. If that label pass throws, the segment result is still returned. The 0.35 observation drop stays off this path; hosts gate on `confidence` / `isValid` directly (`OCRResult.filtered(by:)` removed in #771).
 
 `OCRRecognizedText` carries `text`, a Vision-normalized `boundingBox`, `confidence`, and `role` (`.segment` or `.label`). `extractedText`, `boundingBoxes`, and `OCRResult.confidence` come from segment fragments only. Same-row segments join with two spaces. Rows join with newlines, top to bottom. A wide gap splits groups on a row. A row break is an empty vertical run at least half the shorter band. Glyphs are `0–9`, `.`, `,`, `-`, and `:`. An occupied cell that is not a unique glyph is `_`. Empty ink is not a fragment.
 

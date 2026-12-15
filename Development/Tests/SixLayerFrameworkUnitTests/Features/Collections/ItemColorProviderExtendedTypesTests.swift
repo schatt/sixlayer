@@ -16,24 +16,6 @@ import SwiftUI
 @Suite("Item Color Provider Extended Types")
 struct ItemColorProviderExtendedTypesTests {
     
-    /// Helper to write a hints file to documents directory
-    private func writeHintsFile(modelName: String, json: [String: Any]) throws -> (fileURL: URL, uniqueModelName: String) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: ["NSLocalizedDescription": "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-        let uniqueModelName = "\(modelName)_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-        let data = try JSONSerialization.data(withJSONObject: json, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-        guard fileManager.fileExists(atPath: testFile.path) else {
-            throw NSError(domain: "TestError", code: 2, userInfo: ["NSLocalizedDescription": "File was not created"])
-        }
-        return (testFile, uniqueModelName)
-    }
-    
     // MARK: - colorName Type Tests
     
     struct TestItemWithColor: Identifiable, CardDisplayable {
@@ -71,10 +53,11 @@ struct ItemColorProviderExtendedTypesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints and extracting color
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         let item = TestItemWithColor(name: "Test Item", color: "blue")
         let color = CardDisplayHelper.extractColor(from: item, hints: hints)
         
@@ -94,10 +77,11 @@ struct ItemColorProviderExtendedTypesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints with JSON-encoded color
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         // Note: This test assumes JSON decoding will be implemented
         // For now, we'll test the basic structure
         let item = TestItemWithJSONColor(name: "Test Item", colorJSON: "\"blue\"")
@@ -143,10 +127,11 @@ struct ItemColorProviderExtendedTypesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Creating PresentationHints and extracting colors for different file types
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         
         let pdfDoc = TestDocument(name: "Document.pdf", fileExtension: "pdf")
         let jpgDoc = TestDocument(name: "Image.jpg", fileExtension: "jpg")
@@ -178,10 +163,11 @@ struct ItemColorProviderExtendedTypesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
         
         // When: Using uppercase file extension
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         let doc = TestDocument(name: "Document.PDF", fileExtension: "PDF")
         let color = CardDisplayHelper.extractColor(from: doc, hints: hints)
         
@@ -211,8 +197,9 @@ struct ItemColorProviderExtendedTypesTests {
             ]
         ]
         
-        let (_, uniqueModelName) = try writeHintsFile(modelName: "TestModel", json: json)
-        let hints = await PresentationHints(modelName: uniqueModelName)
+        let (testFile, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "TestModel", json: json)
+        defer { HintsTestFixtures.cleanup(testFile) }
+        let hints = await PresentationHints(modelName: uniqueModelName, registry: DataHintsRegistry(loader: HintsTestFixtures.loader(for: testFile)))
         let item = TestItemWithColor(name: "Test", color: "blue")
         let color = CardDisplayHelper.extractColor(from: item, hints: hints)
         

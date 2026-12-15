@@ -15,6 +15,30 @@ import SwiftUI
 @Suite("L Layout Decision")
 open class L2LayoutDecisionTests: BaseTestClass {
     
+    // MARK: - Non-finite screen width (#726)
+
+    @Test @MainActor func determineOptimalCardLayout_nanWidthWithViewportKeepsAColumn() {
+        let decision = determineOptimalCardLayout_L2(
+            contentCount: 6,
+            screenWidth: .nan,
+            deviceType: .phone,
+            contentComplexity: .simple,
+            viewportHeight: 800
+        )
+        #expect(decision.columns >= 1)
+    }
+
+    @Test @MainActor func determineOptimalCardLayout_infiniteWidthWithViewportKeepsAColumn() {
+        let decision = determineOptimalCardLayout_L2(
+            contentCount: 6,
+            screenWidth: .infinity,
+            deviceType: .phone,
+            contentComplexity: .simple,
+            viewportHeight: 800
+        )
+        #expect(decision.columns >= 1)
+    }
+
     // MARK: - Test Data Helpers (test isolation - each test creates fresh data)
     
     // Note: createSampleItems() method already exists below - no need to duplicate

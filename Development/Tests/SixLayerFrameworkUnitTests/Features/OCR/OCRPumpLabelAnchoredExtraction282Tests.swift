@@ -12,18 +12,16 @@ import Testing
 @Suite("OCR pump label-anchored extraction (#282)")
 struct OCRPumpLabelAnchoredExtraction282Tests {
 
-    private let service = OCRService()
-
     // MARK: - Fixtures (issue #282)
 
     @Test func structuredData_IMG5145_labelAnchorsThisSaleAndGallons() throws {
-        let (modelName, cleanup) = try createPumpFuelPurchaseHintsFile()
+        let (modelName, service, cleanup) = try createPumpFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = pumpOCRContext(entityName: modelName)
         let text = "This Sale 3726 Gallons 6.775 Price per gallon 5.50"
 
-        let structured = try structuredData(from: text, context: context)
+        let structured = try structuredData(from: text, context: context, service: service)
 
         let totalCost = doubleValue(structured["totalCost"])
         let gallons = doubleValue(structured["gallons"])
@@ -38,13 +36,13 @@ struct OCRPumpLabelAnchoredExtraction282Tests {
     }
 
     @Test func structuredData_IMG4997_repairsTenfoldSaleWhenImpliedPPGIsRetail() throws {
-        let (modelName, cleanup) = try createPumpFuelPurchaseHintsFile()
+        let (modelName, service, cleanup) = try createPumpFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = pumpOCRContext(entityName: modelName)
         let text = "This Sale $ 2000 3.704 Gallons"
 
-        let structured = try structuredData(from: text, context: context)
+        let structured = try structuredData(from: text, context: context, service: service)
 
         let totalCost = doubleValue(structured["totalCost"])
         let gallons = doubleValue(structured["gallons"])
@@ -54,13 +52,13 @@ struct OCRPumpLabelAnchoredExtraction282Tests {
     }
 
     @Test func structuredData_IMG5018_repairsSaleAndGallonsDecimals() throws {
-        let (modelName, cleanup) = try createPumpFuelPurchaseHintsFile()
+        let (modelName, service, cleanup) = try createPumpFuelPurchaseHintsFile()
         defer { try? cleanup() }
 
         let context = pumpOCRContext(entityName: modelName)
         let text = "This Sale $ 4354 7917 Gallons"
 
-        let structured = try structuredData(from: text, context: context)
+        let structured = try structuredData(from: text, context: context, service: service)
 
         let totalCost = doubleValue(structured["totalCost"])
         let gallons = doubleValue(structured["gallons"])
@@ -80,7 +78,7 @@ struct OCRPumpLabelAnchoredExtraction282Tests {
         )
     }
 
-    private func structuredData(from extractedText: String, context: OCRContext) throws -> [String: String] {
+    private func structuredData(from extractedText: String, context: OCRContext, service: OCRService) throws -> [String: String] {
         let base = OCRResult(
             extractedText: extractedText,
             confidence: 0.9,
@@ -98,17 +96,7 @@ struct OCRPumpLabelAnchoredExtraction282Tests {
     }
 
     /// Pump-style hints aligned with CarManager FuelPurchase.hints (issue #282).
-    private func createPumpFuelPurchaseHintsFile() throws -> (modelName: String, cleanup: () throws -> Void) {
-        let fileManager = FileManager.default
-        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            throw NSError(domain: "TestError", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not find documents directory"])
-        }
-        let hintsDir = documentsURL.appendingPathComponent("Hints")
-        try fileManager.createDirectory(at: hintsDir, withIntermediateDirectories: true)
-
-        let uniqueModelName = "FuelPurchasePump282_\(UUID().uuidString.prefix(8))"
-        let testFile = hintsDir.appendingPathComponent("\(uniqueModelName).hints")
-
+    private func createPumpFuelPurchaseHintsFile() throws -> (modelName: String, service: OCRService, cleanup: () throws -> Void) {
         let hintsJSON: [String: Any] = [
             "totalCost": [
                 "ocrHints": ["this sale", "sale", "total", "amount due", "$"],
@@ -148,12 +136,8 @@ struct OCRPumpLabelAnchoredExtraction282Tests {
             ]
         ]
 
-        let data = try JSONSerialization.data(withJSONObject: hintsJSON, options: .prettyPrinted)
-        try data.write(to: testFile, options: .atomic)
-
-        let cleanup: () throws -> Void = {
-            try fileManager.removeItem(at: testFile)
-        }
-        return (uniqueModelName, cleanup)
+        let (fileURL, uniqueModelName) = try HintsTestFixtures.writeHintsFile(modelName: "FuelPurchasePump282", json: hintsJSON)
+        let service = OCRService(hintsLoader: HintsTestFixtures.loader(for: fileURL))
+        return (uniqueModelName, service, { HintsTestFixtures.cleanup(fileURL) })
     }
 }
