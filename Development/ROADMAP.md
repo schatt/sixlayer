@@ -1,7 +1,7 @@
 # 🚀 Six-Layer Framework Development Roadmap
 
 **Purpose**: Track planned upcoming work and future enhancements.  
-**Last Updated**: December 14, 2026  
+**Last Updated**: December 15, 2026  
 **Current Release**: v9.0.0
 
 > **Note**: This roadmap tracks planned work. For active todos, see [`todos.md`](../todos.md). For release history, see [`RELEASES.md`](RELEASES.md).
@@ -10,9 +10,9 @@
 
 ## 📍 **Current Status**
 
-**Last Release**: v9.0.0 (Core ML step OCR #773; `OCRContext.panelLocator` removed #799)
+**Last Release**: v9.0.0 (Core ML step OCR #773; `OCRContext.panelLocator` removed #799; `digitPanelRegions` #708)
 **Current Phase**: Major Release
-**Next Phase**: full-frame pump price-per-gallon strip (not in v9.0.0)
+**Next Phase**: the 4284×5712 lab frame and prices wider than the tile overlap (#808, #810)
 
 ### ✅ **Recently Completed**
 - **Configurable Vision `minimumTextHeight`** (#288) - Pump-friendly default `0.003` and `OCRContext.visionMinimumTextHeight` for full-resolution pump LCD OCR

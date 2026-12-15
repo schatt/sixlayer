@@ -1,6 +1,6 @@
 # SixLayer Framework v9.0.0 Release Documentation
 
-**Release Date**: December 14, 2026
+**Release Date**: December 15, 2026
 **Release Type**: Major
 **Previous Release**: v8.8.2
 **Status**: Prepared (docs); tagging is the `--release` gate
@@ -9,9 +9,9 @@
 
 ## 🎯 Release Summary
 
-v9.0.0 is a **major** release. The public OCR seam moves from a context-owned panel locator to `OCRProcessingMode.step`: clients supply a `CoreMLStepSequence`, and `OCRContext.panelLocator` is gone. The same tag records the OCR attempt ledger, field-segment binding, cancellation on seven-segment decode, numeric trap fixes, hints-search injection, and secondary-platform compile fixes that landed on `next` after v8.8.2.
+v9.0.0 is a **major** release. The public OCR seam moves from a context-owned panel locator to `OCRProcessingMode.step`: clients supply a `CoreMLStepSequence`, and `OCRContext.panelLocator` is gone. The same tag records the OCR attempt ledger, field-segment binding, cancellation on seven-segment decode, numeric trap fixes, hints-search injection, secondary-platform compile fixes, and `digitPanelRegions(in:)` for a one-line price beside the sale panel (#708).
 
-The last green unit-test gate recorded before these docs is `fc724c27c0c29377d37fe380dd882101af23357b` (macOS pass, iOS pass, 2026-12-14T18:38:17Z). These notes are documentation on that commit. `Development/scripts/release-process.sh` re-checks the suite when the tree is not docs-only since that stamp.
+`digitPanelRegions(in:)` landed after the 2026-12-14 unit-test stamp at `fc724c27c0c29377d37fe380dd882101af23357b`. `Development/scripts/release-process.sh` runs the macOS and iOS unit suites again before it tags.
 
 ---
 
@@ -130,9 +130,15 @@ Follow-ups that closed after the epic, again with an earlier tracker of the same
 
 ---
 
+## 🆕 Extra digit panels (#708)
+
+`SevenSegmentOCR.digitPanelRegions(in:)` lists the sale panel plus other sealed pockets in frame pixels, top to bottom. A one-line price can sit above the sale, so the sale rect from `digitPanelRegion(in:)` may not be first. Extra rects are sealed pockets whose flat read is one row of 3–5 digits and whose hole is wider than it is tall. The price crop is that hole expanded by twice the dark ring measured around it. There is no height cap, width band, or fixed pad taken from one photo. Those extra rects are not ranked back into `digitPanelBounds()`, so the sale pick is unchanged. `decode(localizeDigitPanel:)` still reads only the sale panel. Callers that want the price decode `digitPanelRegions(in:)` and decode the other rects themselves.
+
+This is proven on scenario 6, where the separate region is the labeled price `4.849`. It does not change scenario 6's sale read. It does not cover the 4284×5712 lab frame (`37.38` / `6.976`) or a price window wider than the tile overlap. Those remain follow-ups #808 and #810.
+
 ## 🧪 Not in this tag
 
-Pump price-per-gallon recovery from a full frame, when the two-line sale/gallons LCD is a separate strip from the PPG digits, is still open. It is not documented here because it is not closed. Do not treat v9.0.0 as shipping a multi-region SSOCR read for that pump class.
+The original full-frame pump in the #708 report (4284×5712, sale `37.38` and gallons `6.976`, price strip never read) is not what this tag proves. `digitPanelRegions(in:)` does not decode that frame, and it does not list a price that straddles a tile boundary by more than the overlap. Do not treat a call to `decode(localizeDigitPanel:)` as a multi-region price read.
 
 ---
 
@@ -140,7 +146,7 @@ Pump price-per-gallon recovery from a full frame, when the two-line sale/gallons
 
 A client on v8.8.2 should compile against this tag and then run its OCR and hints tests. Search for `panelLocator:` on `OCRContext` and move that value into `panelRegionStepSequence` or `SevenSegmentOCR.decode`. Search for `showsCopyPath` and delete the argument. Search for `OCRResult.filtered` and replace it with a host-side read of `attempts`. Any `OCRFieldSegment` literal that omitted `confidence` needs an explicit score. If the app loaded `.hints` files from the Documents folder without passing `searchDirectories`, pass that directory or move the files into the bundle `Hints/` directory. Modes other than `.step` ignore `stepSequence`, so a recipe left on a `.ssocr` context does nothing until `processingMode` is `.step`.
 
-Secondary-platform hosts should treat watchOS movie-frame extraction as unavailable (`LivePhotoFrameError.extractionUnavailable`) and should not expect `DisplayOCRLabelDocument` or `.fileExporter` on tvOS or watchOS. Those platforms still receive the label package through `onExport`. Catalog keys added for suggestion status and the label harness are English source strings; other languages stay `needs_review` until translated.
+Secondary-platform hosts should treat watchOS movie-frame extraction as unavailable (`LivePhotoFrameError.extractionUnavailable`) and should not expect `DisplayOCRLabelDocument` or `.fileExporter` on tvOS or watchOS. Those platforms still receive the label package through `onExport`. Catalog keys added for suggestion status and the label harness are English source strings; other languages stay `needs_review` until translated. A host that needs a one-line price beside the sale panel calls `digitPanelRegions(in:)` and decodes those rects. `decode(localizeDigitPanel:)` still returns only the sale panel.
 
 ## 📚 References
 
@@ -149,3 +155,4 @@ Secondary-platform hosts should treat watchOS movie-frame extraction as unavaila
 - Guide: [Framework/docs/CoreMLStepSequenceGuide.md](../Framework/docs/CoreMLStepSequenceGuide.md)
 - Epic: [Issue #773](https://github.com/schatt/sixlayer/issues/773)
 - Breaking removal: [Issue #799](https://github.com/schatt/sixlayer/issues/799)
+- Extra digit panels: [Issue #708](https://github.com/schatt/sixlayer/issues/708)

@@ -2,18 +2,18 @@
 
 ## 📍 **Current Release: v9.0.0** 🚀
 
-**Release Date**: December 14, 2026
+**Release Date**: December 15, 2026
 **Status**: Major release
 **Previous Release**: v8.8.2 - Patch release
-**Note**: `OCRProcessingMode.step` and removal of `OCRContext.panelLocator` (#773, #799). See [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md).
+**Note**: `OCRProcessingMode.step`, removal of `OCRContext.panelLocator`, and `digitPanelRegions` (#773, #799, #708). See [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md).
 **Next Release**: v9.0.1
 
 ---
 
-## 🎯 **v9.0.0 - Core ML step OCR** (December 14, 2026)
+## 🎯 **v9.0.0 - Core ML step OCR** (December 15, 2026)
 
 ### **What's in v9.0.0:**
-- Major release (`OCRProcessingMode.step`, `OCRContext.panelLocator` removed, OCR attempt ledger; see [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md)).
+- Major release (`OCRProcessingMode.step`, `OCRContext.panelLocator` removed, OCR attempt ledger, `digitPanelRegions` #708; see [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md)).
 
 **See [RELEASE_v9.0.0.md](RELEASE_v9.0.0.md) for complete release notes.**
 
