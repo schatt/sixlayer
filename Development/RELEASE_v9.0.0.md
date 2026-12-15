@@ -155,3 +155,4 @@ Secondary-platform hosts should treat watchOS movie-frame extraction as unavaila
 - Guide: [Framework/docs/CoreMLStepSequenceGuide.md](../Framework/docs/CoreMLStepSequenceGuide.md)
 - Epic: [Issue #773](https://github.com/schatt/sixlayer/issues/773)
 - Breaking removal: [Issue #799](https://github.com/schatt/sixlayer/issues/799)
+- Extra digit panels: [Issue #708](https://github.com/schatt/sixlayer/issues/708)
