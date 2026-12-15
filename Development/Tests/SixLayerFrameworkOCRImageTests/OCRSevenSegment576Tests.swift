@@ -1961,6 +1961,8 @@ struct OCRSevenSegment576Tests {
             scale: 8
         )
         try #require(price.width > 800, "price \(price.width) is inside one tile's overlap")
+        let alone = await SevenSegmentOCR.decode(cgImage: price, localizeDigitPanel: false)
+        #expect(segmentTexts(alone).contains("4.849"), "alone [\(alone.extractedText)] \(price.width)x\(price.height)")
         let priceX = 700
         let priceY = 40
         let saleX = 200
