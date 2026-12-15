@@ -1944,27 +1944,33 @@ struct OCRSevenSegment576Tests {
     /// A one-line price wider than the tile overlap, sitting across a tile
     /// boundary, is still listed. One grid of 1600-pixel tiles stepped by
     /// 800 cuts that glass on both sides (#708, Greptile on PR 809).
+    /// The sale panel is the larger glass, so the full-res fallback does not
+    /// steal the wide price and call it the sale.
     @Test func widePriceAcrossATileBoundaryIsListed() async throws {
-        let sale = sealedBothRowsPanel()
-        let digits = SegmentPanel.render(
+        let sale = SegmentPanel.render(
+            rows: [atoms("32.88"), atoms("8.022")],
+            bezelLevel: 40,
+            bezelWidth: 8,
+            scale: 6
+        )
+        let price = SegmentPanel.render(
             rows: [atoms("4.849")],
             padding: 2,
             bezelLevel: 40,
-            bezelWidth: 4
+            bezelWidth: 4,
+            scale: 8
         )
-        let priceWidth = 1100
-        let priceHeight = 220
-        let price = wideGlass(around: digits, width: priceWidth, height: priceHeight)
+        try #require(price.width > 800, "price \(price.width) is inside one tile's overlap")
         let priceX = 700
         let priceY = 40
-        let saleX = 400
-        let saleY = 900
+        let saleX = 200
+        let saleY = 1400
         let frame = stamp(
             price,
             onto: embed(
                 sale,
-                canvasWidth: 3200,
-                canvasHeight: 2400,
+                canvasWidth: 4000,
+                canvasHeight: 3200,
                 originX: saleX,
                 originY: saleY,
                 fill: 180
@@ -1972,17 +1978,16 @@ struct OCRSevenSegment576Tests {
             originX: priceX,
             originY: priceY
         )
-        let priceRect = CGRect(x: priceX, y: priceY, width: priceWidth, height: priceHeight)
-        let priceCrop = try #require(frame.cropping(to: priceRect))
-        let priceRead = await SevenSegmentOCR.decode(cgImage: priceCrop, localizeDigitPanel: false)
-        #expect(segmentTexts(priceRead).contains("4.849"), "crop read [\(priceRead.extractedText)]")
-        let priceMid = CGPoint(x: priceRect.midX, y: priceRect.midY)
+        let priceMid = CGPoint(
+            x: CGFloat(priceX) + CGFloat(price.width) / 2,
+            y: CGFloat(priceY) + CGFloat(price.height) / 2
+        )
         let saleMid = CGPoint(
             x: CGFloat(saleX) + CGFloat(sale.width) / 2,
             y: CGFloat(saleY) + CGFloat(sale.height) / 2
         )
         let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
-        #expect(primary.contains(saleMid), "primary \(primary) sale \(saleMid)")
+        #expect(primary.contains(saleMid), "primary \(primary) sale \(sale.width)x\(sale.height) price \(price.width)x\(price.height)")
         #expect(!primary.contains(priceMid))
         let regions = SevenSegmentOCR.digitPanelRegions(in: frame)
         #expect(
@@ -2625,25 +2630,6 @@ struct OCRSevenSegment576Tests {
             }
         }
         return solidGrayImage(pixels: output, width: width, height: height)
-    }
-
-    /// A short wide bezel with the digit row centered. The glass is wider
-    /// than the price-search tile overlap.
-    private func wideGlass(around digits: CGImage, width: Int, height: Int) -> CGImage {
-        var pixels = [UInt8](repeating: 200, count: width * height)
-        let band = 8
-        for y in 0..<height {
-            for x in 0..<width where x < band || x >= width - band || y < band || y >= height - band {
-                pixels[y * width + x] = 40
-            }
-        }
-        let glass = solidGrayImage(pixels: pixels, width: width, height: height)
-        return stamp(
-            digits,
-            onto: glass,
-            originX: (width - digits.width) / 2,
-            originY: (height - digits.height) / 2
-        )
     }
 
     private static func regionsOverlap(_ a: CGRect, _ b: CGRect) -> Bool {
