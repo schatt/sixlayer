@@ -7,6 +7,7 @@ Run: python3 scripts/test_check_xcstrings_catalog.py
 
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -178,6 +179,46 @@ class HarnessCatalog801Tests(unittest.TestCase):
                 else:
                     self.assertNotEqual(value, key, f"{key} [{language}] is still the English source")
             if key in HARNESS_FORMAT_KEYS:
+                english = localizations["en"]["stringUnit"]["value"]
+                self.assertEqual(english, key, key)
+
+
+# Status strings returned by DisplayOCRLabelDraft.applySuggestions (#803).
+SUGGESTION_STATUS_KEYS = [
+    "Decode returned no rows; boxes and text kept",
+    "Decoded %@ row(s)",
+    "OCR found %@ row(s) for %@ box(es); check pairing",
+]
+SUGGESTION_FORMAT_KEYS = {
+    "Decoded %@ row(s)",
+    "OCR found %@ row(s) for %@ box(es); check pairing",
+}
+
+
+class SuggestionStatusCatalog803Tests(unittest.TestCase):
+    """applySuggestions notices are curated catalog entries (#803)."""
+
+    def test_suggestion_status_keys_are_manual_and_translated(self):
+        catalog_path = (
+            Path(__file__).resolve().parent.parent
+            / "Framework" / "Resources" / "Localizable.xcstrings"
+        )
+        catalog = catalog_tool.load_catalog(catalog_path)
+        strings = catalog["strings"]
+        for key in SUGGESTION_STATUS_KEYS:
+            self.assertTrue(key in strings, f"missing catalog key {key!r}")
+            entry = strings[key]
+            self.assertEqual(entry.get("extractionState"), "manual", key)
+            localizations = entry.get("localizations") or {}
+            expected_slots = key.count("%@")
+            for language in HARNESS_LANGS:
+                self.assertIn(language, localizations, f"{key} [{language}]")
+                value = localizations[language]["stringUnit"]["value"]
+                self.assertEqual(value.count("%@"), expected_slots, f"{key} [{language}]")
+                self.assertIsNone(re.search(r"%(?!@)", value), f"{key} [{language}] has a stray percent")
+                if key not in SUGGESTION_FORMAT_KEYS:
+                    self.assertNotEqual(value, key, f"{key} [{language}] is still the English source")
+            if key in SUGGESTION_FORMAT_KEYS:
                 english = localizations["en"]["stringUnit"]["value"]
                 self.assertEqual(english, key, key)
 
