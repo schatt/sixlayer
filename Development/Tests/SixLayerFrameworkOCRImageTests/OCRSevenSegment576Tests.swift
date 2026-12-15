@@ -1467,6 +1467,45 @@ struct OCRSevenSegment576Tests {
         #expect(missing.isEmpty, "\(photoPath): read [\(read)], expected \(expected), missing \(missing)")
     }
 
+    /// Scenario 6 labels `4.849` on a grade window beside the sale LCD (#708).
+    /// Scenario 7's frame is the sale glass; its price is the quotient, not a window.
+    static let scenario6PumpPhoto = "fuel_purchase/scenario_6/ti_fp_s6_pump.jpg"
+
+    /// The labeled price is a listed panel that is not the sale crop.
+    /// On this photo the sale crop is the pump face and the grade windows
+    /// sit below it. `digitPanelRegion` stays the sale crop. The sale
+    /// crop's own read is a separate failure (`38`).
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
+    )
+    func scenario6PricePerGallonIsASeparatePanel() async throws {
+        let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.scenario6PumpPhoto)
+        let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let sale = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: image)
+        // The grade windows sit below the sale crop. A price is any listed
+        // panel that is not that crop.
+        let prices = regions.filter { !Self.samePanel($0, sale) }
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
+        var reads: [String] = []
+        for region in prices {
+            let rect = region.intersection(bounds).integral
+            guard rect.width > 8, rect.height > 8, let crop = image.cropping(to: rect) else { continue }
+            reads.append(
+                await SevenSegmentOCR.decode(cgImage: crop, localizeDigitPanel: false).extractedText
+            )
+        }
+        let rows = Set(
+            reads.flatMap { text in
+                text.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") }
+            }
+        )
+        #expect(
+            rows.contains("4.849"),
+            "price windows \(prices) reads \(reads); sale \(sale)"
+        )
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
@@ -1805,6 +1844,101 @@ struct OCRSevenSegment576Tests {
         )
         #expect(result.extractedText == "32.88\n8.022")
         #expect(segmentTexts(result) == ["32.88", "8.022"])
+    }
+
+    /// #708: a price strip below the sale LCD is its own region. The chosen
+    /// panel stays the sale glass, and the localized read stays the sale rows.
+    @Test func digitPanelRegionsListsSecondSealedPanelWithoutReplacingPrimary() async throws {
+        let sale = sealedBothRowsPanel()
+        let price = SegmentPanel.render(
+            rows: [atoms("4.849")],
+            bezelLevel: 40,
+            bezelWidth: 8
+        )
+        let saleX = 180
+        let saleY = 300
+        let priceX = 180
+        let priceY = 1100
+        let frame = stamp(
+            price,
+            onto: embed(
+                sale,
+                canvasWidth: 1200,
+                canvasHeight: 1600,
+                originX: saleX,
+                originY: saleY,
+                fill: 180
+            ),
+            originX: priceX,
+            originY: priceY
+        )
+        let saleMid = CGPoint(
+            x: CGFloat(saleX) + CGFloat(sale.width) / 2,
+            y: CGFloat(saleY) + CGFloat(sale.height) / 2
+        )
+        let priceMid = CGPoint(
+            x: CGFloat(priceX) + CGFloat(price.width) / 2,
+            y: CGFloat(priceY) + CGFloat(price.height) / 2
+        )
+        let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        #expect(primary.contains(saleMid))
+        #expect(!primary.contains(priceMid))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: frame)
+        #expect(
+            regions.contains { $0.contains(priceMid) && !$0.contains(saleMid) },
+            "regions \(regions)"
+        )
+        let read = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(read) == ["32.88", "8.022"], "read [\(read.extractedText)]")
+    }
+
+    /// A one-line price above the sale glass is still not the sale panel.
+    /// The window is small enough that the sale-glass floor drops it (#708).
+    @Test func smallPriceAboveSaleIsListedWithoutBecomingTheSale() async throws {
+        let sale = sealedBothRowsPanel()
+        let price = shrinkGray(
+            SegmentPanel.render(
+                rows: [atoms("4.849")],
+                padding: 2,
+                bezelLevel: 40,
+                bezelWidth: 4
+            ),
+            factor: 2
+        )
+        let saleX = 400
+        let saleY = 900
+        let priceX = 400
+        let priceY = 160
+        let frame = stamp(
+            price,
+            onto: embed(
+                sale,
+                canvasWidth: 3200,
+                canvasHeight: 2400,
+                originX: saleX,
+                originY: saleY,
+                fill: 180
+            ),
+            originX: priceX,
+            originY: priceY
+        )
+        let saleMid = CGPoint(
+            x: CGFloat(saleX) + CGFloat(sale.width) / 2,
+            y: CGFloat(saleY) + CGFloat(sale.height) / 2
+        )
+        let priceMid = CGPoint(
+            x: CGFloat(priceX) + CGFloat(price.width) / 2,
+            y: CGFloat(priceY) + CGFloat(price.height) / 2
+        )
+        let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
+        #expect(primary.contains(saleMid))
+        #expect(!primary.contains(priceMid))
+        #expect(primary.minY > priceMid.y)
+        let regions = SevenSegmentOCR.digitPanelRegions(in: frame)
+        let priceRegion = regions.first { $0.contains(priceMid) && !Self.regionsOverlap($0, primary) }
+        #expect(priceRegion != nil, "regions \(regions) primary \(primary) price \(price.width)x\(price.height)")
+        let read = await SevenSegmentOCR.decode(cgImage: frame, localizeDigitPanel: true)
+        #expect(segmentTexts(read) == ["32.88", "8.022"], "read [\(read.extractedText)]")
     }
 
     /// #735: boxes from a localized decode normalize to the whole photo, so
@@ -2323,6 +2457,39 @@ struct OCRSevenSegment576Tests {
         return solidGrayImage(pixels: pixels, width: canvasWidth, height: canvasHeight)
     }
 
+    /// Copy a gray panel onto an existing gray canvas. Same byte path as `embed`.
+    private func stamp(_ panel: CGImage, onto canvas: CGImage, originX: Int, originY: Int) -> CGImage {
+        let width = canvas.width
+        let height = canvas.height
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        guard let canvasProvider = canvas.dataProvider,
+              let canvasData = canvasProvider.data,
+              let canvasBytes = CFDataGetBytePtr(canvasData),
+              let panelProvider = panel.dataProvider,
+              let panelData = panelProvider.data,
+              let panelBytes = CFDataGetBytePtr(panelData)
+        else {
+            return canvas
+        }
+        let canvasRow = canvas.bytesPerRow
+        for y in 0..<height {
+            for x in 0..<width {
+                pixels[y * width + x] = canvasBytes[y * canvasRow + x]
+            }
+        }
+        let panelRow = panel.bytesPerRow
+        for y in 0..<panel.height {
+            let destY = originY + y
+            guard destY >= 0, destY < height else { continue }
+            for x in 0..<panel.width {
+                let destX = originX + x
+                guard destX >= 0, destX < width else { continue }
+                pixels[destY * width + destX] = panelBytes[y * panelRow + x]
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
+    }
+
     private func solidGray(width: Int, height: Int, level: UInt8) -> CGImage {
         solidGrayImage(
             pixels: [UInt8](repeating: level, count: width * height),
@@ -2375,6 +2542,59 @@ struct OCRSevenSegment576Tests {
             }
         }
         return solidGrayImage(pixels: output, width: newW, height: newH)
+    }
+
+    /// Area-average shrink. Used so a price window falls under the sale-glass floor.
+    private func shrinkGray(_ image: CGImage, factor: Int) -> CGImage {
+        guard factor > 1 else { return image }
+        let width = max(1, image.width / factor)
+        let height = max(1, image.height / factor)
+        var output = [UInt8](repeating: 0, count: width * height)
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return solidGrayImage(pixels: output, width: width, height: height)
+        }
+        let rowBytes = image.bytesPerRow
+        for y in 0..<height {
+            for x in 0..<width {
+                var sum = 0
+                var count = 0
+                for dy in 0..<factor {
+                    let sy = y * factor + dy
+                    guard sy < image.height else { continue }
+                    for dx in 0..<factor {
+                        let sx = x * factor + dx
+                        guard sx < image.width else { continue }
+                        sum += Int(bytes[sy * rowBytes + sx])
+                        count += 1
+                    }
+                }
+                output[y * width + x] = count > 0 ? UInt8(sum / count) : 0
+            }
+        }
+        return solidGrayImage(pixels: output, width: width, height: height)
+    }
+
+    private static func regionsOverlap(_ a: CGRect, _ b: CGRect) -> Bool {
+        let shared = a.intersection(b)
+        guard !shared.isNull, shared.width > 0, shared.height > 0 else { return false }
+        let smaller = min(a.width * a.height, b.width * b.height)
+        guard smaller > 0 else { return false }
+        return shared.width * shared.height > smaller * 0.5
+    }
+
+    /// Same panel: each rect covers most of the other. A price window inside
+    /// an oversized sale crop is not the sale crop.
+    private static func samePanel(_ a: CGRect, _ b: CGRect) -> Bool {
+        let shared = a.intersection(b)
+        guard !shared.isNull, shared.width > 0, shared.height > 0 else { return false }
+        let area = shared.width * shared.height
+        let aArea = a.width * a.height
+        let bArea = b.width * b.height
+        guard aArea > 0, bArea > 0 else { return false }
+        return area > aArea * 0.8 && area > bArea * 0.8
     }
 
     private func crop(_ image: CGImage, x: Int, y: Int, width: Int, height: Int) -> CGImage {
