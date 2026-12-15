@@ -1958,7 +1958,7 @@ struct OCRSevenSegment576Tests {
             padding: 2,
             bezelLevel: 40,
             bezelWidth: 4,
-            scale: 8
+            scale: 4
         )
         try #require(price.width > 800, "price \(price.width) is inside one tile's overlap")
         let alone = await SevenSegmentOCR.decode(cgImage: price, localizeDigitPanel: false)
