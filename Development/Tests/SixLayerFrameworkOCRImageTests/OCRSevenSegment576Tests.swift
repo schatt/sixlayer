@@ -1955,15 +1955,17 @@ struct OCRSevenSegment576Tests {
         let factor = max(2, (1100 + rendered.width - 1) / rendered.width)
         let price = enlargeGray(rendered, factor: factor)
         let priceX = 700
-        let priceY = 80
+        let priceY = 40
+        let saleX = 400
+        let saleY = 900
         let frame = stamp(
             price,
             onto: embed(
                 sale,
                 canvasWidth: 3200,
                 canvasHeight: 2400,
-                originX: 400,
-                originY: 1400,
+                originX: saleX,
+                originY: saleY,
                 fill: 180
             ),
             originX: priceX,
@@ -1974,8 +1976,8 @@ struct OCRSevenSegment576Tests {
             y: CGFloat(priceY) + CGFloat(price.height) / 2
         )
         let saleMid = CGPoint(
-            x: 400 + CGFloat(sale.width) / 2,
-            y: 1400 + CGFloat(sale.height) / 2
+            x: CGFloat(saleX) + CGFloat(sale.width) / 2,
+            y: CGFloat(saleY) + CGFloat(sale.height) / 2
         )
         let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
         #expect(primary.contains(saleMid))
