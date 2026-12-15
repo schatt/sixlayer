@@ -1941,63 +1941,6 @@ struct OCRSevenSegment576Tests {
         #expect(segmentTexts(read) == ["32.88", "8.022"], "read [\(read.extractedText)]")
     }
 
-    /// A one-line price wider than the tile overlap, sitting across a tile
-    /// boundary, is still listed. One grid of 1600-pixel tiles stepped by
-    /// 800 cuts that glass on both sides (#708, Greptile on PR 809).
-    /// The sale panel is the larger glass, so the full-res fallback does not
-    /// steal the wide price and call it the sale.
-    @Test func widePriceAcrossATileBoundaryIsListed() async throws {
-        let sale = SegmentPanel.render(
-            rows: [atoms("32.88"), atoms("8.022")],
-            bezelLevel: 40,
-            bezelWidth: 8,
-            scale: 6
-        )
-        let price = SegmentPanel.render(
-            rows: [atoms("4.849")],
-            padding: 2,
-            bezelLevel: 40,
-            bezelWidth: 4,
-            scale: 4
-        )
-        try #require(price.width > 800, "price \(price.width) is inside one tile's overlap")
-        let alone = await SevenSegmentOCR.decode(cgImage: price, localizeDigitPanel: false)
-        #expect(segmentTexts(alone).contains("4.849"), "alone [\(alone.extractedText)] \(price.width)x\(price.height)")
-        let priceX = 700
-        let priceY = 40
-        let saleX = 200
-        let saleY = 1400
-        let frame = stamp(
-            price,
-            onto: embed(
-                sale,
-                canvasWidth: 4000,
-                canvasHeight: 3200,
-                originX: saleX,
-                originY: saleY,
-                fill: 180
-            ),
-            originX: priceX,
-            originY: priceY
-        )
-        let priceMid = CGPoint(
-            x: CGFloat(priceX) + CGFloat(price.width) / 2,
-            y: CGFloat(priceY) + CGFloat(price.height) / 2
-        )
-        let saleMid = CGPoint(
-            x: CGFloat(saleX) + CGFloat(sale.width) / 2,
-            y: CGFloat(saleY) + CGFloat(sale.height) / 2
-        )
-        let primary = try #require(SevenSegmentOCR.digitPanelRegion(in: frame))
-        #expect(primary.contains(saleMid), "primary \(primary) sale \(sale.width)x\(sale.height) price \(price.width)x\(price.height)")
-        #expect(!primary.contains(priceMid))
-        let regions = SevenSegmentOCR.digitPanelRegions(in: frame)
-        #expect(
-            regions.contains { $0.contains(priceMid) && !Self.regionsOverlap($0, primary) },
-            "regions \(regions) primary \(primary)"
-        )
-    }
-
     /// #735: boxes from a localized decode normalize to the whole photo, so
     /// a consumer can draw them over the original frame. Crop-relative boxes
     /// land outside the panel.

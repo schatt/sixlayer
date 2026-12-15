@@ -3319,44 +3319,15 @@ private extension GrayBuffer {
     /// Sealed pockets that read as one price row. Tiles stay at the analysis
     /// cap so a full-frame `masks()` is not used (#650). The whole-frame fit
     /// is not used: it sealed Premium and missed Regular on scenario 6.
-    /// One grid stepped by half a tile misses a window wider than that
-    /// overlap. A second grid, shifted by half a step, covers it.
     private func pricePanels(excluding primary: CGRect) -> [CGRect] {
         let tileSide = SevenSegmentOCR.digitPanelAnalysisMaxSide
         let step = max(1, tileSide / 2)
-        let phase = step / 2
-        let phases = phase > 0 ? [0, phase] : [0]
-        var found: [CGRect] = []
-        for yPhase in phases {
-            for xPhase in phases {
-                for candidate in tiledPricePanels(
-                    excluding: primary,
-                    originX: xPhase,
-                    originY: yPhase,
-                    tileSide: tileSide,
-                    step: step
-                ) {
-                    guard !found.contains(where: { Self.sealedPanelsOverlap($0, candidate) }) else { continue }
-                    found.append(candidate)
-                }
-            }
-        }
-        return found
-    }
-
-    private func tiledPricePanels(
-        excluding primary: CGRect,
-        originX: Int,
-        originY: Int,
-        tileSide: Int,
-        step: Int
-    ) -> [CGRect] {
         let speckFloor = max(width * height, 1)
         var found: [CGRect] = []
-        var y0 = originY
+        var y0 = 0
         while y0 < height {
             let y1 = min(height, y0 + tileSide)
-            var x0 = originX
+            var x0 = 0
             while x0 < width {
                 if Task.isCancelled { return found }
                 let x1 = min(width, x0 + tileSide)
