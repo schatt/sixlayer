@@ -143,7 +143,7 @@ public func platformBusinessCardOCRLayout_L2(
 // MARK: - Helper Functions
 
 /// Get current device capabilities for OCR
-private func getCurrentOCRDeviceCapabilities() -> OCRDeviceCapabilities {
+func getCurrentOCRDeviceCapabilities() -> OCRDeviceCapabilities {
     #if os(iOS)
     return OCRDeviceCapabilities(
         hasVisionFramework: true,
