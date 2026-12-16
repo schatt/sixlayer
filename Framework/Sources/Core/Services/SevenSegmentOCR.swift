@@ -3391,10 +3391,13 @@ private extension GrayBuffer {
         if Task.isCancelled { return found }
         for hole in Self.closedCutHoles(slices) where hole.width > hole.height {
             guard !Self.sealedPanelsOverlap(hole, primary) else { continue }
-            // The stitched bbox is often the whole panel, bezel included.
-            // Padding that by the fallback ring pulls in canvas and the flat
-            // read drops a price the unpadded hole still reads (#810).
             let opened = includingInkRing(hole)
+            func pad(_ amount: CGFloat) -> Bool {
+                keepAsPriceWindow(hole.insetBy(dx: -amount, dy: -amount).intersection(
+                    CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+                ))
+            }
+            print("READ hole \(keepAsPriceWindow(hole)) opened \(keepAsPriceWindow(opened)) p20 \(pad(20)) p40 \(pad(40)) p80 \(pad(80)) p120 \(pad(120))")
             let readable = keepAsPriceWindow(opened) ? opened : (keepAsPriceWindow(hole) ? hole : nil)
             guard let readable else { continue }
             admitPrice(readable, excluding: primary, into: &found)
