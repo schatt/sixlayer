@@ -273,7 +273,7 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         if usesCompiledModelCache(forSourceAt: url),
            let cached = cachedCompiledURL(sourcePath: key, fingerprint: fingerprint),
            FileManager.default.fileExists(atPath: cached.path),
-           let model = try? MLModel(contentsOf: cached) {
+           let model = try? loadCoreMLModel(at: cached) {
             return model
         }
         let compiledURL: URL
@@ -283,7 +283,7 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
             guard let compiled = try? MLModel.compileModel(at: url) else { return nil }
             compiledURL = compiled
         }
-        guard let model = try? MLModel(contentsOf: compiledURL) else { return nil }
+        guard let model = try? loadCoreMLModel(at: compiledURL) else { return nil }
         if usesCompiledModelCache(forSourceAt: url) {
             storeCompiledURL(compiledURL, sourcePath: key, fingerprint: fingerprint)
         }
