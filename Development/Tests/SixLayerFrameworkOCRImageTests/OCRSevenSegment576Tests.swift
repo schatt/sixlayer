@@ -1944,8 +1944,9 @@ struct OCRSevenSegment576Tests {
     /// #810: a one-line price wider than a tile, sitting across a step
     /// boundary, is still listed. Tiles of ``digitPanelAnalysisMaxSide``
     /// stepped by half that side cut this glass on every tile, and a second
-    /// grid shifted by half a step still cannot contain it. The sale panel
-    /// stays the larger glass.
+    /// grid shifted by half a step still cannot contain it. The price uses
+    /// the same padding as the other sealed panels. The sale panel stays
+    /// the larger glass.
     @Test func widePriceAcrossATileBoundaryIsListed() async throws {
         let tile = SevenSegmentOCR.digitPanelAnalysisMaxSide
         let overlap = tile / 2
@@ -1957,10 +1958,10 @@ struct OCRSevenSegment576Tests {
         )
         let price = SegmentPanel.render(
             rows: [atoms("4.849")],
-            padding: 2,
+            padding: 16,
             bezelLevel: 40,
-            bezelWidth: 4,
-            scale: 8
+            bezelWidth: 8,
+            scale: 6
         )
         try #require(price.width > tile, "price \(price.width) still fits in one \(tile)-pixel tile")
         try #require(price.width > overlap)
