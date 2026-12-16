@@ -144,29 +144,30 @@ public func platformBusinessCardOCRLayout_L2(
 
 /// Get current device capabilities for OCR
 func getCurrentOCRDeviceCapabilities() -> OCRDeviceCapabilities {
+    let neuralEngine = hasNeuralEngine()
     #if os(iOS)
     return OCRDeviceCapabilities(
         hasVisionFramework: true,
-        hasNeuralEngine: hasNeuralEngine(),
+        hasNeuralEngine: neuralEngine,
         maxImageSize: CGSize(width: 4000, height: 4000),
         supportedLanguages: [.english, .spanish, .french, .german],
-        processingPower: hasNeuralEngine() ? .neural : .high
+        processingPower: neuralEngine ? .neural : .high
     )
     #elseif os(macOS)
     return OCRDeviceCapabilities(
         hasVisionFramework: true,
-        hasNeuralEngine: hasNeuralEngine(),
+        hasNeuralEngine: neuralEngine,
         maxImageSize: CGSize(width: 8000, height: 8000),
         supportedLanguages: [.english, .spanish, .french, .german],
-        processingPower: hasNeuralEngine() ? .neural : .high
+        processingPower: neuralEngine ? .neural : .high
     )
     #else
     return OCRDeviceCapabilities(
         hasVisionFramework: false,
-        hasNeuralEngine: hasNeuralEngine(),
+        hasNeuralEngine: neuralEngine,
         maxImageSize: CGSize(width: 2000, height: 2000),
         supportedLanguages: [.english],
-        processingPower: hasNeuralEngine() ? .neural : .low
+        processingPower: neuralEngine ? .neural : .low
     )
     #endif
 }
