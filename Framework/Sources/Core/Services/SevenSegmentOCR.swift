@@ -3359,6 +3359,9 @@ private extension GrayBuffer {
                 for pocket in pockets {
                     let cutLeft = x0 > 0 && pocket.minX <= 0.5
                     let cutRight = x1 < width && pocket.maxX >= CGFloat(tile.width) - 0.5
+                    if y0 == 0, x0 <= 1600 {
+                        print("TILE \(x0),\(y0) pocket \(pocket) cutL \(cutLeft) cutR \(cutRight)")
+                    }
                     if cutLeft || cutRight {
                         slices.append(
                             CutGlassSlice(
@@ -3389,10 +3392,17 @@ private extension GrayBuffer {
             y0 += step
         }
         if Task.isCancelled { return found }
-        for hole in Self.closedCutHoles(slices) where hole.width > hole.height {
-            guard !Self.sealedPanelsOverlap(hole, primary) else { continue }
+        let closed = Self.closedCutHoles(slices)
+        print("SLICES \(slices.count) CLOSED \(closed)")
+        for hole in closed where hole.width > hole.height {
+            guard !Self.sealedPanelsOverlap(hole, primary) else {
+                print("HOLE overlap primary \(hole)")
+                continue
+            }
             let opened = includingInkRing(hole)
-            guard keepAsPriceWindow(opened) else { continue }
+            let kept = keepAsPriceWindow(opened)
+            print("HOLE \(hole) opened \(opened) kept \(kept)")
+            guard kept else { continue }
             admitPrice(opened, excluding: primary, into: &found)
         }
         return found
