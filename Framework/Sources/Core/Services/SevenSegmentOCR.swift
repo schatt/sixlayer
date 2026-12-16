@@ -3392,6 +3392,9 @@ private extension GrayBuffer {
         for hole in Self.closedCutHoles(slices) where hole.width > hole.height {
             guard !Self.sealedPanelsOverlap(hole, primary) else { continue }
             let opened = includingInkRing(hole)
+            // The opened crop is the glass plus its ring. When the stitched
+            // bbox already includes the bezel, that ring is the fallback and
+            // pulls in canvas, so the flat read misses a row the hole still has.
             let readable = keepAsPriceWindow(opened) ? opened : (keepAsPriceWindow(hole) ? hole : nil)
             guard let readable else { continue }
             admitPrice(readable, excluding: primary, into: &found)
