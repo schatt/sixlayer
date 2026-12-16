@@ -465,20 +465,17 @@ public extension SixLayerPlatform {
         }
     }
     
-    /// Default OCR processing mode for this platform
+    /// Default OCR processing mode for this platform.
+    ///
+    /// Uses ``neuralEngineIsAvailable(_:)`` for the platform being chosen.
+    /// Apple silicon Macs and visionOS can select `.neural`. Intel Macs,
+    /// watchOS, and tvOS do not. `.neural` does not configure a Vision
+    /// compute unit; see ``OCRProcessingMode/neural``.
     func defaultOCRProcessingMode(requiresNeuralEngine: Bool) -> OCRProcessingMode {
-        switch self {
-        case .iOS:
-            return requiresNeuralEngine ? .neural : .standard
-        case .macOS:
-            return requiresNeuralEngine ? .accurate : .standard  // macOS doesn't have neural engine
-        case .watchOS:
-            return .fast  // Limited processing power
-        case .tvOS:
-            return .standard
-        case .visionOS:
-            return .neural  // visionOS can handle neural processing for spatial UI
-        }
+        defaultOCRProcessingMode(
+            requiresNeuralEngine: requiresNeuralEngine,
+            neuralEngineAvailable: neuralEngineIsAvailable(.forStrategy(on: self))
+        )
     }
     
     // MARK: - Optimization Properties
