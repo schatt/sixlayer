@@ -58,11 +58,16 @@ public func isVisionFrameworkAvailable() -> Bool {
 
 /// Whether OCR device capabilities should report Vision on `platform`.
 ///
-/// Deliberate red stub for #811: returns false so the policy test fails
-/// until the real platform table lands.
+/// Vision ships on iOS, macOS, tvOS, and visionOS (#237). watchOS does not (#233).
+/// ``getCurrentOCRDeviceCapabilities()`` reads this so the flag is not a
+/// compile-time literal that lumps visionOS in with watchOS (#811).
 func ocrDeviceHasVisionFramework(on platform: SixLayerPlatform) -> Bool {
-    _ = platform
-    return false
+    switch platform {
+    case .iOS, .macOS, .tvOS, .visionOS:
+        return true
+    case .watchOS:
+        return false
+    }
 }
 
 /// Get detailed Vision framework availability information
