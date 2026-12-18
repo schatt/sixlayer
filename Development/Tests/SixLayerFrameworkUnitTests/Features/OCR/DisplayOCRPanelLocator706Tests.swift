@@ -32,6 +32,12 @@ private final class RawVisionBoxCapture: @unchecked Sendable {
 @Suite("Display OCR panel locator load (#706)")
 struct DisplayOCRPanelLocator706Tests {
 
+    /// Callers store the panel localizer under this name. It must be an ML
+    /// Program package so Core ML can schedule it on the Neural Engine (#812).
+    @Test func suggestedPanelModelFileNameIsAnMLPackage() {
+        #expect(DisplayOCRPanelLocator.modelFileName == "PanelLocalizer.mlpackage")
+    }
+
     @Test func coreMLReturnsNilWhenModelFileIsMissing() {
         let missing = URL(fileURLWithPath: "/tmp/display-ocr-lab-missing-\(UUID().uuidString).mlmodel")
         #expect(DisplayOCRPanelLocator.coreML(modelAt: missing) == nil)
