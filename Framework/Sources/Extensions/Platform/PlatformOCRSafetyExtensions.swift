@@ -41,16 +41,12 @@ public enum SafeOCRResult {
 /// Check if Vision framework is available on current platform
 ///
 /// Issue #237: Vision is available on iOS 11+, macOS 10.15+, tvOS 11+, and
-/// visionOS 1+. Earlier versions of this function excluded tvOS/visionOS even
-/// though the Vision framework ships there. Rely on `canImport(Vision)` — if
-/// the compiler can import it, the runtime has it, so no availability guard
-/// is needed for current deployment targets.
+/// visionOS 1+. The platform decision is ``ocrDeviceHasVisionFramework(on:)``.
+/// `canImport(Vision)` stays as the module guard: if the SDK cannot import
+/// Vision, this process does not have it.
 public func isVisionFrameworkAvailable() -> Bool {
-    #if os(watchOS)
-    // Vision text recognition stack is not available for watchOS targets; keep OCR off this platform (#233).
-    return false
-    #elseif canImport(Vision)
-    return true
+    #if canImport(Vision)
+    return ocrDeviceHasVisionFramework(on: .current)
     #else
     return false
     #endif
