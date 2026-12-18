@@ -56,6 +56,15 @@ public func isVisionFrameworkAvailable() -> Bool {
     #endif
 }
 
+/// Whether OCR device capabilities should report Vision on `platform`.
+///
+/// Deliberate red stub for #811: returns false so the policy test fails
+/// until the real platform table lands.
+func ocrDeviceHasVisionFramework(on platform: SixLayerPlatform) -> Bool {
+    _ = platform
+    return false
+}
+
 /// Get detailed Vision framework availability information
 public func getVisionAvailabilityInfo() -> VisionAvailabilityInfo {
     #if os(iOS)
