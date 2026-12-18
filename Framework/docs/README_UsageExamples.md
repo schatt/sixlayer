@@ -513,14 +513,20 @@ try data.write(to: fileURL)
 ### **ML Model Storage**
 
 ```swift
-// Store ML model in Application Support directory
+// Store an ML Program in Application Support, then load it with loadCoreMLModel.
+// That loader is the only path. It sets compute units to `.all` (CPU, GPU, and
+// Neural Engine) unless the caller opts out.
+//
+// Pass an ML Program (`.mlpackage`). A legacy neural-network `.mlmodel` cannot
+// schedule on the Neural Engine; Core ML falls back per op even when compute
+// units are `.all`.
 guard let appSupport = platformApplicationSupportDirectory(createIfNeeded: true) else {
     print("Could not set up Application Support directory for ML models")
     return
 }
 
-let modelURL = appSupport.appendingPathComponent("MyModel.mlmodel")
-// Load or save ML model at modelURL
+let modelURL = appSupport.appendingPathComponent("MyModel.mlpackage")
+let model = try loadCoreMLModel(at: modelURL)
 ```
 
 ### **Error Handling Pattern**

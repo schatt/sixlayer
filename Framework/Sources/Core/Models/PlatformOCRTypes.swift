@@ -1017,6 +1017,9 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
     case fast = "fast"
     case standard = "standard"
     case accurate = "accurate"
+    /// Accurate Vision recognition without a Neural Engine request.
+    /// `VNRecognizeTextRequest` has no compute-unit switch. This mode leaves
+    /// compute on the system default (it does not force CPU-only).
     case neural = "neural"
     case ssocr = "ssocr"
     case step = "step"
@@ -1026,7 +1029,7 @@ public enum OCRProcessingMode: String, CaseIterable, Sendable {
         case .fast: return "Fast"
         case .standard: return "Standard"
         case .accurate: return "Accurate"
-        case .neural: return "Neural Engine"
+        case .neural: return "System compute"
         case .ssocr: return "Seven-segment"
         case .step: return "Core ML steps"
         }

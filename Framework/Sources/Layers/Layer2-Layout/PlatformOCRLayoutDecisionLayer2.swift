@@ -143,42 +143,39 @@ public func platformBusinessCardOCRLayout_L2(
 // MARK: - Helper Functions
 
 /// Get current device capabilities for OCR
-private func getCurrentOCRDeviceCapabilities() -> OCRDeviceCapabilities {
+func getCurrentOCRDeviceCapabilities() -> OCRDeviceCapabilities {
+    let neuralEngine = hasNeuralEngine()
     #if os(iOS)
     return OCRDeviceCapabilities(
         hasVisionFramework: true,
-        hasNeuralEngine: hasNeuralEngine(),
+        hasNeuralEngine: neuralEngine,
         maxImageSize: CGSize(width: 4000, height: 4000),
         supportedLanguages: [.english, .spanish, .french, .german],
-        processingPower: hasNeuralEngine() ? .neural : .high
+        processingPower: neuralEngine ? .neural : .high
     )
     #elseif os(macOS)
     return OCRDeviceCapabilities(
         hasVisionFramework: true,
-        hasNeuralEngine: false,
+        hasNeuralEngine: neuralEngine,
         maxImageSize: CGSize(width: 8000, height: 8000),
         supportedLanguages: [.english, .spanish, .french, .german],
-        processingPower: .high
+        processingPower: neuralEngine ? .neural : .high
     )
     #else
     return OCRDeviceCapabilities(
         hasVisionFramework: false,
-        hasNeuralEngine: false,
+        hasNeuralEngine: neuralEngine,
         maxImageSize: CGSize(width: 2000, height: 2000),
         supportedLanguages: [.english],
-        processingPower: .low
+        processingPower: neuralEngine ? .neural : .low
     )
     #endif
 }
 
-/// Check if device has Neural Engine
+/// Whether this process's hardware has a Neural Engine.
+/// watchOS and tvOS stay off; visionOS stays on. See ``neuralEngineIsAvailable(_:)``.
 private func hasNeuralEngine() -> Bool {
-    #if os(iOS)
-    // Check for Neural Engine availability
-    return ProcessInfo.processInfo.processorCount >= 6
-    #else
-    return false
-    #endif
+    neuralEngineIsAvailable(.current)
 }
 
 /// Determine maximum image size based on context and capabilities
