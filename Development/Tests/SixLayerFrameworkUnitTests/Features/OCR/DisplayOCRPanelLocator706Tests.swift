@@ -218,13 +218,15 @@ struct DisplayOCRPanelLocator706Tests {
     }
 
     // MARK: - CoreML source cache fingerprint (#724)
+    // Flat `.mlmodel` fixtures. The suggested name is a package directory
+    // (`modelFileName`); cache eligibility follows the filesystem, not that name.
 
     @Test func sourceFingerprintChangesWhenFileIsOverwritten() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ocr-724-fp-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        let url = dir.appendingPathComponent("PanelLocalizer.mlmodel")
         try Data("model-v1".utf8).write(to: url)
         let first = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: url))
         try Data("model-v2-longer-bytes".utf8).write(to: url)
@@ -241,7 +243,7 @@ struct DisplayOCRPanelLocator706Tests {
         defer { try? FileManager.default.removeItem(at: root) }
         let package = root.appendingPathComponent("Panel.mlpackage", isDirectory: true)
         try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
-        let file = root.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        let file = root.appendingPathComponent("PanelLocalizer.mlmodel")
         try Data("model-v1".utf8).write(to: file)
 
         #expect(DisplayOCRPanelLocator.usesCompiledModelCache(forSourceAt: file))
@@ -282,7 +284,7 @@ struct DisplayOCRPanelLocator706Tests {
             .appendingPathComponent("ocr-724-corrupt-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let corrupt = dir.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        let corrupt = dir.appendingPathComponent("PanelLocalizer.mlmodel")
         try Data("not a Core ML model".utf8).write(to: corrupt)
         switch DisplayOCRPanelLocator.loadCoreML(modelAt: corrupt) {
         case .failed(.corrupt):
@@ -340,7 +342,7 @@ struct DisplayOCRPanelLocator706Tests {
             .appendingPathComponent("ocr-724-cache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent(DisplayOCRPanelLocator.modelFileName)
+        let url = dir.appendingPathComponent("PanelLocalizer.mlmodel")
         try Data("model-v1".utf8).write(to: url)
         let firstFingerprint = try #require(DisplayOCRPanelLocator.sourceFingerprint(at: url))
         let compiled = dir.appendingPathComponent("seeded.mlmodelc", isDirectory: true)
