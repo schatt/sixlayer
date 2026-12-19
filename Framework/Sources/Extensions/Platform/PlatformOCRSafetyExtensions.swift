@@ -66,6 +66,20 @@ func ocrDeviceHasVisionFramework(on platform: SixLayerPlatform) -> Bool {
     }
 }
 
+/// Vision availability info for `platform`.
+///
+/// Deliberate red stub for #814: every platform comes back Unknown and
+/// unavailable, so the policy test fails until the real table lands.
+func visionAvailabilityInfo(on platform: SixLayerPlatform) -> VisionAvailabilityInfo {
+    _ = platform
+    return VisionAvailabilityInfo(
+        platform: "Unknown",
+        isAvailable: false,
+        minVersion: "N/A",
+        isCompatible: false
+    )
+}
+
 /// Get detailed Vision framework availability information
 public func getVisionAvailabilityInfo() -> VisionAvailabilityInfo {
     #if os(iOS)
