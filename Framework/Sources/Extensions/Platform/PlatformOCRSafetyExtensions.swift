@@ -78,22 +78,20 @@ func visionAvailabilityInfo(on platform: SixLayerPlatform) -> VisionAvailability
     #else
     let available = false
     #endif
-    let (name, minVersion): (String, String) = {
+    let minVersion: String = {
         switch platform {
-        case .iOS:
-            return ("iOS", "11.0")
+        case .iOS, .tvOS:
+            return "11.0"
         case .macOS:
-            return ("macOS", "10.15")
-        case .tvOS:
-            return ("tvOS", "11.0")
+            return "10.15"
         case .visionOS:
-            return ("visionOS", "1.0")
+            return "1.0"
         case .watchOS:
-            return ("watchOS", "N/A")
+            return "N/A"
         }
     }()
     return VisionAvailabilityInfo(
-        platform: name,
+        platform: platform.rawValue,
         isAvailable: available,
         minVersion: minVersion,
         isCompatible: available
