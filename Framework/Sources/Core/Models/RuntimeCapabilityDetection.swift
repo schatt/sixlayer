@@ -1402,8 +1402,8 @@ public struct TestingCapabilityDetection {
                 supportsVoiceOver: true, // Apple TV supports VoiceOver
                 supportsSwitchControl: true, // Apple TV supports Switch Control
                 supportsAssistiveTouch: false, // Apple TV doesn't have AssistiveTouch
-                supportsVision: false, // Apple TV doesn't support Vision framework
-                supportsOCR: false, // Apple TV doesn't support OCR
+                supportsVision: true, // Apple TV ships Vision (#237)
+                supportsOCR: true, // OCR follows Vision
                 supportsSecurityScopedResources: false, // tvOS doesn't support security-scoped resources
                 supportsSecurityScopedBookmarks: false // tvOS doesn't support bookmark persistence
             )
