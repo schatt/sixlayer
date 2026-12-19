@@ -40,9 +40,21 @@ struct PlatformGraphicsOCRSafetyUnitTests {
         #expect(info.minVersion == "10.15")
         #expect(info.isAvailable)
         #expect(info.isCompatible)
-        #else
-        #expect(info.platform == "Unknown")
+        #elseif os(tvOS)
+        #expect(info.platform == "tvOS")
+        #expect(info.minVersion == "11.0")
+        #expect(info.isAvailable)
+        #expect(info.isCompatible)
+        #elseif os(visionOS)
+        #expect(info.platform == "visionOS")
+        #expect(info.minVersion == "1.0")
+        #expect(info.isAvailable)
+        #expect(info.isCompatible)
+        #elseif os(watchOS)
+        #expect(info.platform == "watchOS")
+        #expect(info.minVersion == "N/A")
         #expect(!info.isAvailable)
+        #expect(!info.isCompatible)
         #endif
     }
 

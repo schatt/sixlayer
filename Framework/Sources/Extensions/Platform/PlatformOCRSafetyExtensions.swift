@@ -66,55 +66,41 @@ func ocrDeviceHasVisionFramework(on platform: SixLayerPlatform) -> Bool {
     }
 }
 
+/// Vision availability info for `platform`.
+///
+/// Minimum versions match the previous iOS and macOS reports, and the
+/// runtime detector for tvOS 11 and visionOS 1 (#237). Current deployment
+/// targets are above those minimums. watchOS does not ship Vision (#233).
+/// Availability follows ``ocrDeviceHasVisionFramework(on:)``.
+func visionAvailabilityInfo(on platform: SixLayerPlatform) -> VisionAvailabilityInfo {
+    #if canImport(Vision)
+    let available = ocrDeviceHasVisionFramework(on: platform)
+    #else
+    let available = false
+    #endif
+    let minVersion: String = {
+        switch platform {
+        case .iOS, .tvOS:
+            return "11.0"
+        case .macOS:
+            return "10.15"
+        case .visionOS:
+            return "1.0"
+        case .watchOS:
+            return "N/A"
+        }
+    }()
+    return VisionAvailabilityInfo(
+        platform: platform.rawValue,
+        isAvailable: available,
+        minVersion: minVersion,
+        isCompatible: available
+    )
+}
+
 /// Get detailed Vision framework availability information
 public func getVisionAvailabilityInfo() -> VisionAvailabilityInfo {
-    #if os(iOS)
-    let platform = "iOS"
-    let minVersion = "11.0"
-    #if canImport(Vision)
-    let isAvailable: Bool
-    let isCompatible: Bool
-    if #available(iOS 11.0, *) {
-        isAvailable = true
-        isCompatible = true
-    } else {
-        isAvailable = false
-        isCompatible = false
-    }
-    #else
-    let isAvailable = false
-    let isCompatible = false
-    #endif
-    #elseif os(macOS)
-    let platform = "macOS"
-    let minVersion = "10.15"
-    #if canImport(Vision)
-    let isAvailable: Bool
-    let isCompatible: Bool
-    if #available(macOS 10.15, *) {
-        isAvailable = true
-        isCompatible = true
-    } else {
-        isAvailable = false
-        isCompatible = false
-    }
-    #else
-    let isAvailable = false
-    let isCompatible = false
-    #endif
-    #else
-    let platform = "Unknown"
-    let minVersion = "N/A"
-    let isAvailable = false
-    let isCompatible = false
-    #endif
-    
-    return VisionAvailabilityInfo(
-        platform: platform,
-        isAvailable: isAvailable,
-        minVersion: minVersion,
-        isCompatible: isCompatible
-    )
+    visionAvailabilityInfo(on: .current)
 }
 
 /// Check if Vision OCR is specifically available
