@@ -120,6 +120,8 @@ public typealias CoreMLStepFillRunner = @Sendable (OCRProcessingMode, CGImage) a
 public enum CoreMLStepSupply: @unchecked Sendable {
     case url(URL)
     #if canImport(CoreML)
+    /// An already loaded model. Load it with ``loadCoreMLModel(at:computeUnits:)``
+    /// so compute units allow the Neural Engine. This case does not reload.
     case model(MLModel)
     #endif
     case runner(CoreMLStepRunner)
@@ -706,13 +708,7 @@ public struct CoreMLStepSequence: @unchecked Sendable {
 
     #if canImport(CoreML)
     private static func loadModel(at url: URL) -> MLModel? {
-        if url.pathExtension == "mlmodelc" {
-            return try? MLModel(contentsOf: url)
-        }
-        guard let compiledURL = try? MLModel.compileModel(at: url) else {
-            return nil
-        }
-        return try? MLModel(contentsOf: compiledURL)
+        try? loadCoreMLModel(at: url)
     }
 
     private static func prediction(

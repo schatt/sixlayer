@@ -41,70 +41,66 @@ public enum SafeOCRResult {
 /// Check if Vision framework is available on current platform
 ///
 /// Issue #237: Vision is available on iOS 11+, macOS 10.15+, tvOS 11+, and
-/// visionOS 1+. Earlier versions of this function excluded tvOS/visionOS even
-/// though the Vision framework ships there. Rely on `canImport(Vision)` — if
-/// the compiler can import it, the runtime has it, so no availability guard
-/// is needed for current deployment targets.
+/// visionOS 1+. The platform decision is ``ocrDeviceHasVisionFramework(on:)``.
+/// `canImport(Vision)` stays as the module guard: if the SDK cannot import
+/// Vision, this process does not have it.
 public func isVisionFrameworkAvailable() -> Bool {
-    #if os(watchOS)
-    // Vision text recognition stack is not available for watchOS targets; keep OCR off this platform (#233).
-    return false
-    #elseif canImport(Vision)
-    return true
+    #if canImport(Vision)
+    return ocrDeviceHasVisionFramework(on: .current)
     #else
     return false
     #endif
 }
 
+/// Whether OCR device capabilities should report Vision on `platform`.
+///
+/// Vision ships on iOS, macOS, tvOS, and visionOS (#237). watchOS does not (#233).
+/// ``getCurrentOCRDeviceCapabilities()`` reads this so the flag is not a
+/// compile-time literal that lumps visionOS in with watchOS (#811).
+func ocrDeviceHasVisionFramework(on platform: SixLayerPlatform) -> Bool {
+    switch platform {
+    case .iOS, .macOS, .tvOS, .visionOS:
+        return true
+    case .watchOS:
+        return false
+    }
+}
+
+/// Vision availability info for `platform`.
+///
+/// Minimum versions match the previous iOS and macOS reports, and the
+/// runtime detector for tvOS 11 and visionOS 1 (#237). Current deployment
+/// targets are above those minimums. watchOS does not ship Vision (#233).
+/// Availability follows ``ocrDeviceHasVisionFramework(on:)``.
+func visionAvailabilityInfo(on platform: SixLayerPlatform) -> VisionAvailabilityInfo {
+    #if canImport(Vision)
+    let available = ocrDeviceHasVisionFramework(on: platform)
+    #else
+    let available = false
+    #endif
+    let minVersion: String = {
+        switch platform {
+        case .iOS, .tvOS:
+            return "11.0"
+        case .macOS:
+            return "10.15"
+        case .visionOS:
+            return "1.0"
+        case .watchOS:
+            return "N/A"
+        }
+    }()
+    return VisionAvailabilityInfo(
+        platform: platform.rawValue,
+        isAvailable: available,
+        minVersion: minVersion,
+        isCompatible: available
+    )
+}
+
 /// Get detailed Vision framework availability information
 public func getVisionAvailabilityInfo() -> VisionAvailabilityInfo {
-    #if os(iOS)
-    let platform = "iOS"
-    let minVersion = "11.0"
-    #if canImport(Vision)
-    let isAvailable: Bool
-    let isCompatible: Bool
-    if #available(iOS 11.0, *) {
-        isAvailable = true
-        isCompatible = true
-    } else {
-        isAvailable = false
-        isCompatible = false
-    }
-    #else
-    let isAvailable = false
-    let isCompatible = false
-    #endif
-    #elseif os(macOS)
-    let platform = "macOS"
-    let minVersion = "10.15"
-    #if canImport(Vision)
-    let isAvailable: Bool
-    let isCompatible: Bool
-    if #available(macOS 10.15, *) {
-        isAvailable = true
-        isCompatible = true
-    } else {
-        isAvailable = false
-        isCompatible = false
-    }
-    #else
-    let isAvailable = false
-    let isCompatible = false
-    #endif
-    #else
-    let platform = "Unknown"
-    let minVersion = "N/A"
-    let isAvailable = false
-    let isCompatible = false
-    #endif
-    
-    return VisionAvailabilityInfo(
-        platform: platform,
-        isAvailable: isAvailable,
-        minVersion: minVersion,
-        isCompatible: isCompatible
-    )
+    visionAvailabilityInfo(on: .current)
 }
 
 /// Check if Vision OCR is specifically available

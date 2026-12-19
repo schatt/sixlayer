@@ -3347,14 +3347,25 @@ private extension GrayBuffer {
         return regions
     }
 
+    /// Glass that crosses an interior tile cut. `openLeft` / `openRight`
+    /// mean the hole continues past that cut, so the slice is not a window yet.
+    private struct CutGlassSlice {
+        var hole: CGRect
+        var openLeft: Bool
+        var openRight: Bool
+    }
+
     /// Sealed pockets that read as one price row. Tiles stay at the analysis
     /// cap so a full-frame `masks()` is not used (#650). The whole-frame fit
     /// is not used: it sealed Premium and missed Regular on scenario 6.
+    /// A window wider than a tile is open in every tile. Slices that cross
+    /// an interior cut are stitched and read on the full frame (#810).
     private func pricePanels(excluding primary: CGRect) -> [CGRect] {
         let tileSide = SevenSegmentOCR.digitPanelAnalysisMaxSide
         let step = max(1, tileSide / 2)
         let speckFloor = max(width * height, 1)
         var found: [CGRect] = []
+        var slices: [CutGlassSlice] = []
         var y0 = 0
         while y0 < height {
             let y1 = min(height, y0 + tileSide)
@@ -3365,18 +3376,30 @@ private extension GrayBuffer {
                 guard x1 - x0 > 16, y1 - y0 > 16 else { break }
                 let tile = cropped(x0: x0, y0: y0, x1: x1, y1: y1)
                 let raw = tile.masks()
-                let pockets = tile.sealedPanels(
+                let pockets = tile.pricePockets(
                     in: raw.dark,
-                    minimumAreaDivisor: speckFloor,
-                    requireLargestGlass: false,
-                    trimDarkMargin: false
-                ) + tile.sealedPanels(
+                    speckFloor: speckFloor,
+                    floodLeft: x0 == 0,
+                    floodRight: x1 >= width
+                ) + tile.pricePockets(
                     in: raw.light,
-                    minimumAreaDivisor: speckFloor,
-                    requireLargestGlass: false,
-                    trimDarkMargin: false
+                    speckFloor: speckFloor,
+                    floodLeft: x0 == 0,
+                    floodRight: x1 >= width
                 )
                 for pocket in pockets {
+                    let cutLeft = x0 > 0 && pocket.minX <= 0.5
+                    let cutRight = x1 < width && pocket.maxX >= CGFloat(tile.width) - 0.5
+                    if cutLeft || cutRight {
+                        slices.append(
+                            CutGlassSlice(
+                                hole: pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0)),
+                                openLeft: cutLeft,
+                                openRight: cutRight
+                            )
+                        )
+                        continue
+                    }
                     // One line of digits is wider than it is tall. Skip the
                     // flat read for the rest, and for the sale glass itself.
                     guard pocket.width > pocket.height else { continue }
@@ -3384,10 +3407,11 @@ private extension GrayBuffer {
                     guard !Self.sealedPanelsOverlap(mappedHole, primary) else { continue }
                     let opened = tile.includingInkRing(pocket)
                     guard tile.keepAsPriceWindow(opened) else { continue }
-                    let mapped = opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
-                    guard !Self.sealedPanelsOverlap(mapped, primary) else { continue }
-                    guard !found.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { continue }
-                    found.append(mapped)
+                    admitPrice(
+                        opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0)),
+                        excluding: primary,
+                        into: &found
+                    )
                 }
                 if x1 >= width { break }
                 x0 += step
@@ -3395,7 +3419,90 @@ private extension GrayBuffer {
             if y1 >= height { break }
             y0 += step
         }
+        if Task.isCancelled { return found }
+        for hole in Self.closedCutHoles(slices) where hole.width > hole.height {
+            guard !Self.sealedPanelsOverlap(hole, primary) else { continue }
+            let opened = includingInkRing(hole)
+            // The opened crop is the glass plus its ring. When the stitched
+            // bbox already includes the bezel, that ring is the fallback and
+            // pulls in canvas, so the flat read misses a row the hole still has.
+            let readable = keepAsPriceWindow(opened) ? opened : (keepAsPriceWindow(hole) ? hole : nil)
+            guard let readable else { continue }
+            admitPrice(readable, excluding: primary, into: &found)
+        }
         return found
+    }
+
+    /// Price-pass pockets. Interior tile cuts are not flooded, so glass that
+    /// crosses a cut stays a component. Image borders are still outside.
+    private func pricePockets(
+        in mask: Mask,
+        speckFloor: Int,
+        floodLeft: Bool,
+        floodRight: Bool
+    ) -> [CGRect] {
+        sealedPanels(
+            in: mask,
+            minimumAreaDivisor: speckFloor,
+            minimumWidth: 4,
+            requireLargestGlass: false,
+            trimDarkMargin: false,
+            floodLeft: floodLeft,
+            floodRight: floodRight
+        )
+    }
+
+    private func admitPrice(_ mapped: CGRect, excluding primary: CGRect, into found: inout [CGRect]) {
+        guard !Self.sealedPanelsOverlap(mapped, primary) else { return }
+        guard !found.contains(where: { Self.sealedPanelsOverlap($0, mapped) }) else { return }
+        found.append(mapped)
+    }
+
+    /// Union slices of one hole. Drop a union that still runs off a cut.
+    private static func closedCutHoles(_ slices: [CutGlassSlice]) -> [CGRect] {
+        guard !slices.isEmpty else { return [] }
+        var parent = Array(slices.indices)
+        func find(_ index: Int) -> Int {
+            var index = index
+            while parent[index] != index {
+                parent[index] = parent[parent[index]]
+                index = parent[index]
+            }
+            return index
+        }
+        func yOverlap(_ a: CGRect, _ b: CGRect) -> Bool {
+            let overlap = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+            let shorter = min(a.height, b.height)
+            return shorter > 0 && overlap > shorter * 0.5
+        }
+        func xContinues(_ a: CGRect, _ b: CGRect) -> Bool {
+            min(a.maxX, b.maxX) - max(a.minX, b.minX) > 0
+        }
+        for left in slices.indices {
+            for right in slices.indices.dropFirst(left + 1) {
+                guard yOverlap(slices[left].hole, slices[right].hole),
+                      xContinues(slices[left].hole, slices[right].hole) else { continue }
+                let root = find(right)
+                parent[root] = find(left)
+            }
+        }
+        var groups: [Int: [CutGlassSlice]] = [:]
+        for index in slices.indices {
+            groups[find(index), default: []].append(slices[index])
+        }
+        return groups.values.compactMap { members in
+            guard let first = members.first else { return nil }
+            var left = first
+            var right = first
+            var hole = first.hole
+            for member in members.dropFirst() {
+                hole = hole.union(member.hole)
+                if member.hole.minX < left.hole.minX { left = member }
+                if member.hole.maxX > right.hole.maxX { right = member }
+            }
+            guard !left.openLeft, !right.openRight else { return nil }
+            return hole
+        }
     }
 
     /// The glass hole stops at the ink. Expand by the dark ring measured
@@ -3588,12 +3695,17 @@ private extension GrayBuffer {
     /// `minimumAreaDivisor` and `minimumSide` are the sale-glass floor.
     /// A price pass lowers them and does not require the largest pocket to
     /// be glass, so a one-line window survives next to the pump face.
+    /// `floodLeft` and `floodRight` stay on for that sale pass. The price
+    /// pass turns off an interior tile cut so glass that crosses it is kept.
     private func sealedPanels(
         in mask: Mask,
         minimumAreaDivisor: Int = 200,
         minimumSide: Int = 40,
+        minimumWidth: Int? = nil,
         requireLargestGlass: Bool = true,
-        trimDarkMargin: Bool = true
+        trimDarkMargin: Bool = true,
+        floodLeft: Bool = true,
+        floodRight: Bool = true
     ) -> [CGRect] {
         let width = mask.width
         let height = mask.height
@@ -3612,9 +3724,15 @@ private extension GrayBuffer {
             push(x, 0)
             push(x, height - 1)
         }
-        for y in 0..<height {
-            push(0, y)
-            push(width - 1, y)
+        if floodLeft {
+            for y in 0..<height {
+                push(0, y)
+            }
+        }
+        if floodRight {
+            for y in 0..<height {
+                push(width - 1, y)
+            }
         }
         var head = 0
         while head < queue.count {
@@ -3660,10 +3778,11 @@ private extension GrayBuffer {
         }
         // Counter holes inside an 8 are sealed too. Require a glass-sized
         // pocket that is still clearly smaller than a full-frame photo.
+        let minWidth = minimumWidth ?? minimumSide
         func glassSized(_ pocket: (area: Int, minX: Int, minY: Int, maxX: Int, maxY: Int)) -> Bool {
             pocket.area >= max(400, count / minimumAreaDivisor)
                 && pocket.area * 100 < count * 85
-                && pocket.maxX - pocket.minX + 1 >= minimumSide
+                && pocket.maxX - pocket.minX + 1 >= minWidth
                 && pocket.maxY - pocket.minY + 1 >= minimumSide
         }
         let ordered = pockets.sorted { $0.area > $1.area }

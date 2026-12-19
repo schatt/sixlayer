@@ -50,7 +50,11 @@ struct DisplayOCRModelSourceFingerprint: Equatable, Sendable {
 /// keeps the classical panel finder.
 public struct DisplayOCRPanelLocator: @unchecked Sendable {
     public static let panelLabel = "panel"
-    public static let modelFileName = "PanelLocalizer.mlmodel"
+    /// Suggested filename for a panel localizer stored by the app.
+    /// Use an ML Program package so Core ML can schedule it on the Neural Engine.
+    /// A legacy neural-network `.mlmodel` can still be loaded, but it cannot
+    /// schedule on the Neural Engine (#807 / #812).
+    public static let modelFileName = "PanelLocalizer.mlpackage"
     static let minimumConfidence: Float = 0.3
 
     private let region: (CGImage) -> CGRect?
@@ -273,7 +277,7 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
         if usesCompiledModelCache(forSourceAt: url),
            let cached = cachedCompiledURL(sourcePath: key, fingerprint: fingerprint),
            FileManager.default.fileExists(atPath: cached.path),
-           let model = try? MLModel(contentsOf: cached) {
+           let model = try? loadCoreMLModel(at: cached) {
             return model
         }
         let compiledURL: URL
@@ -283,7 +287,7 @@ public struct DisplayOCRPanelLocator: @unchecked Sendable {
             guard let compiled = try? MLModel.compileModel(at: url) else { return nil }
             compiledURL = compiled
         }
-        guard let model = try? MLModel(contentsOf: compiledURL) else { return nil }
+        guard let model = try? loadCoreMLModel(at: compiledURL) else { return nil }
         if usesCompiledModelCache(forSourceAt: url) {
             storeCompiledURL(compiledURL, sourcePath: key, fingerprint: fingerprint)
         }

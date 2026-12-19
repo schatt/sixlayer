@@ -157,8 +157,15 @@ open class VisionSafetyTests: BaseTestClass {
         #expect(availability.platform == "iOS", "Should identify iOS platform")
         #elseif os(macOS)
         #expect(availability.platform == "macOS", "Should identify macOS platform")
-        #else
-        #expect(availability.platform == "Unknown", "Should identify unknown platform")
+        #elseif os(tvOS)
+        #expect(availability.platform == "tvOS", "Should identify tvOS platform")
+        #expect(availability.isAvailable, "tvOS ships Vision")
+        #elseif os(visionOS)
+        #expect(availability.platform == "visionOS", "Should identify visionOS platform")
+        #expect(availability.isAvailable, "visionOS ships Vision")
+        #elseif os(watchOS)
+        #expect(availability.platform == "watchOS", "Should identify watchOS platform")
+        #expect(!availability.isAvailable, "watchOS does not ship Vision")
         #endif
     }
 }
