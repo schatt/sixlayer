@@ -1491,6 +1491,38 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     }
 }
 
+/// OCR service capabilities for `platform`.
+///
+/// Stub for #816: still reports Vision only on iOS and macOS.
+func ocrServiceCapabilities(on platform: SixLayerPlatform) -> OCRCapabilities {
+    switch platform {
+    case .iOS:
+        return OCRCapabilities(
+            supportsVision: true,
+            supportedLanguages: [.english, .spanish, .french, .german, .italian, .portuguese, .chinese, .japanese, .korean, .arabic, .russian],
+            supportedTextTypes: TextType.allCases,
+            maxImageSize: CGSize(width: 4096, height: 4096),
+            processingTimeEstimate: 2.0
+        )
+    case .macOS:
+        return OCRCapabilities(
+            supportsVision: true,
+            supportedLanguages: [.english, .spanish, .french, .german, .italian, .portuguese, .chinese, .japanese, .korean, .arabic, .russian],
+            supportedTextTypes: TextType.allCases,
+            maxImageSize: CGSize(width: 8192, height: 8192),
+            processingTimeEstimate: 1.5
+        )
+    case .tvOS, .visionOS, .watchOS:
+        return OCRCapabilities(
+            supportsVision: false,
+            supportedLanguages: [],
+            supportedTextTypes: [],
+            maxImageSize: .zero,
+            processingTimeEstimate: 0.0
+        )
+    }
+}
+
 // MARK: - Mock OCR Service
 
 /// Mock OCR service for testing
