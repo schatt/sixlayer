@@ -13,15 +13,17 @@ import Testing
 @Suite("Platform test Vision and OCR availability (#815)")
 struct PlatformTestVisionOCRAvailability815Tests {
 
+    /// Vision and OCR ship on every platform except watchOS (#237 / #233).
+    private static let platformAvailability: [(SixLayerPlatform, Bool)] = [
+        (.iOS, true),
+        (.macOS, true),
+        (.tvOS, true),
+        (.visionOS, true),
+        (.watchOS, false),
+    ]
+
     @Test func visionHelperFollowsPlatformPolicy() {
-        let rows: [(SixLayerPlatform, Bool)] = [
-            (.iOS, true),
-            (.macOS, true),
-            (.tvOS, true),
-            (.visionOS, true),
-            (.watchOS, false),
-        ]
-        for (platform, available) in rows {
+        for (platform, available) in Self.platformAvailability {
             let reported = PlatformTestUtilities.getVisionAvailability(for: platform)
             #expect(reported == available, "\(platform) Vision availability")
             #expect(
@@ -32,14 +34,7 @@ struct PlatformTestVisionOCRAvailability815Tests {
     }
 
     @Test func ocrHelperFollowsPlatformPolicy() {
-        let rows: [(SixLayerPlatform, Bool)] = [
-            (.iOS, true),
-            (.macOS, true),
-            (.tvOS, true),
-            (.visionOS, true),
-            (.watchOS, false),
-        ]
-        for (platform, available) in rows {
+        for (platform, available) in Self.platformAvailability {
             let reported = PlatformTestUtilities.getOCRAvailability(for: platform)
             #expect(reported == available, "\(platform) OCR availability")
             #expect(
