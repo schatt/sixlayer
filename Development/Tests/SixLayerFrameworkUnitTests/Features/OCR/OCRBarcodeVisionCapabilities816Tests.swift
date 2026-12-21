@@ -13,11 +13,9 @@ import Testing
 @Suite("OCR and barcode Vision capabilities (#816)")
 struct OCRBarcodeVisionCapabilities816Tests {
 
-    private let platforms: [SixLayerPlatform] = [.iOS, .macOS, .tvOS, .visionOS, .watchOS]
-
     @Test func ocrCapabilitiesReportVisionOnPlatformsThatShipIt() {
         // Vision ships on iOS, macOS, tvOS, and visionOS (#237). watchOS does not (#233).
-        for platform in platforms {
+        for platform in SixLayerPlatform.allCases {
             let capabilities = ocrServiceCapabilities(on: platform)
             let expected = ocrDeviceHasVisionFramework(on: platform)
             #expect(
@@ -40,7 +38,7 @@ struct OCRBarcodeVisionCapabilities816Tests {
     }
 
     @Test func barcodeCapabilitiesReportVisionOnPlatformsThatShipIt() {
-        for platform in platforms {
+        for platform in SixLayerPlatform.allCases {
             let capabilities = barcodeServiceCapabilities(on: platform)
             let expected = ocrDeviceHasVisionFramework(on: platform)
             #expect(
@@ -61,8 +59,8 @@ struct OCRBarcodeVisionCapabilities816Tests {
     }
 
     @Test func barcodeAvailabilityFollowsVisionOnEachPlatform() {
-        // Capabilities and isAvailable must agree. tvOS currently reports unavailable.
-        for platform in platforms {
+        // Capabilities and isAvailable must agree on every platform.
+        for platform in SixLayerPlatform.allCases {
             let expected = ocrDeviceHasVisionFramework(on: platform)
             #expect(
                 barcodeServiceHasVision(on: platform) == expected,
