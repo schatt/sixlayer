@@ -1506,6 +1506,47 @@ struct OCRSevenSegment576Tests {
         )
     }
 
+    /// Full-pump lab frame: sale `37.38` / `6.976` and three grade windows (#808).
+    static let labPump3738Photo = "pump_display/lab_pump_7e978ccf/image.png"
+
+    /// Each labeled grade price is a listed panel that is not the sale crop.
+    /// `digitPanelRegion` stays the sale pick. The sale crop's own read is a
+    /// separate failure on this frame.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(
+            atPath: OCRSevenSegment576Tests.sevenSegmentFixtures
+                .appendingPathComponent(OCRSevenSegment576Tests.labPump3738Photo)
+                .path
+        ))
+    )
+    func labPumpFrameListsGradeWindowPrices() async throws {
+        let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.labPump3738Photo)
+        let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let sale = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: image)
+        let prices = regions.filter { !Self.samePanel($0, sale) }
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
+        var reads: [String] = []
+        for region in prices {
+            let rect = region.intersection(bounds).integral
+            guard rect.width > 8, rect.height > 8, let crop = image.cropping(to: rect) else { continue }
+            reads.append(
+                await SevenSegmentOCR.decode(cgImage: crop, localizeDigitPanel: false).extractedText
+            )
+        }
+        let rows = Set(
+            reads.flatMap { text in
+                text.split(separator: "\n").map { $0.replacingOccurrences(of: " ", with: "") }
+            }
+        )
+        let expected = ["5.459", "5.659", "5.859"]
+        let missing = expected.filter { !rows.contains($0) }
+        #expect(
+            missing.isEmpty,
+            "missing \(missing); price windows \(prices) reads \(reads); sale \(sale)"
+        )
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
