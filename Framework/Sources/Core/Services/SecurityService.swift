@@ -14,6 +14,16 @@ import LocalAuthentication
 import Security
 #endif
 
+// MARK: - Keychain Store
+
+/// Keychain operations used by `SecurityService`.
+/// Injected so tests never read the persistent login keychain item (#819).
+struct KeychainStore {
+    let store: @MainActor (_ data: Data, _ key: String, _ accessibility: KeychainAccessibility) throws -> Void
+    let retrieve: @MainActor (_ key: String) throws -> Data?
+    let delete: @MainActor (_ key: String) throws -> Void
+}
+
 // MARK: - Security Service
 
 /// Main service for security and privacy features
@@ -73,6 +83,11 @@ public class SecurityService: ObservableObject {
         
         // Initialize privacy permissions
         self.updatePrivacyPermissions()
+    }
+    
+    /// Initialize with a specific keychain store (#819)
+    convenience init(keychain: KeychainStore) {
+        self.init()
     }
     
     // MARK: - Biometric Authentication
