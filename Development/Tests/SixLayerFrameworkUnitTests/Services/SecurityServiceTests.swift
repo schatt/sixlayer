@@ -2,11 +2,28 @@ import Testing
 import Foundation
 @testable import SixLayerFramework
 
+/// Keychain stand-in that lives only as long as one test (#819)
+@MainActor
+private final class InMemoryKeychain {
+    private(set) var items: [String: Data] = [:]
+    
+    var store: KeychainStore {
+        KeychainStore(
+            store: { data, key, _ in self.items[key] = data },
+            retrieve: { key in self.items[key] },
+            delete: { key in self.items[key] = nil }
+        )
+    }
+}
+
 /// Functional tests for SecurityService
 /// Tests the actual functionality of the security service
 /// NOTE: SecurityService is @MainActor, so tests need to be @MainActor too
 @Suite("Security Service")
 open class SecurityServiceTests: BaseTestClass {
+    
+    /// Renaming this item would orphan keys that apps have already stored
+    private static let encryptionKeyName = "SixLayerFramework.encryption.key"
     
     // MARK: - Service Initialization Tests
     
@@ -117,77 +134,76 @@ open class SecurityServiceTests: BaseTestClass {
     
     // MARK: - Data Encryption Tests
     
+    // These use an in-memory keychain. Encrypting without a key otherwise reads one fixed,
+    // persistent login keychain item, which can block CI on a permission dialog (#819).
+    
     @Test @MainActor func testEncryptData() throws {
-        // Given: SecurityService and test data
-        let service = SecurityService()
-        let testData = "Hello, World!".data(using: .utf8)!
+        let keychain = InMemoryKeychain()
+        let service = SecurityService(keychain: keychain.store)
+        let testData = Data("Hello, World!".utf8)
         
-        // When: Encrypting data
-        // Note: Encryption may fail in test environment without proper keychain setup
-        do {
-            let encrypted = try service.encrypt(testData)
-            
-            // Then: Should return encrypted data
-            #expect(encrypted.count > 0, "Encrypted data should not be empty")
-            #expect(encrypted != testData, "Encrypted data should differ from original")
-        } catch {
-            // Encryption may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
-        }
+        #if os(iOS) || os(macOS)
+        let encrypted = try service.encrypt(testData)
+        
+        #expect(encrypted != testData, "Encrypted data should differ from original")
+        #expect(Array(keychain.items.keys) == [Self.encryptionKeyName], "Generated key should go to the injected keychain")
+        #else
+        #expect(throws: SecurityServiceError.self) { try service.encrypt(testData) }
+        #endif
     }
     
     @Test @MainActor func testDecryptData() throws {
-        // Given: SecurityService
-        let service = SecurityService()
-        let testData = "Hello, World!".data(using: .utf8)!
+        let keychain = InMemoryKeychain()
+        let testData = Data("Hello, World!".utf8)
         
-        // When: Encrypting and then decrypting data
-        do {
-            let encrypted = try service.encrypt(testData)
-            let decrypted = try service.decrypt(encrypted)
-            
-            // Then: Decrypted data should match original
-            #expect(decrypted == testData, "Decrypted data should match original")
-        } catch {
-            // Encryption/decryption may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
+        #if os(iOS) || os(macOS)
+        let encrypted = try SecurityService(keychain: keychain.store).encrypt(testData)
+        let generatedKey = try #require(keychain.items[Self.encryptionKeyName])
+        
+        // A second service must reuse the stored key, not generate another one
+        let decrypted = try SecurityService(keychain: keychain.store).decrypt(encrypted)
+        
+        #expect(decrypted == testData, "Decrypted data should match original")
+        #expect(keychain.items == [Self.encryptionKeyName: generatedKey], "Stored key should be unchanged")
+        #else
+        #expect(throws: SecurityServiceError.self) {
+            try SecurityService(keychain: keychain.store).decrypt(testData)
         }
+        #endif
     }
     
     @Test @MainActor func testEncryptString() throws {
-        // Given: SecurityService and test string
-        let service = SecurityService()
+        let keychain = InMemoryKeychain()
+        let service = SecurityService(keychain: keychain.store)
         let testString = "Hello, World!"
         
-        // When: Encrypting string
-        do {
-            let encrypted = try service.encryptString(testString)
-            
-            // Then: Should return base64 encoded string
-            #expect(!encrypted.isEmpty, "Encrypted string should not be empty")
-            #expect(encrypted != testString, "Encrypted string should differ from original")
-        } catch {
-            // Encryption may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
-        }
+        #if os(iOS) || os(macOS)
+        let encrypted = try service.encryptString(testString)
+        
+        #expect(encrypted != testString, "Encrypted string should differ from original")
+        #expect(Data(base64Encoded: encrypted) != nil, "Encrypted string should be base64")
+        #expect(Array(keychain.items.keys) == [Self.encryptionKeyName], "Generated key should go to the injected keychain")
+        #else
+        #expect(throws: SecurityServiceError.self) { try service.encryptString(testString) }
+        #endif
     }
     
     @Test @MainActor func testDecryptString() throws {
-        // Given: SecurityService and test string
-        let service = SecurityService()
+        let keychain = InMemoryKeychain()
+        let service = SecurityService(keychain: keychain.store)
         let testString = "Hello, World!"
         
-        // When: Encrypting and then decrypting string
-        do {
-            let encrypted = try service.encryptString(testString)
-            let decrypted = try service.decryptString(encrypted)
-            
-            // Then: Decrypted string should match original
-            #expect(decrypted == testString, "Decrypted string should match original")
-        } catch {
-            // Encryption/decryption may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
+        #if os(iOS) || os(macOS)
+        let encrypted = try service.encryptString(testString)
+        let decrypted = try service.decryptString(encrypted)
+        
+        #expect(decrypted == testString, "Decrypted string should match original")
+        #expect(Array(keychain.items.keys) == [Self.encryptionKeyName], "Generated key should go to the injected keychain")
+        #else
+        #expect(throws: SecurityServiceError.self) {
+            try service.decryptString(Data(testString.utf8).base64EncodedString())
         }
+        #endif
     }
     
     // MARK: - Privacy Permission Tests
