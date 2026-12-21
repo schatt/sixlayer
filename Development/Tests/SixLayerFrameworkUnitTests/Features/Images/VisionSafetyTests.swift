@@ -40,9 +40,9 @@ open class VisionSafetyTests: BaseTestClass {
         // Then: Should return appropriate availability status
         let platform = SixLayerPlatform.current
         switch platform {
-        case .iOS, .macOS:
+        case .iOS, .macOS, .tvOS, .visionOS:
             #expect(isOCRAvailable, "OCR should be available on \(platform)")
-        case .watchOS, .tvOS, .visionOS:
+        case .watchOS:
             #expect(!isOCRAvailable, "OCR should not be available on \(platform)")
         }
     }
@@ -103,6 +103,20 @@ open class VisionSafetyTests: BaseTestClass {
         } else {
             #expect(!isCompatible, "Vision should not be compatible on macOS < 10.15")
         }
+        #elseif os(tvOS)
+        if #available(tvOS 11.0, *) {
+            #expect(isCompatible, "Vision should be compatible on tvOS 11+")
+        } else {
+            #expect(!isCompatible, "Vision should not be compatible on tvOS < 11")
+        }
+        #elseif os(visionOS)
+        if #available(visionOS 1.0, *) {
+            #expect(isCompatible, "Vision should be compatible on visionOS 1+")
+        } else {
+            #expect(!isCompatible, "Vision should not be compatible on visionOS < 1")
+        }
+        #elseif os(watchOS)
+        #expect(!isCompatible, "Vision should not be compatible on watchOS")
         #else
         #expect(!isCompatible, "Vision should not be compatible on unsupported platforms")
         #endif
@@ -180,41 +194,4 @@ private func isVisionOCRAvailable() -> Bool {
 /// Check if Vision framework is compatible with current platform using centralized utilities
 private func isVisionFrameworkCompatible() -> Bool {
     return PlatformTestUtilities.getVisionAvailability(for: SixLayerPlatform.current)
-}
-
-/// Get Vision availability information
-private func getVisionAvailabilityInfo() -> (platform: String, isAvailable: Bool, minVersion: String) {
-    #if os(iOS)
-    let platform = "iOS"
-    let minVersion = "11.0"
-    #if canImport(Vision)
-    let isAvailable: Bool
-    if #available(iOS 11.0, *) {
-        isAvailable = true
-    } else {
-        isAvailable = false
-    }
-    #else
-    let isAvailable = false
-    #endif
-    #elseif os(macOS)
-    let platform = "macOS"
-    let minVersion = "10.15"
-    #if canImport(Vision)
-    let isAvailable: Bool
-    if #available(macOS 10.15, *) {
-        isAvailable = true
-    } else {
-        isAvailable = false
-    }
-    #else
-    let isAvailable = false
-    #endif
-    #else
-    let platform = "Unknown"
-    let minVersion = "N/A"
-    let isAvailable = false
-    #endif
-    
-    return (platform: platform, isAvailable: isAvailable, minVersion: minVersion)
 }
