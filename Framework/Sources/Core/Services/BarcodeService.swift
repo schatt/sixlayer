@@ -304,6 +304,47 @@ public class BarcodeService: BarcodeServiceProtocol, @unchecked Sendable {
     }
 }
 
+/// Barcode service capabilities for `platform`.
+///
+/// Stub for #816: still reports Vision on iOS, macOS, and visionOS, and omits tvOS.
+func barcodeServiceCapabilities(on platform: SixLayerPlatform) -> BarcodeCapabilities {
+    switch platform {
+    case .iOS, .visionOS:
+        return BarcodeCapabilities(
+            supportsVision: true,
+            supportedBarcodeTypes: BarcodeType.allCases,
+            maxImageSize: CGSize(width: 4096, height: 4096),
+            processingTimeEstimate: 1.0
+        )
+    case .macOS:
+        return BarcodeCapabilities(
+            supportsVision: true,
+            supportedBarcodeTypes: BarcodeType.allCases,
+            maxImageSize: CGSize(width: 8192, height: 8192),
+            processingTimeEstimate: 0.8
+        )
+    case .tvOS, .watchOS:
+        return BarcodeCapabilities(
+            supportsVision: false,
+            supportedBarcodeTypes: [],
+            maxImageSize: .zero,
+            processingTimeEstimate: 0.0
+        )
+    }
+}
+
+/// Whether barcode scanning should report Vision on `platform`.
+///
+/// Stub for #816: still omits tvOS, matching `isVisionBarcodeAvailable()`.
+func barcodeServiceHasVision(on platform: SixLayerPlatform) -> Bool {
+    switch platform {
+    case .iOS, .macOS, .visionOS:
+        return true
+    case .tvOS, .watchOS:
+        return false
+    }
+}
+
 // MARK: - Barcode Service Factory
 
 /// Factory for creating barcode services
