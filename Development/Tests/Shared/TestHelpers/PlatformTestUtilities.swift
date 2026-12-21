@@ -15,23 +15,18 @@ import Foundation
 public enum PlatformTestUtilities {
     
     /// Get OCR availability for a platform
+    ///
+    /// OCR follows Vision (`isVisionOCRAvailable()` / #318). Vision ships on
+    /// iOS, macOS, tvOS, and visionOS (#237). watchOS does not (#233).
     public static func getOCRAvailability(for platform: SixLayerPlatform) -> Bool {
-        switch platform {
-        case .iOS, .macOS:
-            return true
-        case .watchOS, .tvOS, .visionOS:
-            return false
-        }
+        getVisionAvailability(for: platform)
     }
     
     /// Get Vision availability for a platform
+    ///
+    /// Matches ``ocrDeviceHasVisionFramework(on:)`` (#815).
     public static func getVisionAvailability(for platform: SixLayerPlatform) -> Bool {
-        switch platform {
-        case .iOS, .macOS:
-            return true
-        case .watchOS, .tvOS, .visionOS:
-            return false
-        }
+        ocrDeviceHasVisionFramework(on: platform)
     }
 
     /// HIG-correct expected minimum interactive-target size for a platform.
