@@ -98,6 +98,10 @@ public class BarcodeService: BarcodeServiceProtocol, @unchecked Sendable {
         guard #available(visionOS 1.0, *) else {
             throw BarcodeError.unsupportedPlatform
         }
+        #elseif os(tvOS)
+        guard #available(tvOS 11.0, *) else {
+            throw BarcodeError.unsupportedPlatform
+        }
         #endif
         
         return try await withCheckedThrowingContinuation { continuation in
@@ -245,56 +249,33 @@ public class BarcodeService: BarcodeServiceProtocol, @unchecked Sendable {
     }
     
     private func isVisionBarcodeAvailable() -> Bool {
-        #if canImport(Vision) && !os(watchOS)
-        #if os(iOS)
-        if #available(iOS 11.0, *) {
-            return true
-        }
-        #elseif os(macOS)
-        if #available(macOS 10.15, *) {
-            return true
-        }
-        #elseif os(visionOS)
-        if #available(visionOS 1.0, *) {
-            return true
-        }
-        #endif
-        #endif
-        return false
+        barcodeServiceHasVision(on: .current)
     }
     
     private func getBarcodeCapabilities() -> BarcodeCapabilities {
-        #if canImport(Vision) && !os(watchOS)
-        #if os(iOS)
-        if #available(iOS 11.0, *) {
-            return BarcodeCapabilities(
-                supportsVision: true,
-                supportedBarcodeTypes: BarcodeType.allCases,
-                maxImageSize: CGSize(width: 4096, height: 4096),
-                processingTimeEstimate: 1.0
-            )
-        }
-        #elseif os(macOS)
-        if #available(macOS 10.15, *) {
-            return BarcodeCapabilities(
-                supportsVision: true,
-                supportedBarcodeTypes: BarcodeType.allCases,
-                maxImageSize: CGSize(width: 8192, height: 8192),
-                processingTimeEstimate: 0.8
-            )
-        }
-        #elseif os(visionOS)
-        if #available(visionOS 1.0, *) {
-            return BarcodeCapabilities(
-                supportsVision: true,
-                supportedBarcodeTypes: BarcodeType.allCases,
-                maxImageSize: CGSize(width: 4096, height: 4096),
-                processingTimeEstimate: 1.0
-            )
-        }
-        #endif
-        #endif
-        
+        barcodeServiceCapabilities(on: .current)
+    }
+}
+
+/// Whether barcode scanning should report Vision on `platform`.
+///
+/// Vision ships on iOS, macOS, tvOS, and visionOS (#237). watchOS does not (#233).
+/// Availability follows ``ocrDeviceHasVisionFramework(on:)``.
+func barcodeServiceHasVision(on platform: SixLayerPlatform) -> Bool {
+    #if canImport(Vision)
+    return ocrDeviceHasVisionFramework(on: platform)
+    #else
+    return false
+    #endif
+}
+
+/// Barcode service capabilities for `platform`.
+///
+/// Vision barcode detection ships on iOS, macOS, tvOS, and visionOS (#237).
+/// watchOS does not (#233). Availability follows ``barcodeServiceHasVision(on:)``.
+/// Current deployment targets are above the Vision minimums.
+func barcodeServiceCapabilities(on platform: SixLayerPlatform) -> BarcodeCapabilities {
+    guard barcodeServiceHasVision(on: platform) else {
         return BarcodeCapabilities(
             supportsVision: false,
             supportedBarcodeTypes: [],
@@ -302,20 +283,7 @@ public class BarcodeService: BarcodeServiceProtocol, @unchecked Sendable {
             processingTimeEstimate: 0.0
         )
     }
-}
-
-/// Barcode service capabilities for `platform`.
-///
-/// Stub for #816: still reports Vision on iOS, macOS, and visionOS, and omits tvOS.
-func barcodeServiceCapabilities(on platform: SixLayerPlatform) -> BarcodeCapabilities {
     switch platform {
-    case .iOS, .visionOS:
-        return BarcodeCapabilities(
-            supportsVision: true,
-            supportedBarcodeTypes: BarcodeType.allCases,
-            maxImageSize: CGSize(width: 4096, height: 4096),
-            processingTimeEstimate: 1.0
-        )
     case .macOS:
         return BarcodeCapabilities(
             supportsVision: true,
@@ -323,25 +291,20 @@ func barcodeServiceCapabilities(on platform: SixLayerPlatform) -> BarcodeCapabil
             maxImageSize: CGSize(width: 8192, height: 8192),
             processingTimeEstimate: 0.8
         )
-    case .tvOS, .watchOS:
+    case .iOS, .tvOS, .visionOS:
+        return BarcodeCapabilities(
+            supportsVision: true,
+            supportedBarcodeTypes: BarcodeType.allCases,
+            maxImageSize: CGSize(width: 4096, height: 4096),
+            processingTimeEstimate: 1.0
+        )
+    case .watchOS:
         return BarcodeCapabilities(
             supportsVision: false,
             supportedBarcodeTypes: [],
             maxImageSize: .zero,
             processingTimeEstimate: 0.0
         )
-    }
-}
-
-/// Whether barcode scanning should report Vision on `platform`.
-///
-/// Stub for #816: still omits tvOS, matching `isVisionBarcodeAvailable()`.
-func barcodeServiceHasVision(on platform: SixLayerPlatform) -> Bool {
-    switch platform {
-    case .iOS, .macOS, .visionOS:
-        return true
-    case .tvOS, .watchOS:
-        return false
     }
 }
 
