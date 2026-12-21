@@ -131,16 +131,14 @@ final class ComprehensiveTestExample: XCTestCase {
             // POSITIVE CASES: tvOS should support these capabilities
             XCTAssertTrue(config.supportsVoiceOver, "tvOS should support VoiceOver")
             XCTAssertTrue(config.supportsSwitchControl, "tvOS should support Switch Control")
+            XCTAssertTrue(isVisionFrameworkAvailable(), "tvOS should have Vision framework")
+            XCTAssertTrue(isVisionOCRAvailable(), "tvOS should have OCR capabilities")
             
             // NEGATIVE CASES: tvOS should NOT support these capabilities
             XCTAssertFalse(config.supportsTouch, "tvOS should not support touch")
             XCTAssertFalse(config.supportsHover, "tvOS should not support hover")
             XCTAssertFalse(config.supportsHapticFeedback, "tvOS should not support haptic feedback")
             XCTAssertFalse(config.supportsAssistiveTouch, "tvOS should not support AssistiveTouch")
-            
-            // Test Vision framework availability
-            XCTAssertFalse(isVisionFrameworkAvailable(), "tvOS should not have Vision framework")
-            XCTAssertFalse(isVisionOCRAvailable(), "tvOS should not have OCR capabilities")
             
         case .visionOS:
             // Test visionOS-specific business requirements
