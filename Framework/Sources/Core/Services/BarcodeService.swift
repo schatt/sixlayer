@@ -275,13 +275,14 @@ func barcodeServiceHasVision(on platform: SixLayerPlatform) -> Bool {
 /// watchOS does not (#233). Availability follows ``barcodeServiceHasVision(on:)``.
 /// Current deployment targets are above the Vision minimums.
 func barcodeServiceCapabilities(on platform: SixLayerPlatform) -> BarcodeCapabilities {
+    let unavailable = BarcodeCapabilities(
+        supportsVision: false,
+        supportedBarcodeTypes: [],
+        maxImageSize: .zero,
+        processingTimeEstimate: 0.0
+    )
     guard barcodeServiceHasVision(on: platform) else {
-        return BarcodeCapabilities(
-            supportsVision: false,
-            supportedBarcodeTypes: [],
-            maxImageSize: .zero,
-            processingTimeEstimate: 0.0
-        )
+        return unavailable
     }
     switch platform {
     case .macOS:
@@ -299,12 +300,7 @@ func barcodeServiceCapabilities(on platform: SixLayerPlatform) -> BarcodeCapabil
             processingTimeEstimate: 1.0
         )
     case .watchOS:
-        return BarcodeCapabilities(
-            supportsVision: false,
-            supportedBarcodeTypes: [],
-            maxImageSize: .zero,
-            processingTimeEstimate: 0.0
-        )
+        return unavailable
     }
 }
 
