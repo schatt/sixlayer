@@ -1472,14 +1472,15 @@ func ocrServiceCapabilities(on platform: SixLayerPlatform) -> OCRCapabilities {
     #else
     let available = false
     #endif
+    let unavailable = OCRCapabilities(
+        supportsVision: false,
+        supportedLanguages: [],
+        supportedTextTypes: [],
+        maxImageSize: .zero,
+        processingTimeEstimate: 0.0
+    )
     guard available else {
-        return OCRCapabilities(
-            supportsVision: false,
-            supportedLanguages: [],
-            supportedTextTypes: [],
-            maxImageSize: .zero,
-            processingTimeEstimate: 0.0
-        )
+        return unavailable
     }
     let languages: [OCRLanguage] = [
         .english, .spanish, .french, .german, .italian, .portuguese,
@@ -1503,13 +1504,7 @@ func ocrServiceCapabilities(on platform: SixLayerPlatform) -> OCRCapabilities {
             processingTimeEstimate: 2.0
         )
     case .watchOS:
-        return OCRCapabilities(
-            supportsVision: false,
-            supportedLanguages: [],
-            supportedTextTypes: [],
-            maxImageSize: .zero,
-            processingTimeEstimate: 0.0
-        )
+        return unavailable
     }
 }
 
