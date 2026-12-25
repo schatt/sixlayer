@@ -1547,6 +1547,56 @@ struct OCRSevenSegment576Tests {
         )
     }
 
+    /// Temporary #808 diagnosis. Remove once Plus and Premium reads are known.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(
+            atPath: OCRSevenSegment576Tests.sevenSegmentFixtures
+                .appendingPathComponent(OCRSevenSegment576Tests.labPump3738Photo)
+                .path
+        ))
+    )
+    func diag808GradeWindowCrops() async throws {
+        let photo = Self.sevenSegmentFixtures.appendingPathComponent(Self.labPump3738Photo)
+        let image = try #require(PlatformImage.cgImage(opening: Data(contentsOf: photo)))
+        let sale = try #require(SevenSegmentOCR.digitPanelRegion(in: image))
+        let regions = SevenSegmentOCR.digitPanelRegions(in: image)
+        print("DIAG sale \(sale)")
+        print("DIAG regions \(regions)")
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height))
+        for region in regions {
+            let rect = region.intersection(bounds).integral
+            guard rect.width > 8, rect.height > 8, let crop = image.cropping(to: rect) else { continue }
+            let plain = await SevenSegmentOCR.decode(
+                cgImage: crop, deskewMaximumDegrees: 0, localizeDigitPanel: false
+            ).extractedText.replacingOccurrences(of: "\n", with: "|")
+            let located = await SevenSegmentOCR.decode(
+                cgImage: crop, deskewMaximumDegrees: 0, localizeDigitPanel: true
+            ).extractedText.replacingOccurrences(of: "\n", with: "|")
+            print("DIAG region \(rect) plain [\(plain)] loc [\(located)]")
+        }
+        let candidates: [(String, CGRect)] = [
+            ("plus-listed", CGRect(x: 2288, y: 4583, width: 347, height: 177)),
+            ("plus-glass", CGRect(x: 2326, y: 4623, width: 270, height: 94)),
+            ("plus-pad20", CGRect(x: 2306, y: 4603, width: 310, height: 134)),
+            ("premium-region", CGRect(x: 3050, y: 4520, width: 420, height: 220)),
+            ("premium-tight", CGRect(x: 3120, y: 4575, width: 290, height: 120)),
+            ("premium-bezel", CGRect(x: 3090, y: 4555, width: 340, height: 160)),
+            ("regular-listed", CGRect(x: 1524, y: 4640, width: 263, height: 88)),
+        ]
+        for (name, rect) in candidates {
+            let clipped = rect.intersection(bounds).integral
+            guard let crop = image.cropping(to: clipped) else { continue }
+            let plain = await SevenSegmentOCR.decode(
+                cgImage: crop, deskewMaximumDegrees: 0, localizeDigitPanel: false
+            ).extractedText.replacingOccurrences(of: "\n", with: "|")
+            let located = await SevenSegmentOCR.decode(
+                cgImage: crop, deskewMaximumDegrees: 0, localizeDigitPanel: true
+            ).extractedText.replacingOccurrences(of: "\n", with: "|")
+            print("DIAG \(name) \(clipped) plain [\(plain)] loc [\(located)]")
+        }
+        #expect(Bool(true))
+    }
+
     /// `seven-segment/` in the private fixtures repo.
     static let sevenSegmentFixtures = URL(fileURLWithPath: scenario1Photo)
         .deletingLastPathComponent() // scenario_1
