@@ -3874,9 +3874,16 @@ private extension GrayBuffer {
         else {
             return (minX, minY, maxX, maxY)
         }
+        // The sealed bezel is ink on every row of the pocket. Ignore a
+        // margin at each side so the walk follows digit strokes, not the
+        // frame that closes the glass (#600).
+        let bezelInset = max(4, (searchMaxX - searchMinX) / 16)
+        let strokeMinX = min(searchMaxX, searchMinX + bezelInset)
+        let strokeMaxX = max(searchMinX, searchMaxX - bezelInset)
         func rowHasStroke(_ y: Int) -> Bool {
+            guard strokeMaxX >= strokeMinX else { return false }
             let row = y * width
-            for x in searchMinX...searchMaxX where ink.bits[row + x] {
+            for x in strokeMinX...strokeMaxX where ink.bits[row + x] {
                 return true
             }
             return false
