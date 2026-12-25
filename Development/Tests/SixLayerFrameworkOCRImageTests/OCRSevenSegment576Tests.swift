@@ -1277,6 +1277,66 @@ struct OCRSevenSegment576Tests {
         }
     }
 
+    /// #718: the lab pump LCD is washed. Gallons strokes sit near mid-gray,
+    /// well above `glass / 4`, so a stroke test keyed to that ceiling never
+    /// sees the bottoms the auto panel still has to cover.
+    @Test func localizedPanelCoversWashedGallonsGlyphBottoms() {
+        let padding = 16
+        let panelImage = washedPanelWithDarkBottomThroughLowerGallonsGlyphs()
+        let originX = 180
+        let originY = 420
+        let frame = embed(
+            panelImage,
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
+        let glyphBottomInFrame = originY + row2Bottom
+
+        let region = SevenSegmentOCR.digitPanelRegion(in: frame)
+        #expect(region != nil, "classical finder must locate the washed panel")
+        if let region {
+            #expect(
+                region.maxY >= CGFloat(glyphBottomInFrame),
+                "panel bottom \(region.maxY) clips washed gallons glyphs that end at \(glyphBottomInFrame)"
+            )
+        }
+    }
+
+    /// #718: growing the panel to leftover stroke ink must stop at the glass.
+    /// A dark casing under the bezel is not more of the gallons row.
+    @Test func localizedPanelDoesNotFollowDarkCasingToTheFrameBottom() {
+        let panelImage = sealedBothRowsPanel()
+        let originX = 180
+        let originY = 200
+        let frame = embed(
+            panelImage,
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let casing = paintRows(
+            frame,
+            from: originY + panelImage.height + 8,
+            level: 30
+        )
+        let region = SevenSegmentOCR.digitPanelRegion(in: casing)
+        #expect(region != nil, "classical finder must locate the sealed panel")
+        if let region {
+            let panelBottom = originY + panelImage.height
+            #expect(
+                region.maxY < CGFloat(panelBottom + 48),
+                "panel bottom \(region.maxY) followed the casing past the glass ending at \(panelBottom)"
+            )
+            #expect(region.maxY < 1200, "panel bottom \(region.maxY) reached the frame edge")
+        }
+    }
+
     /// #718: a row whose glyph box touches the crop edge must not keep full
     /// cell confidence. Clipped glyphs can still match templates at 1.0.
     @Test func cropEdgeTouchCapsRowConfidence() {
