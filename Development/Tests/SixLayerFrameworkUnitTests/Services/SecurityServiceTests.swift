@@ -255,7 +255,7 @@ open class SecurityServiceTests: BaseTestClass {
     
     @Test @MainActor func testStoreInKeychain() throws {
         let keychain = InMemoryKeychain()
-        let service = SecurityService(keychain: .system)
+        let service = SecurityService(keychain: keychain.store)
         let testData = Data("Test data".utf8)
         
         try service.storeInKeychain(testData, key: "test.key")
@@ -264,7 +264,7 @@ open class SecurityServiceTests: BaseTestClass {
     }
     
     @Test @MainActor func testRetrieveFromKeychain() throws {
-        let service = SecurityService(keychain: .system)
+        let service = SecurityService(keychain: InMemoryKeychain().store)
         let testData = Data("Test data".utf8)
         
         try service.storeInKeychain(testData, key: "test.key")
@@ -274,7 +274,7 @@ open class SecurityServiceTests: BaseTestClass {
     }
     
     @Test @MainActor func testDeleteFromKeychain() throws {
-        let service = SecurityService(keychain: .system)
+        let service = SecurityService(keychain: InMemoryKeychain().store)
         
         try service.storeInKeychain(Data("Deleted".utf8), key: "test.deleted")
         try service.storeInKeychain(Data("Kept".utf8), key: "test.kept")
