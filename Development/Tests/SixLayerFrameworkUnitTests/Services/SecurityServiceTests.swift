@@ -254,65 +254,45 @@ open class SecurityServiceTests: BaseTestClass {
     // MARK: - Keychain Integration Tests
     
     @Test @MainActor func testStoreInKeychain() throws {
-        // Given: SecurityService and test data
-        let service = SecurityService()
-        let testData = "Test data".data(using: .utf8)!
-        let testKey = "test.key.\(UUID().uuidString)"
+        let keychain = InMemoryKeychain()
+        let service = SecurityService(keychain: .system)
+        let testData = Data("Test data".utf8)
         
-        // When: Storing data in keychain
-        do {
-            try service.storeInKeychain(testData, key: testKey)
-            let retrieved = try service.retrieveFromKeychain(key: testKey)
-            #expect(retrieved == testData) 
-            // Clean up
-            try? service.deleteFromKeychain(key: testKey)
-        } catch {
-            // Keychain operations may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
-        }
+        try service.storeInKeychain(testData, key: "test.key")
+        
+        #expect(keychain.items == ["test.key": testData])
     }
     
     @Test @MainActor func testRetrieveFromKeychain() throws {
-        // Given: SecurityService and test data
-        let service = SecurityService()
-        let testData = "Test data".data(using: .utf8)!
-        let testKey = "test.key.\(UUID().uuidString)"
+        let service = SecurityService(keychain: .system)
+        let testData = Data("Test data".utf8)
         
-        // When: Storing and retrieving data from keychain
-        do {
-            try service.storeInKeychain(testData, key: testKey)
-            let retrieved = try service.retrieveFromKeychain(key: testKey)
-            
-            // Then: Retrieved data should match stored data
-            #expect(retrieved == testData, "Retrieved data should match stored data")
-            
-            // Clean up
-            try? service.deleteFromKeychain(key: testKey)
-        } catch {
-            // Keychain operations may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
-        }
+        try service.storeInKeychain(testData, key: "test.key")
+        
+        #expect(try service.retrieveFromKeychain(key: "test.key") == testData, "Retrieved data should match stored data")
+        #expect(try service.retrieveFromKeychain(key: "test.missing") == nil, "Missing item should be nil")
     }
     
     @Test @MainActor func testDeleteFromKeychain() throws {
-        // Given: SecurityService and test data
-        let service = SecurityService()
-        let testData = "Test data".data(using: .utf8)!
-        let testKey = "test.key.\(UUID().uuidString)"
+        let service = SecurityService(keychain: .system)
         
-        // When: Storing, deleting, and attempting to retrieve
-        do {
-            try service.storeInKeychain(testData, key: testKey)
-            try service.deleteFromKeychain(key: testKey)
-            let retrieved = try service.retrieveFromKeychain(key: testKey)
-            
-            // Then: Retrieved data should be nil after deletion
-            #expect(retrieved == nil, "Data should be nil after deletion")
-        } catch {
-            // Keychain operations may fail in test environment - that's acceptable
-            #expect(error is SecurityServiceError)
-        }
+        try service.storeInKeychain(Data("Deleted".utf8), key: "test.deleted")
+        try service.storeInKeychain(Data("Kept".utf8), key: "test.kept")
+        try service.deleteFromKeychain(key: "test.deleted")
+        
+        #expect(try service.retrieveFromKeychain(key: "test.deleted") == nil, "Data should be nil after deletion")
+        #expect(try service.retrieveFromKeychain(key: "test.kept") == Data("Kept".utf8), "Other items should remain")
     }
+    
+    #if !os(iOS) && !os(macOS)
+    @Test @MainActor func testKeychainIsUnsupportedOnThisPlatform() {
+        let service = SecurityService()
+        
+        #expect(throws: SecurityServiceError.self) { try service.storeInKeychain(Data(), key: "test.key") }
+        #expect(throws: SecurityServiceError.self) { try service.retrieveFromKeychain(key: "test.key") }
+        #expect(throws: SecurityServiceError.self) { try service.deleteFromKeychain(key: "test.key") }
+    }
+    #endif
     
     // MARK: - Error Handling Tests
     
