@@ -2637,6 +2637,62 @@ struct OCRSevenSegment576Tests {
         return solidGrayImage(pixels: pixels, width: width, height: height)
     }
 
+    /// Same dark-band clip as `sealedPanelWithDarkBottomThroughLowerGallonsGlyphs`,
+    /// with glass at 100 and strokes at 55. Those strokes sit above `glass / 4`.
+    private func washedPanelWithDarkBottomThroughLowerGallonsGlyphs() -> CGImage {
+        let padding = 16
+        let bezelWidth = 8
+        let image = SegmentPanel.render(
+            rows: [atoms("41.01"), atoms("7.740")],
+            padding: padding,
+            inkLevel: 55,
+            backgroundLevel: 100,
+            bezelLevel: 40,
+            bezelWidth: bezelWidth
+        )
+        let width = image.width
+        let height = image.height
+        let row2Bottom = padding + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
+        let darkFrom = max(bezelWidth, row2Bottom - 20)
+        let darkTo = min(height - bezelWidth, height - 1)
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return image
+        }
+        let rowBytes = image.bytesPerRow
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let pixel = bytes[y * rowBytes + x]
+                let inDarkBand = y >= darkFrom && y <= darkTo
+                pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
+    }
+
+    /// Paint every row from `from` to the bottom of `image` at `level`.
+    private func paintRows(_ image: CGImage, from: Int, level: UInt8) -> CGImage {
+        let width = image.width
+        let height = image.height
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return image
+        }
+        let rowBytes = image.bytesPerRow
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                pixels[y * width + x] = y >= from ? level : bytes[y * rowBytes + x]
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
+    }
+
     /// 210×200 canvas. Glass is 98×88 at (56, 56). The skirt from 72 to 210
     /// across 36px stays under the local-contrast ink rule at radius 4.
     private func darkSkirtAroundBrightGlass() -> CGImage {
