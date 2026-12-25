@@ -3371,11 +3371,18 @@ private extension GrayBuffer {
                     }
                     // One line of digits is wider than it is tall. Skip the
                     // flat read for the rest, and for the sale glass itself.
-                    guard pocket.width > pocket.height else { continue }
                     let mappedHole = pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
+                    if mappedHole.minY > 4300 {
+                        print("DIAG hole \(mappedHole) wide \(pocket.width > pocket.height) tile \(x0),\(y0)")
+                    }
+                    guard pocket.width > pocket.height else { continue }
                     guard !Self.sealedPanelsOverlap(mappedHole, primary) else { continue }
                     let opened = tile.includingInkRing(pocket)
-                    guard tile.keepAsPriceWindow(opened) else { continue }
+                    let kept = tile.keepAsPriceWindow(opened)
+                    if mappedHole.minY > 4300 {
+                        print("DIAG opened \(opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))) keep \(kept)")
+                    }
+                    guard kept else { continue }
                     admitPrice(
                         opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0)),
                         excluding: primary,
