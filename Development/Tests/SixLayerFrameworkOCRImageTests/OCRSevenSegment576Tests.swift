@@ -1581,6 +1581,11 @@ struct OCRSevenSegment576Tests {
             ("premium-region", CGRect(x: 3050, y: 4520, width: 420, height: 220)),
             ("premium-tight", CGRect(x: 3120, y: 4575, width: 290, height: 120)),
             ("premium-bezel", CGRect(x: 3090, y: 4555, width: 340, height: 160)),
+            ("premium-hole", CGRect(x: 3135, y: 4607, width: 267, height: 99)),
+            ("premium-ring1", CGRect(x: 3113, y: 4585, width: 311, height: 143)),
+            ("premium-opened", CGRect(x: 3091, y: 4563, width: 355, height: 187)),
+            ("plus-hole", CGRect(x: 2326, y: 4621, width: 271, height: 101)),
+            ("plus-ring1", CGRect(x: 2307, y: 4602, width: 309, height: 139)),
             ("regular-listed", CGRect(x: 1524, y: 4640, width: 263, height: 88)),
         ]
         for (name, rect) in candidates {
