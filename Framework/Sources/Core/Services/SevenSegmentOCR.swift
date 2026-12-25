@@ -3835,7 +3835,8 @@ private extension GrayBuffer {
                         searchMinX: x0,
                         searchMinY: y0,
                         searchMaxX: x1,
-                        searchMaxY: y1
+                        searchMaxY: y1,
+                        ink: mask
                     )
                     : fitted
                 return CGRect(
@@ -3847,10 +3848,15 @@ private extension GrayBuffer {
             }
     }
 
-    /// Expand a fitted panel so it still covers stroke-dark ink inside the
+    /// Expand a fitted panel so it still covers stroke ink inside the
     /// padded search box. `droppingDarkMargin` can treat a dense glyph band as
     /// a dark skirt and walk into it (#718); growing back to that ink keeps
     /// the lowest segment runs inside the crop without a fixed bottom pad.
+    ///
+    /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
+    /// LCD strokes sit near mid-gray and never cross that ceiling. A uniform
+    /// dark casing has little local contrast, so the walk stops at the glass
+    /// instead of running to the frame edge.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3859,25 +3865,18 @@ private extension GrayBuffer {
         searchMinX: Int,
         searchMinY: Int,
         searchMaxX: Int,
-        searchMaxY: Int
+        searchMaxY: Int,
+        ink: Mask
     ) -> (minX: Int, minY: Int, maxX: Int, maxY: Int) {
-        guard searchMaxX >= searchMinX, searchMaxY >= searchMinY else {
+        guard searchMaxX >= searchMinX, searchMaxY >= searchMinY,
+              ink.width == width, ink.height == height,
+              ink.bits.count == width * height
+        else {
             return (minX, minY, maxX, maxY)
         }
-        let insetX = max(0, (searchMaxX - searchMinX) / 4)
-        let insetY = max(0, (searchMaxY - searchMinY) / 4)
-        let glass = rectMean(
-            minX: searchMinX + insetX,
-            minY: searchMinY + insetY,
-            maxX: searchMaxX - insetX,
-            maxY: searchMaxY - insetY
-        )
-        // Strokes are well below glass. A high ceiling would pull a dark
-        // non-ink skirt back in (#600); stay near a quarter of glass.
-        let inkLimit = max(1, glass / 4)
         func rowHasStroke(_ y: Int) -> Bool {
             let row = y * width
-            for x in searchMinX...searchMaxX where Int(pixels[row + x]) < inkLimit {
+            for x in searchMinX...searchMaxX where ink.bits[row + x] {
                 return true
             }
             return false
