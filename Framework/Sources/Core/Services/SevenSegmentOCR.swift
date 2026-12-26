@@ -211,6 +211,14 @@ public enum SevenSegmentOCR {
         return gray.digitPanelRegions()
     }
 
+    /// Temporary #808 probe. Remove before green.
+    static func debugFlatPriceText(in cgImage: CGImage, rect: CGRect) -> String {
+        guard let gray = GrayBuffer.read(cgImage),
+              let crop = gray.panelCrop(rect),
+              let rows = FlatSevenSegment.read(crop) else { return "-" }
+        return rows.map { row in String(row.map(\.character)) }.joined(separator: "|")
+    }
+
     /// Rectangles the frame step can hand to a row finder. The lab ranks these.
     /// Production decode still uses the sealed pocket only when asked.
     public static func frameCandidates(in cgImage: CGImage) -> [SegmentFrameCandidate] {
