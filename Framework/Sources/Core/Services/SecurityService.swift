@@ -14,6 +14,98 @@ import LocalAuthentication
 import Security
 #endif
 
+// MARK: - Keychain Store
+
+/// Keychain operations used by `SecurityService`.
+/// Injected so tests never read the persistent login keychain item (#819).
+struct KeychainStore {
+    let store: @MainActor (_ data: Data, _ key: String, _ accessibility: KeychainAccessibility) throws -> Void
+    let retrieve: @MainActor (_ key: String) throws -> Data?
+    let delete: @MainActor (_ key: String) throws -> Void
+}
+
+extension KeychainStore {
+    #if os(iOS) || os(macOS)
+    /// The platform keychain
+    static let system = KeychainStore(
+        store: { try storeItem($0, key: $1, accessibility: $2) },
+        retrieve: { try retrieveItem(key: $0) },
+        delete: { try deleteItem(key: $0) }
+    )
+    
+    /// Replace any existing item with new data
+    private static func storeItem(_ data: Data, key: String, accessibility: KeychainAccessibility) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: accessibility.secAccessibility
+        ]
+        
+        // Delete existing item first
+        SecItemDelete(query as CFDictionary)
+        
+        // Add new item
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Keychain store failed with status: \(status)"]))
+        }
+    }
+    
+    /// Read an item, or nil if it does not exist
+    private static func retrieveItem(key: String) throws -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true
+        ]
+        
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        
+        if status == errSecItemNotFound {
+            return nil
+        }
+        
+        guard status == errSecSuccess else {
+            throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Keychain retrieve failed with status: \(status)"]))
+        }
+        
+        return result as? Data
+    }
+    
+    /// Delete an item; a missing item is not an error
+    private static func deleteItem(key: String) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key
+        ]
+        
+        let status = SecItemDelete(query as CFDictionary)
+        
+        if status == errSecItemNotFound {
+            // Item doesn't exist, that's fine
+            return
+        }
+        
+        guard status == errSecSuccess else {
+            throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Keychain delete failed with status: \(status)"]))
+        }
+    }
+    #else
+    /// Every operation throws: the keychain is not supported on this platform
+    static let system = KeychainStore(
+        store: { _, _, _ in throw unsupportedError },
+        retrieve: { _ in throw unsupportedError },
+        delete: { _ in throw unsupportedError }
+    )
+    
+    private static var unsupportedError: SecurityServiceError {
+        .keychainError(NSError(domain: "SecurityService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Keychain not supported on this platform"]))
+    }
+    #endif
+}
+
 // MARK: - Security Service
 
 /// Main service for security and privacy features
@@ -48,6 +140,9 @@ public class SecurityService: ObservableObject {
     /// Whether to show privacy indicators
     private let enablePrivacyIndicators: Bool
     
+    /// Keychain used for stored items and the generated encryption key
+    private let keychain: KeychainStore
+    
     /// Set of field IDs with secure text entry enabled
     private var secureTextEntryFields: Set<String> = []
     
@@ -58,14 +153,30 @@ public class SecurityService: ObservableObject {
     ///   - biometricPolicy: Policy for biometric authentication
     ///   - encryptionKey: Optional encryption key (if nil, uses keychain)
     ///   - enablePrivacyIndicators: Whether to show privacy indicators
-    public init(
+    public convenience init(
         biometricPolicy: BiometricPolicy = .optional,
         encryptionKey: String? = nil,
         enablePrivacyIndicators: Bool = true
     ) {
+        self.init(
+            biometricPolicy: biometricPolicy,
+            encryptionKey: encryptionKey,
+            enablePrivacyIndicators: enablePrivacyIndicators,
+            keychain: .system
+        )
+    }
+    
+    /// Initialize with a specific keychain store (#819)
+    init(
+        biometricPolicy: BiometricPolicy = .optional,
+        encryptionKey: String? = nil,
+        enablePrivacyIndicators: Bool = true,
+        keychain: KeychainStore
+    ) {
         self.biometricPolicy = biometricPolicy
         self.encryptionKey = encryptionKey
         self.enablePrivacyIndicators = enablePrivacyIndicators
+        self.keychain = keychain
         
         // Initialize biometric detection
         self.biometricType = Self.detectBiometricType()
@@ -208,32 +319,20 @@ public class SecurityService: ObservableObject {
     ///   - key: Key identifier
     ///   - accessibility: Keychain accessibility level
     public func storeInKeychain(_ data: Data, key: String, accessibility: KeychainAccessibility = .whenUnlocked) throws {
-        #if os(iOS) || os(macOS)
-        try storeInKeychainInternal(data, key: key, accessibility: accessibility)
-        #else
-        throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Keychain not supported on this platform"]))
-        #endif
+        try keychain.store(data, key, accessibility)
     }
     
     /// Retrieve data from keychain
     /// - Parameter key: Key identifier
     /// - Returns: Stored data, or nil if not found
     public func retrieveFromKeychain(key: String) throws -> Data? {
-        #if os(iOS) || os(macOS)
-        return try retrieveFromKeychainInternal(key: key)
-        #else
-        throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Keychain not supported on this platform"]))
-        #endif
+        return try keychain.retrieve(key)
     }
     
     /// Delete data from keychain
     /// - Parameter key: Key identifier
     public func deleteFromKeychain(key: String) throws {
-        #if os(iOS) || os(macOS)
-        try deleteFromKeychainInternal(key: key)
-        #else
-        throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Keychain not supported on this platform"]))
-        #endif
+        try keychain.delete(key)
     }
     
     // MARK: - Private Helpers
@@ -403,12 +502,12 @@ public class SecurityService: ObservableObject {
         
         // Try to retrieve existing key
         var encryptionKey: Data
-        if let existingKey = try? retrieveFromKeychainInternal(key: keyName) {
+        if let existingKey = try? keychain.retrieve(keyName) {
             encryptionKey = existingKey
         } else {
             // Generate new key
             encryptionKey = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
-            try storeInKeychainInternal(encryptionKey, key: keyName, accessibility: .whenUnlockedThisDeviceOnly)
+            try keychain.store(encryptionKey, keyName, .whenUnlockedThisDeviceOnly)
         }
         
         // Use first 32 bytes as key for simple XOR encryption
@@ -419,66 +518,6 @@ public class SecurityService: ObservableObject {
     /// Decrypt data using keychain
     private func decryptWithKeychain(_ encryptedData: Data) throws -> Data {
         return try encryptWithKeychain(encryptedData)  // XOR is symmetric
-    }
-    
-    /// Internal keychain storage
-    private func storeInKeychainInternal(_ data: Data, key: String, accessibility: KeychainAccessibility) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: accessibility.secAccessibility
-        ]
-        
-        // Delete existing item first
-        SecItemDelete(query as CFDictionary)
-        
-        // Add new item
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Keychain store failed with status: \(status)"]))
-        }
-    }
-    
-    /// Internal keychain retrieval
-    private func retrieveFromKeychainInternal(key: String) throws -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key,
-            kSecReturnData as String: true
-        ]
-        
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        
-        if status == errSecItemNotFound {
-            return nil
-        }
-        
-        guard status == errSecSuccess else {
-            throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Keychain retrieve failed with status: \(status)"]))
-        }
-        
-        return result as? Data
-    }
-    
-    /// Internal keychain deletion
-    private func deleteFromKeychainInternal(key: String) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key
-        ]
-        
-        let status = SecItemDelete(query as CFDictionary)
-        
-        if status == errSecItemNotFound {
-            // Item doesn't exist, that's fine
-            return
-        }
-        
-        guard status == errSecSuccess else {
-            throw SecurityServiceError.keychainError(NSError(domain: "SecurityService", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Keychain delete failed with status: \(status)"]))
-        }
     }
     #endif
     
