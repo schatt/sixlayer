@@ -1574,20 +1574,23 @@ struct OCRSevenSegment576Tests {
             ).extractedText.replacingOccurrences(of: "\n", with: "|")
             print("DIAG region \(rect) plain [\(plain)] loc [\(located)]")
         }
-        let candidates: [(String, CGRect)] = [
-            ("plus-listed", CGRect(x: 2288, y: 4583, width: 347, height: 177)),
-            ("plus-glass", CGRect(x: 2326, y: 4623, width: 270, height: 94)),
-            ("plus-pad20", CGRect(x: 2306, y: 4603, width: 310, height: 134)),
-            ("premium-region", CGRect(x: 3050, y: 4520, width: 420, height: 220)),
+        let holes: [(String, CGRect)] = [
+            ("plus", CGRect(x: 2326, y: 4621, width: 271, height: 101)),
+            ("premium", CGRect(x: 3135, y: 4607, width: 267, height: 99)),
+        ]
+        var candidates: [(String, CGRect)] = [
             ("premium-tight", CGRect(x: 3120, y: 4575, width: 290, height: 120)),
-            ("premium-bezel", CGRect(x: 3090, y: 4555, width: 340, height: 160)),
-            ("premium-hole", CGRect(x: 3135, y: 4607, width: 267, height: 99)),
-            ("premium-ring1", CGRect(x: 3113, y: 4585, width: 311, height: 143)),
-            ("premium-opened", CGRect(x: 3091, y: 4563, width: 355, height: 187)),
-            ("plus-hole", CGRect(x: 2326, y: 4621, width: 271, height: 101)),
-            ("plus-ring1", CGRect(x: 2307, y: 4602, width: 309, height: 139)),
+            ("plus-listed", CGRect(x: 2288, y: 4583, width: 347, height: 177)),
             ("regular-listed", CGRect(x: 1524, y: 4640, width: 263, height: 88)),
         ]
+        for (name, hole) in holes {
+            for pad in [0, 6, 10, 14, 18, 22, 28] {
+                candidates.append((
+                    "\(name)-pad\(pad)",
+                    hole.insetBy(dx: CGFloat(-pad), dy: CGFloat(-pad))
+                ))
+            }
+        }
         for (name, rect) in candidates {
             let clipped = rect.intersection(bounds).integral
             guard let crop = image.cropping(to: clipped) else { continue }
