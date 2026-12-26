@@ -1574,33 +1574,27 @@ struct OCRSevenSegment576Tests {
             ).extractedText.replacingOccurrences(of: "\n", with: "|")
             print("DIAG region \(rect) plain [\(plain)] loc [\(located)]")
         }
-        let holes: [(String, CGRect)] = [
-            ("plus", CGRect(x: 2326, y: 4621, width: 271, height: 101)),
-            ("premium", CGRect(x: 3135, y: 4607, width: 267, height: 99)),
-        ]
-        var candidates: [(String, CGRect)] = [
-            ("premium-tight", CGRect(x: 3120, y: 4575, width: 290, height: 120)),
+        let candidates: [(String, CGRect)] = [
             ("plus-listed", CGRect(x: 2288, y: 4583, width: 347, height: 177)),
+            ("plus-pad0", CGRect(x: 2326, y: 4621, width: 271, height: 101)),
+            ("plus-pad14", CGRect(x: 2312, y: 4607, width: 299, height: 129)),
+            ("premium-pad10", CGRect(x: 3125, y: 4597, width: 287, height: 119)),
+            ("premium-pad14", CGRect(x: 3121, y: 4593, width: 295, height: 127)),
+            ("premium-tight", CGRect(x: 3120, y: 4575, width: 290, height: 120)),
+            ("premium-opened", CGRect(x: 3091, y: 4563, width: 355, height: 187)),
             ("regular-listed", CGRect(x: 1524, y: 4640, width: 263, height: 88)),
         ]
-        for (name, hole) in holes {
-            for pad in [0, 6, 10, 14, 18, 22, 28] {
-                candidates.append((
-                    "\(name)-pad\(pad)",
-                    hole.insetBy(dx: CGFloat(-pad), dy: CGFloat(-pad))
-                ))
-            }
-        }
         for (name, rect) in candidates {
             let clipped = rect.intersection(bounds).integral
             guard let crop = image.cropping(to: clipped) else { continue }
             let plain = await SevenSegmentOCR.decode(
-                cgImage: crop, deskewMaximumDegrees: 0, localizeDigitPanel: false
-            ).extractedText.replacingOccurrences(of: "\n", with: "|")
-            let located = await SevenSegmentOCR.decode(
-                cgImage: crop, deskewMaximumDegrees: 0, localizeDigitPanel: true
-            ).extractedText.replacingOccurrences(of: "\n", with: "|")
-            print("DIAG \(name) \(clipped) plain [\(plain)] loc [\(located)]")
+                cgImage: crop, localizeDigitPanel: false, attemptDetail: .summary
+            )
+            let attempts = plain.attempts.map { attempt in
+                "\(attempt.id)=\(attempt.text ?? "-")\(attempt.chosen ? "*" : "")"
+            }.joined(separator: " ")
+            let text = plain.extractedText.replacingOccurrences(of: "\n", with: "|")
+            print("DIAG \(name) \(clipped) plain [\(text)] \(attempts)")
         }
         #expect(Bool(true))
     }
