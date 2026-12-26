@@ -1577,12 +1577,14 @@ struct OCRSevenSegment576Tests {
         let candidates: [(String, CGRect)] = [
             ("plus-listed", CGRect(x: 2288, y: 4583, width: 347, height: 177)),
             ("plus-pad0", CGRect(x: 2326, y: 4621, width: 271, height: 101)),
-            ("plus-pad14", CGRect(x: 2312, y: 4607, width: 299, height: 129)),
-            ("premium-pad10", CGRect(x: 3125, y: 4597, width: 287, height: 119)),
-            ("premium-pad14", CGRect(x: 3121, y: 4593, width: 295, height: 127)),
-            ("premium-tight", CGRect(x: 3120, y: 4575, width: 290, height: 120)),
+            ("plus-half-ring", CGRect(x: 2326, y: 4621, width: 271, height: 101).insetBy(dx: -9, dy: -9)),
+            ("plus-ring", CGRect(x: 2326, y: 4621, width: 271, height: 101).insetBy(dx: -19, dy: -19)),
+            ("premium-pad0", CGRect(x: 3135, y: 4607, width: 267, height: 99)),
+            ("premium-half-ring", CGRect(x: 3135, y: 4607, width: 267, height: 99).insetBy(dx: -11, dy: -11)),
+            ("premium-ring", CGRect(x: 3135, y: 4607, width: 267, height: 99).insetBy(dx: -22, dy: -22)),
             ("premium-opened", CGRect(x: 3091, y: 4563, width: 355, height: 187)),
             ("regular-listed", CGRect(x: 1524, y: 4640, width: 263, height: 88)),
+            ("regular-hole", CGRect(x: 1526, y: 4642, width: 259, height: 84)),
         ]
         for (name, rect) in candidates {
             let clipped = rect.intersection(bounds).integral
