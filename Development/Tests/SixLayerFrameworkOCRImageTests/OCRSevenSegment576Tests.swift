@@ -1594,7 +1594,8 @@ struct OCRSevenSegment576Tests {
                 "\(attempt.id)=\(attempt.text ?? "-")\(attempt.chosen ? "*" : "")"
             }.joined(separator: " ")
             let text = plain.extractedText.replacingOccurrences(of: "\n", with: "|")
-            print("DIAG \(name) \(clipped) plain [\(text)] \(attempts)")
+            let flat = SevenSegmentOCR.debugFlatPriceText(in: image, rect: clipped)
+            print("DIAG \(name) \(clipped) flat [\(flat)] plain [\(text)] \(attempts)")
         }
         #expect(Bool(true))
     }
