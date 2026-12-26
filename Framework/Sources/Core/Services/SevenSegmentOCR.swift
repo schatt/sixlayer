@@ -204,19 +204,11 @@ public enum SevenSegmentOCR {
     /// Digit panels in frame pixels, top to bottom (#708).
     /// The sale panel is ``digitPanelRegion(in:)``, which may not be first:
     /// a one-line price can sit above it. Other rects are sealed pockets
-    /// whose flat read is one row of 3–5 digits. They are not fed back into
-    /// ``digitPanelBounds()`` (#721).
+    /// whose chosen crop reads as one row of 3–5 digits. They are not fed
+    /// back into ``digitPanelBounds()`` (#721).
     public static func digitPanelRegions(in cgImage: CGImage) -> [CGRect] {
         guard let gray = GrayBuffer.read(cgImage) else { return [] }
         return gray.digitPanelRegions()
-    }
-
-    /// Temporary #808 probe. Remove before green.
-    static func debugFlatPriceText(in cgImage: CGImage, rect: CGRect) -> String {
-        guard let gray = GrayBuffer.read(cgImage),
-              let crop = gray.panelCrop(rect),
-              let rows = FlatSevenSegment.read(crop) else { return "-" }
-        return rows.map { row in String(row.map(\.character)) }.joined(separator: "|")
     }
 
     /// Rectangles the frame step can hand to a row finder. The lab ranks these.
@@ -3379,20 +3371,12 @@ private extension GrayBuffer {
                     }
                     // One line of digits is wider than it is tall. Skip the
                     // flat read for the rest, and for the sale glass itself.
-                    let mappedHole = pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
-                    if mappedHole.minY > 4300 {
-                        print("DIAG hole \(mappedHole) wide \(pocket.width > pocket.height) tile \(x0),\(y0)")
-                    }
                     guard pocket.width > pocket.height else { continue }
+                    let mappedHole = pocket.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))
                     guard !Self.sealedPanelsOverlap(mappedHole, primary) else { continue }
-                    let opened = tile.includingInkRing(pocket)
-                    let kept = tile.keepAsPriceWindow(opened)
-                    if mappedHole.minY > 4300 {
-                        print("DIAG opened \(opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0))) keep \(kept)")
-                    }
-                    guard kept else { continue }
+                    guard let crop = tile.priceCrop(for: pocket) else { continue }
                     admitPrice(
-                        opened.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0)),
+                        crop.offsetBy(dx: CGFloat(x0), dy: CGFloat(y0)),
                         excluding: primary,
                         into: &found
                     )
@@ -3406,12 +3390,10 @@ private extension GrayBuffer {
         if Task.isCancelled { return found }
         for hole in Self.closedCutHoles(slices) where hole.width > hole.height {
             guard !Self.sealedPanelsOverlap(hole, primary) else { continue }
-            let opened = includingInkRing(hole)
             // The opened crop is the glass plus its ring. When the stitched
             // bbox already includes the bezel, that ring is the fallback and
             // pulls in canvas, so the flat read misses a row the hole still has.
-            let readable = keepAsPriceWindow(opened) ? opened : (keepAsPriceWindow(hole) ? hole : nil)
-            guard let readable else { continue }
+            guard let readable = priceCrop(for: hole) else { continue }
             admitPrice(readable, excluding: primary, into: &found)
         }
         return found
@@ -3539,11 +3521,50 @@ private extension GrayBuffer {
     /// One row of three to five digits. An empty flat read is not a price:
     /// stickers and bezels match the shape and were flooding the list.
     private func keepAsPriceWindow(_ rect: CGRect) -> Bool {
+        flatPriceText(rect) != nil
+    }
+
+    /// Crop that still reads as a price. Twice the dark ring keeps scenario 6
+    /// readable, and on a colored grade panel that same pad drops the decimal
+    /// or the leading digit (#808). Prefer the smallest pad whose flat read
+    /// already has the decimal. If none does, take a half-ring crop the
+    /// lattice reads as one decimal price.
+    private func priceCrop(for hole: CGRect) -> CGRect? {
+        let ring = max(1, outwardDarkRun(hole))
+        let pads = [0, max(1, ring / 2), ring, ring * 2]
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+        let crops = pads.map { pad in
+            hole.insetBy(dx: -CGFloat(pad), dy: -CGFloat(pad)).intersection(bounds)
+        }
+        if let decimal = crops.first(where: { flatPriceText($0)?.contains(".") == true }) {
+            return decimal
+        }
+        if let lattice = crops.first(where: { latticeReadsDecimalPrice($0) }) {
+            return lattice
+        }
+        return crops.last(where: { keepAsPriceWindow($0) })
+    }
+
+    private func flatPriceText(_ rect: CGRect) -> String? {
         guard let crop = panelCrop(rect),
               let rows = FlatSevenSegment.read(crop),
-              rows.count == 1 else { return false }
+              rows.count == 1 else { return nil }
         let digits = rows[0].filter { $0.character.isNumber }.count
-        return (3...5).contains(digits)
+        guard (3...5).contains(digits) else { return nil }
+        return String(rows[0].map(\.character))
+    }
+
+    private func latticeReadsDecimalPrice(_ rect: CGRect) -> Bool {
+        guard let crop = panelCrop(rect) else { return false }
+        let rows = SevenSegmentLatticeReader.readRefined(
+            pixels: crop.pixels,
+            width: crop.width,
+            height: crop.height
+        )
+        guard rows.count == 1, SevenSegmentLatticeReader.isConfident(rows) else { return false }
+        let text = String(rows[0].map(\.character))
+        let digits = text.filter(\.isNumber).count
+        return text.contains(".") && (3...5).contains(digits)
     }
 
     /// Two pockets are the same panel when they share more than half of the
