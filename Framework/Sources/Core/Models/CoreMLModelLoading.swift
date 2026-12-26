@@ -132,8 +132,18 @@ public enum CoreMLComputePreference: Sendable, Equatable {
     case cpuAndGPU
 }
 
+/// Whether `platform` can compile a Core ML model on device.
+///
+/// Stub for #806 tests: every platform currently reports true so the
+/// watchOS row fails at runtime until the real policy is implemented.
+public func coreMLCompilationIsAvailable(on platform: SixLayerPlatform) -> Bool {
+    _ = platform
+    return true
+}
+
 public enum CoreMLModelLoadError: Error {
     case notAFileURL(URL)
+    case compilationUnavailable(URL)
     case compileFailed(url: URL, underlying: any Error)
     case loadFailed(url: URL, underlying: any Error)
 }
