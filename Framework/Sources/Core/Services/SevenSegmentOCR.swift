@@ -3856,9 +3856,10 @@ private extension GrayBuffer {
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
     /// band across the gallons bottoms floods that mask, so the walk then
-    /// counts raw pixels that still differ from the row glass. A uniform
-    /// casing has no such pixels, and an empty #600 glass has no digit run
-    /// to follow, so neither skirt nor casing grows the box.
+    /// counts raw pixels that still differ from the row glass. That fallback
+    /// stays off for ordinary washed glass, whose scattered outliers would
+    /// otherwise grow the crop into the rim. A uniform casing has no such
+    /// pixels, and an empty #600 glass has no digit run to follow.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
