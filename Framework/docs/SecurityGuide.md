@@ -378,7 +378,7 @@ Comprehensive test coverage is available in `SecurityServiceTests.swift`:
 - **Service Initialization**: Tests verify service creation and configuration
 - **Biometric Detection**: Tests verify biometric type detection and availability
 - **Encryption/Decryption**: Tests verify data and string encryption/decryption
-- **Keychain Operations**: Tests verify keychain store/retrieve/delete operations
+- **Keychain Operations**: Tests verify store/retrieve/delete through an in-memory keychain; the system keychain itself is not covered by automated tests
 - **Privacy Permissions**: Tests verify permission checking and requesting
 - **Error Handling**: Tests verify all error types provide descriptions
 
