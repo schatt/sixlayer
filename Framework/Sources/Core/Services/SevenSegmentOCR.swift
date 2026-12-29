@@ -3883,10 +3883,14 @@ private extension GrayBuffer {
         func rowHasStroke(_ y: Int) -> Bool {
             guard strokeMaxX >= strokeMinX else { return false }
             let row = y * width
+            var inkCount = 0
+            let span = strokeMaxX - strokeMinX + 1
             for x in strokeMinX...strokeMaxX where ink.bits[row + x] {
-                return true
+                inkCount += 1
             }
-            return false
+            // Digit strokes cover a minority of the glass. A skirt or casing
+            // that the mask floods is not a gallons row (#600, #718).
+            return inkCount >= 2 && inkCount * 2 < span
         }
         var inkMinY = maxY
         var inkMaxY = minY
