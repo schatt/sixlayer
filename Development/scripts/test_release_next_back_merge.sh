@@ -89,7 +89,8 @@ trap cleanup EXIT
 ORIGIN="${WORKDIR}/origin.git"
 REPO="${WORKDIR}/repo"
 git init -q --bare "$ORIGIN"
-git clone -q "$ORIGIN" "$REPO"
+git init -q "$REPO"
+git -C "$REPO" remote add origin "$ORIGIN"
 git -C "$REPO" config user.email "release-test@example.com"
 git -C "$REPO" config user.name "Release Test"
 git -C "$REPO" checkout -q -b main
@@ -134,13 +135,12 @@ assert_eq "$(git -C "$REPO" branch --show-current)" "next" \
 assert_true "release tag is an ancestor of next after back-merge" \
     git -C "$REPO" merge-base --is-ancestor "$TAG_SHA" next
 
-PARENT_COUNT="$(git -C "$REPO" rev-list --no-walk --count --parents next | awk '{print $1-1}')"
-# rev-list --parents prints: <commit> <p1> <p2> ... so NF-1 is parent count.
 PARENT_COUNT="$(git -C "$REPO" rev-list --parents -n 1 next | awk '{print NF-1}')"
 assert_eq "$PARENT_COUNT" "2" "back-merge onto next is --no-ff (two parents)"
 assert_eq "$(git -C "$REPO" rev-parse next^1)" "$NEXT_TIP" \
     "first parent of the back-merge is the previous next tip"
-assert_eq "$(git -C "$REPO" rev-parse next^2)" "$TAG_SHA" \
+SECOND_PARENT="$(git -C "$REPO" rev-parse -q --verify next^2 || true)"
+assert_eq "$SECOND_PARENT" "$TAG_SHA" \
     "second parent of the back-merge is the release tag commit"
 
 assert_eq "$(git -C "$REPO" rev-parse all/next)" "$(git -C "$REPO" rev-parse next)" \
@@ -158,13 +158,27 @@ assert_eq "$HELPER_RC" "0" "back-merge helper is safe to re-run"
 assert_true "tag remains an ancestor of next after re-run" \
     git -C "$REPO" merge-base --is-ancestor "$TAG_SHA" next
 
-SCRIPT_SRC="$(cat "$RELEASE_SCRIPT")"
-assert_contains "$SCRIPT_SRC" "lib/release_next_back_merge.sh" \
-    "release-process.sh sources the next back-merge helper"
-assert_contains "$SCRIPT_SRC" "release_merge_main_into_next_after_publish" \
-    "release-process.sh calls the next back-merge helper"
-assert_contains "$SCRIPT_SRC" "release_source_needs_next_back_merge" \
-    "release-process.sh gates the back-merge on the source branch"
+if grep -Fq -- "lib/release_next_back_merge.sh" "$RELEASE_SCRIPT"; then
+    echo "✅ release-process.sh sources the next back-merge helper"
+    PASS=$((PASS + 1))
+else
+    echo "❌ release-process.sh sources the next back-merge helper"
+    FAIL=$((FAIL + 1))
+fi
+if grep -Fq -- "release_merge_main_into_next_after_publish" "$RELEASE_SCRIPT"; then
+    echo "✅ release-process.sh calls the next back-merge helper"
+    PASS=$((PASS + 1))
+else
+    echo "❌ release-process.sh calls the next back-merge helper"
+    FAIL=$((FAIL + 1))
+fi
+if grep -Fq -- "release_source_needs_next_back_merge" "$RELEASE_SCRIPT"; then
+    echo "✅ release-process.sh gates the back-merge on the source branch"
+    PASS=$((PASS + 1))
+else
+    echo "❌ release-process.sh gates the back-merge on the source branch"
+    FAIL=$((FAIL + 1))
+fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
