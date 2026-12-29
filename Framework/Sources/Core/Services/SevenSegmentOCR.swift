@@ -165,19 +165,6 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
-    fileprivate static func appendCoverDump(_ line: String) {
-        let path = "/tmp/sl718/cover-dump3.txt"
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: path) else { return }
-        defer { try? handle.close() }
-        handle.seekToEndOfFile()
-        if let data = line.data(using: .utf8) {
-            handle.write(data)
-        }
-    }
-
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3869,9 +3856,9 @@ private extension GrayBuffer {
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
     /// band across the gallons bottoms floods that mask, so the walk then
-    /// follows the same stroke columns in raw pixels. A uniform casing has
-    /// no such columns, and an empty #600 glass has no digit run to follow,
-    /// so neither skirt nor casing grows the box.
+    /// counts raw pixels that still differ from the row glass. A uniform
+    /// casing has no such pixels, and an empty #600 glass has no digit run
+    /// to follow, so neither skirt nor casing grows the box.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3914,11 +3901,6 @@ private extension GrayBuffer {
         }
         // Only digits inside the fitted glass seed a recovery. Skirt edges
         // can mark a few rows outside that box; following them reopens #600.
-        // Recovery columns come from the lowest stroke run: the sale row's
-        // stems are gone by the gallons bottoms, so a union of both rows
-        // fails the flooded-band continuation test.
-        var strokeColumn = [Bool](repeating: false, count: width)
-        var runColumn = [Bool](repeating: false, count: width)
         var run = 0
         var longestRun = 0
         let interiorTop = max(searchMinY, minY)
@@ -3926,33 +3908,23 @@ private extension GrayBuffer {
         if interiorTop <= interiorBottom {
             for y in interiorTop...interiorBottom {
                 if rowHasStroke(y) {
-                    if run == 0 {
-                        runColumn = [Bool](repeating: false, count: width)
-                    }
                     run += 1
                     longestRun = max(longestRun, run)
-                    let row = y * width
-                    for (offset, x) in (searchMinX...searchMaxX).enumerated()
-                    where !sealColumns[offset] && ink.bits[row + x] {
-                        runColumn[x] = true
-                    }
-                    strokeColumn = runColumn
                 } else {
                     run = 0
                 }
             }
         }
-        let columns = (searchMinX...searchMaxX).filter { strokeColumn[$0] }
-        SevenSegmentOCR.appendCoverDump(
-            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) cols=\(columns.count)\n"
-        )
-        guard longestRun >= strokeFloor, columns.count >= strokeFloor else {
-            SevenSegmentOCR.appendCoverDump("COVER skip grow\n")
+        guard longestRun >= strokeFloor else {
             return (minX, minY, maxX, maxY)
         }
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) { return true }
             guard y >= 0, y < height else { return false }
+            // A dark band floods the local-contrast mask, so the gallons
+            // bottoms are invisible there. Strokes still differ from the
+            // row's glass: darker on a high-contrast panel, lighter on a
+            // washed panel whose glass was painted down to 40.
             let row = y * width
             var samples: [Int] = []
             samples.reserveCapacity(searchMaxX - searchMinX + 1)
@@ -3961,13 +3933,14 @@ private extension GrayBuffer {
             }
             let glass = samples.sorted()[samples.count / 2]
             var hits = 0
-            for x in columns where abs(Int(pixels[row + x]) - glass) >= inkMargin {
-                hits += 1
+            var span = 0
+            for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
+                span += 1
+                if abs(Int(pixels[row + x]) - glass) >= inkMargin {
+                    hits += 1
+                }
             }
-            SevenSegmentOCR.appendCoverDump(
-                "COVER cont y=\(y) hits=\(hits)/\(columns.count) glass=\(glass) sample=\(columns.first.map { Int(pixels[row + $0]) } ?? -1)\n"
-            )
-            return hits >= strokeFloor && hits * 2 >= columns.count
+            return span > 0 && hits >= strokeFloor && hits * 2 < span
         }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
