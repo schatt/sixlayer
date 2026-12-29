@@ -3980,8 +3980,28 @@ private extension GrayBuffer {
         }
         if width >= 1000 {
             SevenSegmentOCR.appendCoverDump(
-                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) walked=\(bottom) stop=\(y) grow=\(maxGrow)\n"
+                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) walked=\(bottom) stop=\(y) grow=\(maxGrow) searchY=\(searchMinY)-\(searchMaxY)\n"
             )
+            if minY < 120, maxY > 300, maxY < 340 {
+                let dumpTo = min(height - 1, maxY + 20)
+                for rowY in (maxY - 2)...dumpTo {
+                    let row = rowY * width
+                    var inkCount = 0
+                    var span = 0
+                    var sum = 0
+                    for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
+                        span += 1
+                        if ink.bits[row + x] { inkCount += 1 }
+                    }
+                    for x in searchMinX...searchMaxX {
+                        sum += Int(pixels[row + x])
+                    }
+                    let mean = sum / max(1, searchMaxX - searchMinX + 1)
+                    SevenSegmentOCR.appendCoverDump(
+                        "COVER y=\(rowY) ink=\(inkCount)/\(span) stroke=\(rowHasStroke(rowY)) cont=\(rowContinuesStrokes(rowY)) mean=\(mean)\n"
+                    )
+                }
+            }
         }
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
