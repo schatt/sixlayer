@@ -165,6 +165,19 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
+    fileprivate static func appendCoverDump(_ line: String) {
+        let path = "/tmp/sl718/cover-dump.txt"
+        if !FileManager.default.fileExists(atPath: path) {
+            FileManager.default.createFile(atPath: path, contents: nil)
+        }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        if let data = line.data(using: .utf8) {
+            handle.write(data)
+        }
+    }
+
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3874,6 +3887,7 @@ private extension GrayBuffer {
         else {
             return (minX, minY, maxX, maxY)
         }
+        SevenSegmentOCR.appendCoverDump("COVER begin \(width)x\(height)\n")
         // Side seals stay ink for the height of the pocket. Digit stems do
         // not. Ignore those tall columns so a #600 skirt is not treated as
         // leftover gallons ink (#718).
@@ -3904,9 +3918,8 @@ private extension GrayBuffer {
             inkMaxY = max(inkMaxY, y)
         }
         guard found else {
-            fputs(
-                "COVER none fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY)\n",
-                stderr
+            SevenSegmentOCR.appendCoverDump(
+                "COVER none fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY)\n"
             )
             return (minX, minY, maxX, maxY)
         }
@@ -3924,9 +3937,8 @@ private extension GrayBuffer {
         // period and bottom bars readable.
         bottom = min(bottomLimit, bottom + 4)
         let sealCount = sealColumns.filter { $0 }.count
-        fputs(
-            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY) inkY=\(inkMinY)-\(inkMaxY) out=\(top)-\(bottom) seals=\(sealCount)/\(sealColumns.count) grow=\(maxGrow)\n",
-            stderr
+        SevenSegmentOCR.appendCoverDump(
+            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY) inkY=\(inkMinY)-\(inkMaxY) out=\(top)-\(bottom) seals=\(sealCount)/\(sealColumns.count) grow=\(maxGrow)\n"
         )
         let dumpFrom = max(searchMinY, minY - 4)
         let dumpTo = min(searchMaxY, maxY + 28)
@@ -3945,9 +3957,8 @@ private extension GrayBuffer {
                     mean += Int(pixels[row + x])
                 }
                 mean /= max(1, fullSpan)
-                fputs(
-                    "COVER y=\(y) ink=\(inkCount)/\(span) stroke=\(rowHasStroke(y)) mean=\(mean)\n",
-                    stderr
+                SevenSegmentOCR.appendCoverDump(
+                    "COVER y=\(y) ink=\(inkCount)/\(span) stroke=\(rowHasStroke(y)) mean=\(mean)\n"
                 )
             }
         }
