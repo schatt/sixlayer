@@ -3903,7 +3903,13 @@ private extension GrayBuffer {
             inkMinY = min(inkMinY, y)
             inkMaxY = max(inkMaxY, y)
         }
-        guard found else { return (minX, minY, maxX, maxY) }
+        guard found else {
+            fputs(
+                "COVER none fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY)\n",
+                stderr
+            )
+            return (minX, minY, maxX, maxY)
+        }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
         // a casing under the glass cannot walk to the frame edge.
@@ -3917,6 +3923,34 @@ private extension GrayBuffer {
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
         bottom = min(bottomLimit, bottom + 4)
+        let sealCount = sealColumns.filter { $0 }.count
+        fputs(
+            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY) inkY=\(inkMinY)-\(inkMaxY) out=\(top)-\(bottom) seals=\(sealCount)/\(sealColumns.count) grow=\(maxGrow)\n",
+            stderr
+        )
+        let dumpFrom = max(searchMinY, minY - 4)
+        let dumpTo = min(searchMaxY, maxY + 28)
+        if dumpFrom <= dumpTo {
+            for y in dumpFrom...dumpTo {
+                let row = y * width
+                var inkCount = 0
+                var span = 0
+                for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
+                    span += 1
+                    if ink.bits[row + x] { inkCount += 1 }
+                }
+                var mean = 0
+                let fullSpan = searchMaxX - searchMinX + 1
+                for x in searchMinX...searchMaxX {
+                    mean += Int(pixels[row + x])
+                }
+                mean /= max(1, fullSpan)
+                fputs(
+                    "COVER y=\(y) ink=\(inkCount)/\(span) stroke=\(rowHasStroke(y)) mean=\(mean)\n",
+                    stderr
+                )
+            }
+        }
         return (minX, top, maxX, bottom)
     }
 
