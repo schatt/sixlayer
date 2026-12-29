@@ -132,13 +132,32 @@ public enum CoreMLComputePreference: Sendable, Equatable {
     case cpuAndGPU
 }
 
+/// Whether `platform` can compile a Core ML model on device.
+///
+/// `MLModel.compileModel(at:)` is available on iOS, macOS, tvOS, and
+/// visionOS. watchOS does not have that API, so a load there requires an
+/// already-compiled `.mlmodelc`.
+public func coreMLCompilationIsAvailable(on platform: SixLayerPlatform) -> Bool {
+    switch platform {
+    case .iOS, .macOS, .tvOS, .visionOS:
+        return true
+    case .watchOS:
+        return false
+    }
+}
+
 public enum CoreMLModelLoadError: Error {
     case notAFileURL(URL)
+    case compilationUnavailable(URL)
     case compileFailed(url: URL, underlying: any Error)
     case loadFailed(url: URL, underlying: any Error)
 }
 
 /// Load a Core ML model, compiling it first when `url` is not already `.mlmodelc`.
+///
+/// Platforms that have `MLModel.compileModel(at:)` compile a `.mlmodel` or
+/// `.mlpackage` before loading. watchOS cannot compile, so `url` must already
+/// be `.mlmodelc`; an uncompiled model throws ``CoreMLModelLoadError/compilationUnavailable(_:)``.
 ///
 /// Runtime compute units default to ``MLComputeUnits/all`` (CPU, GPU, and Neural Engine).
 /// Pass `computeUnits` to opt out. This is the only load path; do not call
@@ -187,11 +206,17 @@ private func compiledCoreMLModelURL(at url: URL) throws -> URL {
     if url.pathExtension.lowercased() == "mlmodelc" {
         return url
     }
+    // compileModel(at:) is unavailable on watchOS; the call must not appear
+    // in that compilation. Runtime policy is coreMLCompilationIsAvailable(on:).
+    #if os(watchOS)
+    throw CoreMLModelLoadError.compilationUnavailable(url)
+    #else
     do {
         return try MLModel.compileModel(at: url)
     } catch {
         throw CoreMLModelLoadError.compileFailed(url: url, underlying: error)
     }
+    #endif
 }
 
 #endif

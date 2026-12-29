@@ -119,7 +119,8 @@ struct NeuralEngineModelLoading807Tests {
     }
 
     @Test func loadReadsBackComputeUnits() throws {
-        let source = identityModelURL()
+        // watchOS cannot compile, so the load path needs the compiled fixture.
+        let source = loadableIdentityModelURL()
         let allowed = try loadCoreMLModel(at: source)
         #expect(allowed.configuration.computeUnits == .all)
 
@@ -129,9 +130,11 @@ struct NeuralEngineModelLoading807Tests {
         let cpuAndGPU = try loadCoreMLModel(at: source, computeUnits: .cpuAndGPU)
         #expect(cpuAndGPU.configuration.computeUnits == .cpuAndGPU)
 
-        let compiled = try MLModel.compileModel(at: source)
+        #if !os(watchOS)
+        let compiled = try MLModel.compileModel(at: identityModelURL())
         let fromCompiled = try loadCoreMLModel(at: compiled)
         #expect(fromCompiled.configuration.computeUnits == .all)
+        #endif
     }
 
     @Test func missingOrNonFileURLThrowsTheLoadError() {
@@ -154,4 +157,18 @@ private func identityModelURL() -> URL {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .appendingPathComponent("Fixtures/CoreML/Identity.mlmodel")
+}
+
+/// URL `loadCoreMLModel` can accept on this platform.
+private func loadableIdentityModelURL() -> URL {
+    #if os(watchOS)
+    URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/CoreML/Identity.mlmodelc")
+    #else
+    identityModelURL()
+    #endif
 }
