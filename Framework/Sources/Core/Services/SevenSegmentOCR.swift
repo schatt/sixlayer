@@ -3904,16 +3904,21 @@ private extension GrayBuffer {
         // Keep walking past the padded box while rows still hold stroke ink.
         // A false-ink band can shrink the sealed pocket (and thus the pad)
         // above the glyph bottoms; the strokes themselves continue below.
+        // Cap the growth: a #600 skirt can still mark a few interior pixels,
+        // and an unbounded walk pulled that skirt back into the panel.
+        let maxGrow = max(12, (maxY - minY + 1) / 8)
         var bottom = max(maxY, inkMaxY)
-        while bottom + 1 < height, rowHasStroke(bottom + 1) {
+        let bottomLimit = min(height - 1, maxY + maxGrow)
+        while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
             bottom += 1
         }
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
-        bottom = min(height - 1, bottom + 4)
+        bottom = min(bottomLimit, bottom + 4)
+        let topLimit = max(0, minY - maxGrow)
         return (
             minX,
-            min(minY, inkMinY),
+            max(topLimit, min(minY, inkMinY)),
             maxX,
             bottom
         )
