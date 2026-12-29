@@ -3874,31 +3874,26 @@ private extension GrayBuffer {
         else {
             return (minX, minY, maxX, maxY)
         }
-        // The sealed bezel is ink on every row of the pocket. Ignore a
-        // margin at each side so the walk follows digit strokes, not the
-        // frame that closes the glass (#600).
-        let bezelInset = max(4, (searchMaxX - searchMinX) / 16)
-        let strokeMinX = min(searchMaxX, searchMinX + bezelInset)
-        let strokeMaxX = max(searchMinX, searchMaxX - bezelInset)
+        // Side seals stay ink for the height of the pocket. Digit stems do
+        // not. Ignore those tall columns so a #600 skirt is not treated as
+        // leftover gallons ink (#718).
+        let searchHeight = searchMaxY - searchMinY + 1
+        let sealColumns: [Bool] = (searchMinX...searchMaxX).map { x in
+            var inkRows = 0
+            for y in searchMinY...searchMaxY where ink.bits[y * width + x] {
+                inkRows += 1
+            }
+            return inkRows * 2 > searchHeight
+        }
         func rowHasStroke(_ y: Int) -> Bool {
-            guard strokeMaxX >= strokeMinX else { return false }
             let row = y * width
             var inkCount = 0
-            var run = 0
-            var longest = 0
-            let span = strokeMaxX - strokeMinX + 1
-            for x in strokeMinX...strokeMaxX {
-                if ink.bits[row + x] {
-                    inkCount += 1
-                    run += 1
-                    longest = max(longest, run)
-                } else {
-                    run = 0
-                }
+            var span = 0
+            for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
+                span += 1
+                if ink.bits[row + x] { inkCount += 1 }
             }
-            // Digit strokes cover a minority of the glass, in short runs.
-            // A skirt smear is one long run (#600, #718).
-            return inkCount >= 2 && inkCount * 2 < span && longest * 2 < span
+            return span > 0 && inkCount >= 2 && inkCount * 2 < span
         }
         var inkMinY = maxY
         var inkMaxY = minY
@@ -3909,26 +3904,19 @@ private extension GrayBuffer {
             inkMaxY = max(inkMaxY, y)
         }
         guard found else { return (minX, minY, maxX, maxY) }
-        // The fitted edge can land on a washed band that is not itself a
-        // stroke row, while the gallons bottoms continue just below (#718).
-        // Grow only into that short window, and only for short stroke runs.
+        // A false-ink band can shrink the sealed pocket above the glyph
+        // bottoms; the strokes themselves continue below. Cap the growth so
+        // a casing under the glass cannot walk to the frame edge.
         let maxGrow = max(12, (maxY - minY + 1) / 8)
-        var top = minY
-        let topLimit = max(0, minY - maxGrow)
-        if (topLimit..<minY).contains(where: rowHasStroke) {
-            top = max(topLimit, min(minY, inkMinY))
-        }
-        var bottom = maxY
+        let top = max(max(0, minY - maxGrow), min(minY, inkMinY))
+        var bottom = max(maxY, min(inkMaxY, min(height - 1, maxY + maxGrow)))
         let bottomLimit = min(height - 1, maxY + maxGrow)
-        if ((maxY + 1)...bottomLimit).contains(where: rowHasStroke) {
-            bottom = maxY
-            while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
-                bottom += 1
-            }
-            // A couple of glass rows under the lowest stroke keep the baseline
-            // period and bottom bars readable.
-            bottom = min(bottomLimit, bottom + 4)
+        while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
+            bottom += 1
         }
+        // A couple of glass rows under the lowest stroke keep the baseline
+        // period and bottom bars readable.
+        bottom = min(bottomLimit, bottom + 4)
         return (minX, top, maxX, bottom)
     }
 
