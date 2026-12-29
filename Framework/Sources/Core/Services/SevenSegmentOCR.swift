@@ -3924,11 +3924,18 @@ private extension GrayBuffer {
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) { return true }
             guard y >= 0, y < height else { return false }
-            // A dark band floods the local-contrast mask, so the gallons
-            // bottoms are invisible there. Strokes still differ from the
-            // row's glass: darker on a high-contrast panel, lighter on a
-            // washed panel whose glass was painted down to 40.
+            // Raw contrast is only a fallback for a flooded band. Washed
+            // glass below the gallons row still has scattered outliers; walking
+            // those on the lab frame grew the crop into a bright rim and the
+            // sale row read `141.0` instead of `41.01` (#718).
             let row = y * width
+            var inkCount = 0
+            var span = 0
+            for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
+                span += 1
+                if ink.bits[row + x] { inkCount += 1 }
+            }
+            guard span > 0, inkCount * 2 >= span else { return false }
             var samples: [Int] = []
             samples.reserveCapacity(searchMaxX - searchMinX + 1)
             for x in searchMinX...searchMaxX {
@@ -3936,9 +3943,7 @@ private extension GrayBuffer {
             }
             let glass = samples.sorted()[samples.count / 2]
             var hits = 0
-            var span = 0
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
-                span += 1
                 if abs(Int(pixels[row + x]) - glass) >= inkMargin {
                     hits += 1
                 }
