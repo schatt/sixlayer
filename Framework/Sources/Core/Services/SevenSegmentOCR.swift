@@ -165,6 +165,19 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
+    fileprivate static func appendCoverDump(_ line: String) {
+        let path = "/tmp/sl718/cover-dump2.txt"
+        if !FileManager.default.fileExists(atPath: path) {
+            FileManager.default.createFile(atPath: path, contents: nil)
+        }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        if let data = line.data(using: .utf8) {
+            handle.write(data)
+        }
+    }
+
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3922,6 +3935,10 @@ private extension GrayBuffer {
             }
         }
         let columns = (searchMinX...searchMaxX).filter { strokeColumn[$0] }
+        let sealCount = sealColumns.filter { $0 }.count
+        SevenSegmentOCR.appendCoverDump(
+            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) cols=\(columns.count) seals=\(sealCount)/\(sealColumns.count)\n"
+        )
         guard longestRun >= strokeFloor, columns.count >= strokeFloor else {
             return (minX, minY, maxX, maxY)
         }
@@ -3948,10 +3965,16 @@ private extension GrayBuffer {
         let bottomLimit = min(height - 1, maxY + maxGrow)
         var bottom = maxY
         var y = maxY + 1
+        if y <= bottomLimit {
+            SevenSegmentOCR.appendCoverDump(
+                "COVER next y=\(y) stroke=\(rowHasStroke(y)) cont=\(rowContinuesStrokes(y))\n"
+            )
+        }
         while y <= bottomLimit, rowContinuesStrokes(y) {
             bottom = y
             y += 1
         }
+        SevenSegmentOCR.appendCoverDump("COVER walked bottom=\(bottom) stop=\(y)\n")
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
         if bottom > maxY || rowHasStroke(maxY) {
