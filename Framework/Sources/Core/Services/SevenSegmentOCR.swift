@@ -165,6 +165,19 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
+    fileprivate static func appendCoverDump(_ line: String) {
+        let path = "/tmp/sl718/cover-dump3.txt"
+        if !FileManager.default.fileExists(atPath: path) {
+            FileManager.default.createFile(atPath: path, contents: nil)
+        }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        if let data = line.data(using: .utf8) {
+            handle.write(data)
+        }
+    }
+
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3930,7 +3943,11 @@ private extension GrayBuffer {
             }
         }
         let columns = (searchMinX...searchMaxX).filter { strokeColumn[$0] }
+        SevenSegmentOCR.appendCoverDump(
+            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) cols=\(columns.count)\n"
+        )
         guard longestRun >= strokeFloor, columns.count >= strokeFloor else {
+            SevenSegmentOCR.appendCoverDump("COVER skip grow\n")
             return (minX, minY, maxX, maxY)
         }
         func rowContinuesStrokes(_ y: Int) -> Bool {
@@ -3947,6 +3964,9 @@ private extension GrayBuffer {
             for x in columns where abs(Int(pixels[row + x]) - glass) >= inkMargin {
                 hits += 1
             }
+            SevenSegmentOCR.appendCoverDump(
+                "COVER cont y=\(y) hits=\(hits)/\(columns.count) glass=\(glass) sample=\(columns.first.map { Int(pixels[row + $0]) } ?? -1)\n"
+            )
             return hits >= strokeFloor && hits * 2 >= columns.count
         }
         // A false-ink band can shrink the sealed pocket above the glyph
