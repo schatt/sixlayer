@@ -3857,9 +3857,10 @@ private extension GrayBuffer {
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
     /// band across the gallons bottoms floods that mask, so the walk then
     /// counts raw pixels that still differ from the row glass. That fallback
-    /// stays off for ordinary washed glass, whose scattered outliers would
-    /// otherwise grow the crop into the rim. A uniform casing has no such
-    /// pixels, and an empty #600 glass has no digit run to follow.
+    /// runs only on rows darker than three quarters of the fitted glass, so
+    /// ordinary washed glass below the gallons row cannot grow the crop into
+    /// the rim. A uniform casing has no such pixels, and an empty #600 glass
+    /// has no digit run to follow.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3922,29 +3923,31 @@ private extension GrayBuffer {
         guard longestRun >= strokeFloor else {
             return (minX, minY, maxX, maxY)
         }
+        let interiorMean = rectMean(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+        let darkBandLimit = interiorMean * 3 / 4
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) { return true }
             guard y >= 0, y < height else { return false }
-            // Raw contrast is only a fallback for a flooded band. Washed
-            // glass below the gallons row still has scattered outliers; walking
-            // those on the lab frame grew the crop into a bright rim and the
-            // sale row read `141.0` instead of `41.01` (#718).
+            // Raw contrast is only a fallback when the row is a dark band.
+            // Washed glass below the gallons row stays near the interior
+            // mean; walking its outliers on the lab frame grew the crop
+            // into a bright rim and the sale row read `141.0` (#718).
             let row = y * width
-            var inkCount = 0
-            var span = 0
-            for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
-                span += 1
-                if ink.bits[row + x] { inkCount += 1 }
-            }
-            guard span > 0, inkCount * 2 >= span else { return false }
+            var sum = 0
             var samples: [Int] = []
             samples.reserveCapacity(searchMaxX - searchMinX + 1)
             for x in searchMinX...searchMaxX {
-                samples.append(Int(pixels[row + x]))
+                let level = Int(pixels[row + x])
+                sum += level
+                samples.append(level)
             }
+            let spanX = searchMaxX - searchMinX + 1
+            guard spanX > 0, sum / spanX < darkBandLimit else { return false }
             let glass = samples.sorted()[samples.count / 2]
             var hits = 0
+            var span = 0
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
+                span += 1
                 if abs(Int(pixels[row + x]) - glass) >= inkMargin {
                     hits += 1
                 }
