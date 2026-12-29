@@ -9,6 +9,7 @@
 # - Tags: v7.0.0 format (e.g., v7.0.0, v7.0.1) - used for releases on main
 # - After a successful merge+tag from a release-prep branch, the script creates the next patch line:
 #   b<major>/b<X.Y.(Z+1)> where vX.Y.Z is the version you just released (e.g. v7.7.1 -> b7/b7.7.2).
+# - After a successful merge+tag from next, the script merges main back into next (--no-ff) and pushes next.
 #
 # Flags:
 #   --release  Non-interactive release: auto-accept suggested version (when prompted),
@@ -36,6 +37,8 @@ RELEASE_PROCESS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${RELEASE_PROCESS_SCRIPT_DIR}/lib/release_test_stamp.sh"
 # shellcheck source=lib/release_tag_guard.sh
 source "${RELEASE_PROCESS_SCRIPT_DIR}/lib/release_tag_guard.sh"
+# shellcheck source=lib/release_next_back_merge.sh
+source "${RELEASE_PROCESS_SCRIPT_DIR}/lib/release_next_back_merge.sh"
 
 # -----------------------------------------------------------------------------
 # Per-run logging: capture the entire release process output in /tmp
@@ -1289,7 +1292,9 @@ else
     echo "   4. Create and push tag v$VERSION (tags use v$VERSION format)"
     echo "   5. Push main to all remotes"
     echo "   6. Create GitHub Release from Development/RELEASE_v$VERSION.md (if gh is installed and authenticated)"
-    echo "   7. If $CURRENT_BRANCH is release-prep (b<major>/bM.m.p or legacy bM.m.p): create b<major>/b + next patch after v$VERSION from main and switch (else: switch back to $CURRENT_BRANCH)"
+    echo "   7. If $CURRENT_BRANCH is release-prep (b<major>/bM.m.p or legacy bM.m.p): create b<major>/b + next patch after v$VERSION from main and switch"
+    echo "      If $CURRENT_BRANCH is next: merge main back into next (--no-ff), push next, stay on next"
+    echo "      Else: switch back to $CURRENT_BRANCH"
     echo ""
     if [ "$AUTO_RELEASE" -eq 1 ]; then
         echo "🚀 Proceed with merge and release (--release)"
@@ -1402,6 +1407,13 @@ else
                     echo "✅ Remote branch $CURRENT_BRANCH removed where present"
                 fi
             fi
+        elif release_source_needs_next_back_merge "$CURRENT_BRANCH"; then
+            if ! release_merge_main_into_next_after_publish "$VERSION"; then
+                echo "❌ Release v$VERSION is tagged on main, but next was not updated."
+                echo "   Fix next, then: git checkout next && git merge main --no-ff && git push all next"
+                exit 1
+            fi
+            set_branch_upstream_to_origin next
         else
             # Not release-prep shape: switch back to the working branch (or stay on main if deleted)
             if [ "$AUTO_RELEASE" -eq 1 ]; then
@@ -1448,6 +1460,7 @@ else
         echo "6. git push all main"
         echo "7. gh release create v$VERSION --title \"SixLayer Framework v$VERSION\" --notes-file Development/RELEASE_v$VERSION.md"
         echo "8. If on release-prep branch: from main, create b<major>/b<next patch>, push to remotes, checkout"
+        echo "9. If on next: git checkout next && git merge main --no-ff -m \"Merge main into next after v$VERSION release\" && git push all next"
     fi
 fi
 
