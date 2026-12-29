@@ -3901,27 +3901,26 @@ private extension GrayBuffer {
             inkMaxY = max(inkMaxY, y)
         }
         guard found else { return (minX, minY, maxX, maxY) }
-        // Keep walking past the padded box while rows still hold stroke ink.
-        // A false-ink band can shrink the sealed pocket (and thus the pad)
-        // above the glyph bottoms; the strokes themselves continue below.
-        // Cap the growth: a #600 skirt can still mark a few interior pixels,
-        // and an unbounded walk pulled that skirt back into the panel.
+        // Extend only when the fitted edge still sits on stroke ink. A #600
+        // skirt can mark a few interior pixels past the glass; growing whenever
+        // any such row exists pulled the skirt back into the panel.
         let maxGrow = max(12, (maxY - minY + 1) / 8)
-        var bottom = max(maxY, inkMaxY)
-        let bottomLimit = min(height - 1, maxY + maxGrow)
-        while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
-            bottom += 1
+        var top = minY
+        if rowHasStroke(minY) {
+            top = max(max(0, minY - maxGrow), min(minY, inkMinY))
         }
-        // A couple of glass rows under the lowest stroke keep the baseline
-        // period and bottom bars readable.
-        bottom = min(bottomLimit, bottom + 4)
-        let topLimit = max(0, minY - maxGrow)
-        return (
-            minX,
-            max(topLimit, min(minY, inkMinY)),
-            maxX,
-            bottom
-        )
+        var bottom = maxY
+        if rowHasStroke(maxY) {
+            let bottomLimit = min(height - 1, maxY + maxGrow)
+            bottom = max(maxY, min(inkMaxY, bottomLimit))
+            while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
+                bottom += 1
+            }
+            // A couple of glass rows under the lowest stroke keep the baseline
+            // period and bottom bars readable.
+            bottom = min(bottomLimit, bottom + 4)
+        }
+        return (minX, top, maxX, bottom)
     }
 
     /// Drop edges that are darker than three quarters of the interior. The
