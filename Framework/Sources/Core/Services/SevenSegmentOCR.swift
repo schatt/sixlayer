@@ -3527,8 +3527,9 @@ private extension GrayBuffer {
     /// Crop that still reads as a price. Twice the dark ring keeps scenario 6
     /// readable, and on a colored grade panel that same pad drops the decimal
     /// or the leading digit (#808). Prefer the smallest pad whose flat read
-    /// already has the decimal. If none does, take a half-ring crop the
-    /// lattice reads as one decimal price.
+    /// already has the decimal. Lattice runs only on a pad the flat reader
+    /// already accepts as a price. Lattice on every pocket kept
+    /// `digitPanelRegions` searching for tens of minutes (#808).
     private func priceCrop(for hole: CGRect) -> CGRect? {
         let ring = max(1, outwardDarkRun(hole))
         let pads = [0, max(1, ring / 2), ring, ring * 2]
@@ -3539,10 +3540,12 @@ private extension GrayBuffer {
         if let decimal = crops.first(where: { flatPriceText($0)?.contains(".") == true }) {
             return decimal
         }
-        if let lattice = crops.first(where: { latticeReadsDecimalPrice($0) }) {
+        let windows = crops.filter { keepAsPriceWindow($0) }
+        guard !windows.isEmpty else { return nil }
+        if let lattice = windows.first(where: { latticeReadsDecimalPrice($0) }) {
             return lattice
         }
-        return crops.last(where: { keepAsPriceWindow($0) })
+        return windows.last
     }
 
     private func flatPriceText(_ rect: CGRect) -> String? {
