@@ -10,6 +10,17 @@ import Foundation
 import Testing
 @testable import SixLayerFramework
 
+/// Whether `platform` has `UIView`. `canImport(UIKit)` is true on watchOS,
+/// but `UIView` is unavailable there (#831).
+func typeOnlyFormCreationUIViewIsAvailable(on platform: SixLayerPlatform) -> Bool {
+    switch platform {
+    case .iOS, .tvOS, .visionOS:
+        return true
+    case .macOS, .watchOS:
+        return false
+    }
+}
+
 @Suite("Type-only form watchOS UIView compile (#831)")
 struct TypeOnlyFormWatchOSUIView831Tests {
 
