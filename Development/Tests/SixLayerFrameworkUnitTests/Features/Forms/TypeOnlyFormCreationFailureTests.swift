@@ -9,7 +9,7 @@
 import Foundation
 import SwiftUI
 import Testing
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
 import UIKit
 #elseif canImport(AppKit)
 import AppKit
@@ -18,15 +18,12 @@ import AppKit
 
 /// Whether `platform` has `UIView`. `canImport(UIKit)` is true on watchOS,
 /// but `UIView` is unavailable there (#831).
-///
-/// Deliberate red stub: watchOS still reports available, matching the
-/// current `canImport(UIKit)` gate.
 func typeOnlyFormCreationUIViewIsAvailable(on platform: SixLayerPlatform) -> Bool {
     switch platform {
-    case .macOS:
-        return false
-    case .iOS, .tvOS, .visionOS, .watchOS:
+    case .iOS, .tvOS, .visionOS:
         return true
+    case .macOS, .watchOS:
+        return false
     }
 }
 
@@ -91,7 +88,7 @@ private func viewTreeContainsTypeName(_ value: Any, fragment: String, depth: Int
 
 @MainActor
 private func hostedRenderedText(_ hosted: Any?) -> String {
-    #if canImport(UIKit)
+    #if canImport(UIKit) && !os(watchOS)
     guard let view = hosted as? UIView else { return "" }
     var parts: [String] = []
     let selector = NSSelectorFromString("recursiveDescription")
@@ -112,7 +109,7 @@ private func hostedRenderedText(_ hosted: Any?) -> String {
     #endif
 }
 
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
 @MainActor
 private func appendUILabelText(_ view: UIView, into parts: inout [String]) {
     if let label = view as? UILabel, let text = label.text {
