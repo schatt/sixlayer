@@ -3888,6 +3888,9 @@ private extension GrayBuffer {
             return inkRows * 2 > searchHeight
         }
         let strokeFloor = 8
+        func minorityInk(_ count: Int, span: Int) -> Bool {
+            span > 0 && count >= strokeFloor && count * 2 < span
+        }
         func rowHasStroke(_ y: Int) -> Bool {
             guard y >= 0, y < height else { return false }
             let row = y * width
@@ -3897,7 +3900,7 @@ private extension GrayBuffer {
                 span += 1
                 if ink.bits[row + x] { inkCount += 1 }
             }
-            return span > 0 && inkCount >= strokeFloor && inkCount * 2 < span
+            return minorityInk(inkCount, span: span)
         }
         // Only digits inside the fitted glass seed a recovery. Skirt edges
         // can mark a few rows outside that box; following them reopens #600.
@@ -3940,7 +3943,7 @@ private extension GrayBuffer {
                     hits += 1
                 }
             }
-            return span > 0 && hits >= strokeFloor && hits * 2 < span
+            return minorityInk(hits, span: span)
         }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
