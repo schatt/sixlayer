@@ -165,19 +165,6 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
-    fileprivate static func appendCoverDump(_ line: String) {
-        let path = "/tmp/sl718/cover-dump2.txt"
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: path) else { return }
-        defer { try? handle.close() }
-        handle.seekToEndOfFile()
-        if let data = line.data(using: .utf8) {
-            handle.write(data)
-        }
-    }
-
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3914,7 +3901,11 @@ private extension GrayBuffer {
         }
         // Only digits inside the fitted glass seed a recovery. Skirt edges
         // can mark a few rows outside that box; following them reopens #600.
+        // Recovery columns come from the lowest stroke run: the sale row's
+        // stems are gone by the gallons bottoms, so a union of both rows
+        // fails the flooded-band continuation test.
         var strokeColumn = [Bool](repeating: false, count: width)
+        var runColumn = [Bool](repeating: false, count: width)
         var run = 0
         var longestRun = 0
         let interiorTop = max(searchMinY, minY)
@@ -3922,23 +3913,23 @@ private extension GrayBuffer {
         if interiorTop <= interiorBottom {
             for y in interiorTop...interiorBottom {
                 if rowHasStroke(y) {
+                    if run == 0 {
+                        runColumn = [Bool](repeating: false, count: width)
+                    }
                     run += 1
                     longestRun = max(longestRun, run)
                     let row = y * width
                     for (offset, x) in (searchMinX...searchMaxX).enumerated()
                     where !sealColumns[offset] && ink.bits[row + x] {
-                        strokeColumn[x] = true
+                        runColumn[x] = true
                     }
+                    strokeColumn = runColumn
                 } else {
                     run = 0
                 }
             }
         }
         let columns = (searchMinX...searchMaxX).filter { strokeColumn[$0] }
-        let sealCount = sealColumns.filter { $0 }.count
-        SevenSegmentOCR.appendCoverDump(
-            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) cols=\(columns.count) seals=\(sealCount)/\(sealColumns.count)\n"
-        )
         guard longestRun >= strokeFloor, columns.count >= strokeFloor else {
             return (minX, minY, maxX, maxY)
         }
@@ -3965,16 +3956,10 @@ private extension GrayBuffer {
         let bottomLimit = min(height - 1, maxY + maxGrow)
         var bottom = maxY
         var y = maxY + 1
-        if y <= bottomLimit {
-            SevenSegmentOCR.appendCoverDump(
-                "COVER next y=\(y) stroke=\(rowHasStroke(y)) cont=\(rowContinuesStrokes(y))\n"
-            )
-        }
         while y <= bottomLimit, rowContinuesStrokes(y) {
             bottom = y
             y += 1
         }
-        SevenSegmentOCR.appendCoverDump("COVER walked bottom=\(bottom) stop=\(y)\n")
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
         if bottom > maxY || rowHasStroke(maxY) {
