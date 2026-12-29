@@ -165,19 +165,6 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
-    fileprivate static func appendCoverDump(_ line: String) {
-        let path = "/tmp/sl718/cover-dump.txt"
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: path) else { return }
-        defer { try? handle.close() }
-        handle.seekToEndOfFile()
-        if let data = line.data(using: .utf8) {
-            handle.write(data)
-        }
-    }
-
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3861,15 +3848,17 @@ private extension GrayBuffer {
             }
     }
 
-    /// Expand a fitted panel so it still covers stroke ink inside the
-    /// padded search box. `droppingDarkMargin` can treat a dense glyph band as
-    /// a dark skirt and walk into it (#718); growing back to that ink keeps
-    /// the lowest segment runs inside the crop without a fixed bottom pad.
+    /// Expand a fitted panel so it still covers stroke ink below the crop.
+    /// `droppingDarkMargin` can treat a dense glyph band as a dark skirt and
+    /// walk into it (#718); growing back to that ink keeps the lowest segment
+    /// runs inside the crop without a fixed bottom pad.
     ///
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
-    /// LCD strokes sit near mid-gray and never cross that ceiling. A uniform
-    /// dark casing has little local contrast, so the walk stops at the glass
-    /// instead of running to the frame edge.
+    /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
+    /// band across the gallons bottoms floods that mask, so the walk then
+    /// follows the same stroke columns in raw pixels. A uniform casing has
+    /// no such columns, and an empty #600 glass has no digit run to follow,
+    /// so neither skirt nor casing grows the box.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3887,7 +3876,6 @@ private extension GrayBuffer {
         else {
             return (minX, minY, maxX, maxY)
         }
-        SevenSegmentOCR.appendCoverDump("COVER begin \(width)x\(height)\n")
         // Side seals stay ink for the height of the pocket. Digit stems do
         // not. Ignore those tall columns so a #600 skirt is not treated as
         // leftover gallons ink (#718).
@@ -3899,7 +3887,9 @@ private extension GrayBuffer {
             }
             return inkRows * 2 > searchHeight
         }
+        let strokeFloor = 8
         func rowHasStroke(_ y: Int) -> Bool {
+            guard y >= 0, y < height else { return false }
             let row = y * width
             var inkCount = 0
             var span = 0
@@ -3907,62 +3897,67 @@ private extension GrayBuffer {
                 span += 1
                 if ink.bits[row + x] { inkCount += 1 }
             }
-            return span > 0 && inkCount >= 2 && inkCount * 2 < span
+            return span > 0 && inkCount >= strokeFloor && inkCount * 2 < span
         }
-        var inkMinY = maxY
-        var inkMaxY = minY
-        var found = false
-        for y in searchMinY...searchMaxY where rowHasStroke(y) {
-            found = true
-            inkMinY = min(inkMinY, y)
-            inkMaxY = max(inkMaxY, y)
+        // Only digits inside the fitted glass seed a recovery. Skirt edges
+        // can mark a few rows outside that box; following them reopens #600.
+        var strokeColumn = [Bool](repeating: false, count: width)
+        var run = 0
+        var longestRun = 0
+        let interiorTop = max(searchMinY, minY)
+        let interiorBottom = min(searchMaxY, maxY)
+        if interiorTop <= interiorBottom {
+            for y in interiorTop...interiorBottom {
+                if rowHasStroke(y) {
+                    run += 1
+                    longestRun = max(longestRun, run)
+                    let row = y * width
+                    for (offset, x) in (searchMinX...searchMaxX).enumerated()
+                    where !sealColumns[offset] && ink.bits[row + x] {
+                        strokeColumn[x] = true
+                    }
+                } else {
+                    run = 0
+                }
+            }
         }
-        guard found else {
-            SevenSegmentOCR.appendCoverDump(
-                "COVER none fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY)\n"
-            )
+        let columns = (searchMinX...searchMaxX).filter { strokeColumn[$0] }
+        guard longestRun >= strokeFloor, columns.count >= strokeFloor else {
             return (minX, minY, maxX, maxY)
+        }
+        func rowContinuesStrokes(_ y: Int) -> Bool {
+            if rowHasStroke(y) { return true }
+            guard y >= 0, y < height else { return false }
+            let row = y * width
+            var samples: [Int] = []
+            samples.reserveCapacity(searchMaxX - searchMinX + 1)
+            for x in searchMinX...searchMaxX {
+                samples.append(Int(pixels[row + x]))
+            }
+            let glass = samples.sorted()[samples.count / 2]
+            var hits = 0
+            for x in columns where abs(Int(pixels[row + x]) - glass) >= inkMargin {
+                hits += 1
+            }
+            return hits >= strokeFloor && hits * 2 >= columns.count
         }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
         // a casing under the glass cannot walk to the frame edge.
         let maxGrow = max(12, (maxY - minY + 1) / 8)
-        let top = max(max(0, minY - maxGrow), min(minY, inkMinY))
-        var bottom = max(maxY, min(inkMaxY, min(height - 1, maxY + maxGrow)))
         let bottomLimit = min(height - 1, maxY + maxGrow)
-        while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
-            bottom += 1
+        var bottom = maxY
+        var y = maxY + 1
+        while y <= bottomLimit, rowContinuesStrokes(y) {
+            bottom = y
+            y += 1
         }
         // A couple of glass rows under the lowest stroke keep the baseline
         // period and bottom bars readable.
-        bottom = min(bottomLimit, bottom + 4)
-        let sealCount = sealColumns.filter { $0 }.count
-        SevenSegmentOCR.appendCoverDump(
-            "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) search=\(searchMinX),\(searchMinY)-\(searchMaxX),\(searchMaxY) inkY=\(inkMinY)-\(inkMaxY) out=\(top)-\(bottom) seals=\(sealCount)/\(sealColumns.count) grow=\(maxGrow)\n"
-        )
-        let dumpFrom = max(searchMinY, minY - 4)
-        let dumpTo = min(searchMaxY, maxY + 28)
-        if dumpFrom <= dumpTo {
-            for y in dumpFrom...dumpTo {
-                let row = y * width
-                var inkCount = 0
-                var span = 0
-                for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
-                    span += 1
-                    if ink.bits[row + x] { inkCount += 1 }
-                }
-                var mean = 0
-                let fullSpan = searchMaxX - searchMinX + 1
-                for x in searchMinX...searchMaxX {
-                    mean += Int(pixels[row + x])
-                }
-                mean /= max(1, fullSpan)
-                SevenSegmentOCR.appendCoverDump(
-                    "COVER y=\(y) ink=\(inkCount)/\(span) stroke=\(rowHasStroke(y)) mean=\(mean)\n"
-                )
-            }
+        if bottom > maxY || rowHasStroke(maxY) {
+            bottom = min(bottomLimit, bottom + 4)
         }
-        return (minX, top, maxX, bottom)
+        return (minX, minY, maxX, bottom)
     }
 
     /// Drop edges that are darker than three quarters of the interior. The
