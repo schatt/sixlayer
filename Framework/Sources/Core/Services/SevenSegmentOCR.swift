@@ -3884,13 +3884,21 @@ private extension GrayBuffer {
             guard strokeMaxX >= strokeMinX else { return false }
             let row = y * width
             var inkCount = 0
+            var run = 0
+            var longest = 0
             let span = strokeMaxX - strokeMinX + 1
-            for x in strokeMinX...strokeMaxX where ink.bits[row + x] {
-                inkCount += 1
+            for x in strokeMinX...strokeMaxX {
+                if ink.bits[row + x] {
+                    inkCount += 1
+                    run += 1
+                    longest = max(longest, run)
+                } else {
+                    run = 0
+                }
             }
-            // Digit strokes cover a minority of the glass. A skirt or casing
-            // that the mask floods is not a gallons row (#600, #718).
-            return inkCount >= 2 && inkCount * 2 < span
+            // Digit strokes cover a minority of the glass, in short runs.
+            // A skirt smear is one long run (#600, #718).
+            return inkCount >= 2 && inkCount * 2 < span && longest * 2 < span
         }
         var inkMinY = maxY
         var inkMaxY = minY
@@ -3901,18 +3909,19 @@ private extension GrayBuffer {
             inkMaxY = max(inkMaxY, y)
         }
         guard found else { return (minX, minY, maxX, maxY) }
-        // Extend only when the fitted edge still sits on stroke ink. A #600
-        // skirt can mark a few interior pixels past the glass; growing whenever
-        // any such row exists pulled the skirt back into the panel.
+        // The fitted edge can land on a washed band that is not itself a
+        // stroke row, while the gallons bottoms continue just below (#718).
+        // Grow only into that short window, and only for short stroke runs.
         let maxGrow = max(12, (maxY - minY + 1) / 8)
         var top = minY
-        if rowHasStroke(minY) {
-            top = max(max(0, minY - maxGrow), min(minY, inkMinY))
+        let topLimit = max(0, minY - maxGrow)
+        if (topLimit..<minY).contains(where: rowHasStroke) {
+            top = max(topLimit, min(minY, inkMinY))
         }
         var bottom = maxY
-        if rowHasStroke(maxY) {
-            let bottomLimit = min(height - 1, maxY + maxGrow)
-            bottom = max(maxY, min(inkMaxY, bottomLimit))
+        let bottomLimit = min(height - 1, maxY + maxGrow)
+        if ((maxY + 1)...bottomLimit).contains(where: rowHasStroke) {
+            bottom = maxY
             while bottom + 1 <= bottomLimit, rowHasStroke(bottom + 1) {
                 bottom += 1
             }
