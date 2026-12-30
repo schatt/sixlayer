@@ -3855,10 +3855,10 @@ private extension GrayBuffer {
     ///
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
-    /// band, and the lab pump's washed lower-row bottoms, miss that mask, so
-    /// the walk then counts raw pixels that still differ from the row glass.
-    /// The fallback runs on a dark-band row or a flood-filled row, and stops
-    /// when those hits become the majority, before the bright rim.
+    /// band and washed lower-row bottoms miss that mask, so the walk then
+    /// counts raw pixels that still differ from the row glass. The fallback
+    /// runs on a dark-band row or a flood-filled row, and stops when those
+    /// hits become the majority, before the bright rim.
     /// Once the fitted bottom already sits on those strokes, a later dark
     /// row is the bezel or a lower label, not more of the same glyph.
     private func coveringSegmentInk(
