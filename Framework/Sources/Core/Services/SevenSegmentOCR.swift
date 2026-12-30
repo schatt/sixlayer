@@ -3966,8 +3966,14 @@ private extension GrayBuffer {
         var y = maxY + 1
         let dumpCover = ProcessInfo.processInfo.environment["SIXLAYER_COVER_DUMP"] == "1"
         if dumpCover {
+            var lastStroke = -1
+            if interiorTop <= interiorBottom {
+                for y in interiorTop...interiorBottom where rowHasStroke(y) {
+                    lastStroke = y
+                }
+            }
             fputs(
-                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) searchY=\(searchMinY)-\(searchMaxY)\n",
+                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) searchY=\(searchMinY)-\(searchMaxY) lastStroke=\(lastStroke) maxYStroke=\(rowHasStroke(maxY))\n",
                 stderr
             )
         }
