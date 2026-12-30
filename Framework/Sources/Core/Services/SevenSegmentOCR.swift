@@ -3526,26 +3526,31 @@ private extension GrayBuffer {
 
     /// Crop that still reads as a price. Twice the dark ring keeps scenario 6
     /// readable, and on a colored grade panel that same pad drops the decimal
-    /// or the leading digit (#808). Prefer the smallest pad whose flat read
-    /// already has the decimal. Lattice runs only on a pad the flat reader
-    /// already accepts as a price. Lattice on every pocket kept
-    /// `digitPanelRegions` searching for tens of minutes (#808).
+    /// or the leading digit (#808). Prefer a pad whose flat read already has
+    /// the decimal, starting with the double-ring crop. Lattice runs only on
+    /// a pad the flat reader already accepts as a price. If no pad keeps the
+    /// decimal, fall back to that double-ring crop, then the hole.
     private func priceCrop(for hole: CGRect) -> CGRect? {
+        let opened = includingInkRing(hole)
+        if flatPriceText(opened)?.contains(".") == true {
+            return opened
+        }
         let ring = max(1, outwardDarkRun(hole))
-        let pads = [0, max(1, ring / 2), ring, ring * 2]
+        let pads = [0, max(1, ring / 2), ring]
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
-        let crops = pads.map { pad in
+        let tighter = pads.map { pad in
             hole.insetBy(dx: -CGFloat(pad), dy: -CGFloat(pad)).intersection(bounds)
         }
-        if let decimal = crops.first(where: { flatPriceText($0)?.contains(".") == true }) {
+        if let decimal = tighter.first(where: { flatPriceText($0)?.contains(".") == true }) {
             return decimal
         }
-        let windows = crops.filter { keepAsPriceWindow($0) }
-        guard !windows.isEmpty else { return nil }
+        let windows = ([opened] + tighter).filter { keepAsPriceWindow($0) }
         if let lattice = windows.first(where: { latticeReadsDecimalPrice($0) }) {
             return lattice
         }
-        return windows.last
+        if keepAsPriceWindow(opened) { return opened }
+        if keepAsPriceWindow(hole) { return hole }
+        return nil
     }
 
     private func flatPriceText(_ rect: CGRect) -> String? {
