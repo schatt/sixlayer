@@ -1457,37 +1457,54 @@ public class OCRService: OCRServiceProtocol, @unchecked Sendable {
     }
     
     private func getOCRCapabilities() -> OCRCapabilities {
-        #if canImport(Vision)
-        #if os(iOS)
-        if #available(iOS 11.0, *) {
-            return OCRCapabilities(
-                supportsVision: true,
-                supportedLanguages: [.english, .spanish, .french, .german, .italian, .portuguese, .chinese, .japanese, .korean, .arabic, .russian],
-                supportedTextTypes: TextType.allCases,
-                maxImageSize: CGSize(width: 4096, height: 4096),
-                processingTimeEstimate: 2.0
-            )
-        }
-        #elseif os(macOS)
-        if #available(macOS 10.15, *) {
-            return OCRCapabilities(
-                supportsVision: true,
-                supportedLanguages: [.english, .spanish, .french, .german, .italian, .portuguese, .chinese, .japanese, .korean, .arabic, .russian],
-                supportedTextTypes: TextType.allCases,
-                maxImageSize: CGSize(width: 8192, height: 8192),
-                processingTimeEstimate: 1.5
-            )
-        }
-        #endif
-        #endif
-        
+        ocrServiceCapabilities(on: .current)
+    }
+}
+
+/// OCR service capabilities for `platform`.
+///
+/// Vision text recognition ships on iOS, macOS, tvOS, and visionOS (#237).
+/// watchOS does not (#233). Availability follows ``ocrDeviceHasVisionFramework(on:)``.
+/// Current deployment targets are above the Vision minimums.
+func ocrServiceCapabilities(on platform: SixLayerPlatform) -> OCRCapabilities {
+    #if canImport(Vision)
+    let available = ocrDeviceHasVisionFramework(on: platform)
+    #else
+    let available = false
+    #endif
+    let unavailable = OCRCapabilities(
+        supportsVision: false,
+        supportedLanguages: [],
+        supportedTextTypes: [],
+        maxImageSize: .zero,
+        processingTimeEstimate: 0.0
+    )
+    guard available else {
+        return unavailable
+    }
+    let languages: [OCRLanguage] = [
+        .english, .spanish, .french, .german, .italian, .portuguese,
+        .chinese, .japanese, .korean, .arabic, .russian
+    ]
+    switch platform {
+    case .macOS:
         return OCRCapabilities(
-            supportsVision: false,
-            supportedLanguages: [],
-            supportedTextTypes: [],
-            maxImageSize: .zero,
-            processingTimeEstimate: 0.0
+            supportsVision: true,
+            supportedLanguages: languages,
+            supportedTextTypes: TextType.allCases,
+            maxImageSize: CGSize(width: 8192, height: 8192),
+            processingTimeEstimate: 1.5
         )
+    case .iOS, .tvOS, .visionOS:
+        return OCRCapabilities(
+            supportsVision: true,
+            supportedLanguages: languages,
+            supportedTextTypes: TextType.allCases,
+            maxImageSize: CGSize(width: 4096, height: 4096),
+            processingTimeEstimate: 2.0
+        )
+    case .watchOS:
+        return unavailable
     }
 }
 
