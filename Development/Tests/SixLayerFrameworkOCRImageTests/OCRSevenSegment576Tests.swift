@@ -1337,6 +1337,47 @@ struct OCRSevenSegment576Tests {
         }
     }
 
+    /// #718: once the sealed glass already covers the digit strokes, a dark
+    /// band of leftover marks under the bezel is not more panel. Growing into
+    /// that band is what pulled a lower label into the s1 crop.
+    @Test func localizedPanelDoesNotFollowDarkMarksBelowTheGlass() {
+        let panelImage = sealedBothRowsPanel()
+        let originX = 180
+        let originY = 200
+        let frame = embed(
+            panelImage,
+            canvasWidth: 1200,
+            canvasHeight: 1600,
+            originX: originX,
+            originY: originY,
+            fill: 180
+        )
+        let panelBottom = originY + panelImage.height
+        let marked = paintDarkMarks(
+            frame,
+            from: panelBottom + 1,
+            through: panelBottom + 28,
+            minX: originX,
+            maxX: originX + panelImage.width - 1,
+            glass: 100,
+            mark: 190,
+            step: 56
+        )
+        let glyphBottom = originY + 16 + SegmentPanel.cellH + SegmentPanel.rowGap + SegmentPanel.cellH
+        let region = SevenSegmentOCR.digitPanelRegion(in: marked)
+        #expect(region != nil, "classical finder must locate the sealed panel")
+        if let region {
+            #expect(
+                region.maxY >= CGFloat(glyphBottom),
+                "panel bottom \(region.maxY) clips glyphs that end at \(glyphBottom)"
+            )
+            #expect(
+                region.maxY < CGFloat(panelBottom + 12),
+                "panel bottom \(region.maxY) followed dark marks past the glass ending at \(panelBottom)"
+            )
+        }
+    }
+
     /// #718: a row whose glyph box touches the crop edge must not keep full
     /// cell confidence. Clipped glyphs can still match templates at 1.0.
     @Test func cropEdgeTouchCapsRowConfidence() {
@@ -1716,6 +1757,23 @@ struct OCRSevenSegment576Tests {
         let elapsed = started.duration(to: clock.now)
         #expect(result.extractedText == "32.88\n8.022", "read [\(result.extractedText)]")
         #expect(elapsed < .seconds(30), "elapsed \(elapsed)")
+    }
+
+    /// Same private frame. The lower label ink starts near y=2330. A panel
+    /// that stops on the glass stays above that band; the #718 recovery walk
+    /// grew this frame to maxY 2368 and the localize read became `02.2`.
+    @Test(
+        .enabled(if: FileManager.default.fileExists(atPath: OCRSevenSegment576Tests.scenario1Photo))
+    )
+    func uprightScenario1PanelStopsAboveTheLowerLabel() throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: Self.scenario1Photo))
+        let upright = try #require(PlatformImage.cgImage(opening: data))
+        let region = try #require(SevenSegmentOCR.digitPanelRegion(in: upright))
+        #expect(region.maxY > 2200, "panel bottom \(region.maxY) clips the lower glyphs")
+        #expect(
+            region.maxY < 2320,
+            "panel bottom \(region.maxY) reached the lower label band"
+        )
     }
 
     /// s7 sale glass from the lab hand panel (normalized on the upright
@@ -2668,6 +2726,50 @@ struct OCRSevenSegment576Tests {
                 let pixel = bytes[y * rowBytes + x]
                 let inDarkBand = y >= darkFrom && y <= darkTo
                 pixels[y * width + x] = inDarkBand && pixel >= 80 ? 40 : pixel
+            }
+        }
+        return solidGrayImage(pixels: pixels, width: width, height: height)
+    }
+
+    /// Dark band with sparse bright marks, the leftover-ink shape under a
+    /// sealed panel that `coveringSegmentInk` must not treat as more digits.
+    private func paintDarkMarks(
+        _ image: CGImage,
+        from: Int,
+        through: Int,
+        minX: Int,
+        maxX: Int,
+        glass: UInt8,
+        mark: UInt8,
+        step: Int
+    ) -> CGImage {
+        let width = image.width
+        let height = image.height
+        guard let provider = image.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data)
+        else {
+            return image
+        }
+        let rowBytes = image.bytesPerRow
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                pixels[y * width + x] = bytes[y * rowBytes + x]
+            }
+        }
+        let top = max(0, from)
+        let bottom = min(height - 1, through)
+        if top <= bottom {
+            let left = max(0, minX)
+            let right = min(width - 1, maxX)
+            for y in top...bottom {
+                for x in left...right {
+                    pixels[y * width + x] = glass
+                }
+                for x in stride(from: left + 40, to: right - 40, by: step) {
+                    pixels[y * width + x] = mark
+                }
             }
         }
         return solidGrayImage(pixels: pixels, width: width, height: height)
