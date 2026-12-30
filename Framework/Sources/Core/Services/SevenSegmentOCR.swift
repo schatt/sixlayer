@@ -3974,7 +3974,11 @@ private extension GrayBuffer {
         let strokeGap = lastStroke >= 0 ? maxY - lastStroke : Int.max
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) {
-                if bottomOnStroke, rowMean(y) < darkBandLimit {
+                // The fitted bottom already includes the stroke edge. Further
+                // mask strokes on s1 are glass and rim, and five more pixels
+                // there turn `32.88` / `8.022` into a miss. Washed bottoms
+                // that the mask lost still recover through the fallback.
+                if bottomOnStroke {
                     return false
                 }
                 return true
