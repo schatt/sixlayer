@@ -3912,6 +3912,7 @@ private extension GrayBuffer {
         // can mark a few rows outside that box; following them reopens #600.
         var run = 0
         var longestRun = 0
+        var lastStroke = -1
         let interiorTop = max(searchMinY, minY)
         let interiorBottom = min(searchMaxY, maxY)
         if interiorTop <= interiorBottom {
@@ -3919,6 +3920,7 @@ private extension GrayBuffer {
                 if rowHasStroke(y) {
                     run += 1
                     longestRun = max(longestRun, run)
+                    lastStroke = y
                 } else {
                     run = 0
                 }
@@ -3938,8 +3940,8 @@ private extension GrayBuffer {
             }
             return sum / (searchMaxX - searchMinX + 1)
         }
-        func fallbackContinues(_ y: Int) -> (flooded: Bool, darkBand: Bool, continues: Bool) {
-            guard y >= 0, y < height else { return (false, false, false) }
+        func fallbackContinues(_ y: Int) -> (darkBand: Bool, continues: Bool) {
+            guard y >= 0, y < height else { return (false, false) }
             let row = y * width
             let counts = unsealedMaskInk(y)
             var samples: [Int] = []
@@ -3949,7 +3951,7 @@ private extension GrayBuffer {
             }
             let flooded = counts.span > 0 && counts.ink * 2 >= counts.span
             let darkBand = rowMean(y) < darkBandLimit
-            guard flooded || darkBand else { return (flooded, darkBand, false) }
+            guard flooded || darkBand else { return (darkBand, false) }
             let glass = samples.sorted()[samples.count / 2]
             var hits = 0
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
@@ -3957,7 +3959,7 @@ private extension GrayBuffer {
                     hits += 1
                 }
             }
-            return (flooded, darkBand, minorityInk(hits, span: counts.span))
+            return (darkBand, minorityInk(hits, span: counts.span))
         }
         // The fitted bottom still sits on digit strokes when trim stopped
         // inside the lower row. A short glass gap under the last stroke is
@@ -3965,19 +3967,14 @@ private extension GrayBuffer {
         // fallback still has to recover them. A longer gap means the row is
         // already covered, and a later dark band is not more glyph ink.
         let bottomOnStroke = rowHasStroke(maxY)
-        var lastStroke = -1
-        if interiorTop <= interiorBottom {
-            for row in interiorTop...interiorBottom where rowHasStroke(row) {
-                lastStroke = row
-            }
-        }
         let strokeGap = lastStroke >= 0 ? maxY - lastStroke : Int.max
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) {
                 // The fitted bottom already includes the stroke edge. Further
-                // mask strokes on s1 are glass and rim, and five more pixels
-                // there turn `32.88` / `8.022` into a miss. Washed bottoms
-                // that the mask lost still recover through the fallback.
+                // mask strokes are glass and rim; a few more analysis rows
+                // there change the crop enough to miss the two-row read.
+                // Washed bottoms that the mask lost still recover through
+                // the fallback.
                 if bottomOnStroke {
                     return false
                 }
@@ -3985,7 +3982,7 @@ private extension GrayBuffer {
             }
             guard y >= 0, y < height else { return false }
             // Two washed-bottom shapes miss the minority mask test: a dark
-            // band (mean well below the glass) and a flood-filled lab row
+            // band (mean well below the glass) and a flood-filled row
             // whose mean stays near the glass. Raw contrast still sees the
             // strokes until they become the majority at the rim (#718).
             let fallback = fallbackContinues(y)
@@ -4006,9 +4003,9 @@ private extension GrayBuffer {
             y += 1
         }
         // Pad only when the stop row is still a mask stroke, and only onto
-        // rows the same walk would accept. A flood-only stop on the lab
-        // frame already sits under the lower glyph bottoms; four more
-        // analysis rows land on the rim and the first-row read breaks.
+        // rows the same walk would accept. A flood-only stop already sits
+        // under the lower glyph bottoms; four more analysis rows land on
+        // the rim and the first-row read breaks.
         if rowHasStroke(bottom) {
             let padded = min(bottomLimit, bottom + 4)
             while bottom < padded, rowContinuesStrokes(bottom + 1) {
