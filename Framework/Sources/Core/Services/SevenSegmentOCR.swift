@@ -3964,9 +3964,22 @@ private extension GrayBuffer {
         let bottomLimit = min(height - 1, maxY + maxGrow)
         var bottom = maxY
         var y = maxY + 1
+        let dumpCover = ProcessInfo.processInfo.environment["SIXLAYER_COVER_DUMP"] == "1"
+        if dumpCover {
+            fputs(
+                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) searchY=\(searchMinY)-\(searchMaxY)\n",
+                stderr
+            )
+        }
         while y <= bottomLimit, rowContinuesStrokes(y) {
+            if dumpCover {
+                fputs("COVER walk y=\(y) stroke=\(rowHasStroke(y))\n", stderr)
+            }
             bottom = y
             y += 1
+        }
+        if dumpCover {
+            fputs("COVER stop y=\(y) bottom=\(bottom)\n", stderr)
         }
         // Pad only when the stop row is still a mask stroke. A flood-only
         // stop on the lab frame already sits under the gallons bottoms;
