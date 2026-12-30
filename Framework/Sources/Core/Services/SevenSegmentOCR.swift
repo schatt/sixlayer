@@ -3855,10 +3855,12 @@ private extension GrayBuffer {
     ///
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
-    /// band, and the lab pump's washed gallons bottoms, miss that mask, so
+    /// band, and the lab pump's washed lower-row bottoms, miss that mask, so
     /// the walk then counts raw pixels that still differ from the row glass.
     /// The fallback runs on a dark-band row or a flood-filled row, and stops
     /// when those hits become the majority, before the bright rim.
+    /// Once the fitted bottom already sits on those strokes, a later dark
+    /// row is the bezel or a lower label, not more of the same glyph.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3878,7 +3880,7 @@ private extension GrayBuffer {
         }
         // Side seals stay ink for the height of the pocket. Digit stems do
         // not. Ignore those tall columns so a #600 skirt is not treated as
-        // leftover gallons ink (#718).
+        // leftover lower-row ink (#718).
         let searchHeight = searchMaxY - searchMinY + 1
         let sealColumns: [Bool] = (searchMinX...searchMaxX).map { x in
             var inkRows = 0
@@ -3957,14 +3959,27 @@ private extension GrayBuffer {
             }
             return (flooded, darkBand, minorityInk(hits, span: counts.span))
         }
+        // The fitted bottom still sits on digit strokes when trim stopped
+        // inside the lower row. Glass under the last stroke means that row
+        // is already covered, and a later dark band is not more glyph ink.
+        let bottomOnStroke = rowHasStroke(maxY)
         func rowContinuesStrokes(_ y: Int) -> Bool {
-            if rowHasStroke(y) { return true }
+            if rowHasStroke(y) {
+                if bottomOnStroke, rowMean(y) < darkBandLimit {
+                    return false
+                }
+                return true
+            }
             guard y >= 0, y < height else { return false }
             // Two washed-bottom shapes miss the minority mask test: a dark
             // band (mean well below the glass) and a flood-filled lab row
             // whose mean stays near the glass. Raw contrast still sees the
             // strokes until they become the majority at the rim (#718).
-            return fallbackContinues(y).continues
+            let fallback = fallbackContinues(y)
+            if fallback.continues, fallback.darkBand, !bottomOnStroke {
+                return false
+            }
+            return fallback.continues
         }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
@@ -3973,38 +3988,19 @@ private extension GrayBuffer {
         let bottomLimit = min(height - 1, maxY + maxGrow)
         var bottom = maxY
         var y = maxY + 1
-        let dumpCover = ProcessInfo.processInfo.environment["SIXLAYER_COVER_DUMP"] == "1"
-        if dumpCover {
-            var lastStroke = -1
-            if interiorTop <= interiorBottom {
-                for y in interiorTop...interiorBottom where rowHasStroke(y) {
-                    lastStroke = y
-                }
-            }
-            fputs(
-                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) searchY=\(searchMinY)-\(searchMaxY) lastStroke=\(lastStroke) maxYStroke=\(rowHasStroke(maxY)) maxYMean=\(rowMean(maxY))\n",
-                stderr
-            )
-        }
         while y <= bottomLimit, rowContinuesStrokes(y) {
-            if dumpCover {
-                let fallback = fallbackContinues(y)
-                fputs(
-                    "COVER walk y=\(y) stroke=\(rowHasStroke(y)) mean=\(rowMean(y)) flooded=\(fallback.flooded) dark=\(fallback.darkBand) fallback=\(fallback.continues)\n",
-                    stderr
-                )
-            }
             bottom = y
             y += 1
         }
-        if dumpCover {
-            fputs("COVER stop y=\(y) bottom=\(bottom)\n", stderr)
-        }
-        // Pad only when the stop row is still a mask stroke. A flood-only
-        // stop on the lab frame already sits under the gallons bottoms;
-        // four more analysis rows land on the rim and the sale read breaks.
+        // Pad only when the stop row is still a mask stroke, and only onto
+        // rows the same walk would accept. A flood-only stop on the lab
+        // frame already sits under the lower glyph bottoms; four more
+        // analysis rows land on the rim and the first-row read breaks.
         if rowHasStroke(bottom) {
-            bottom = min(bottomLimit, bottom + 4)
+            let padded = min(bottomLimit, bottom + 4)
+            while bottom < padded, rowContinuesStrokes(bottom + 1) {
+                bottom += 1
+            }
         }
         return (minX, minY, maxX, bottom)
     }
