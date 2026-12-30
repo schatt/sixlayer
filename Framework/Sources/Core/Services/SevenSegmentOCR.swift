@@ -165,19 +165,6 @@ public enum SevenSegmentOCR {
     /// library photos are fitted to this before `masks()` / `localRange`.
     public static let digitPanelAnalysisMaxSide = 1600
 
-    fileprivate static func appendCoverDump(_ line: String) {
-        let path = "/tmp/sl718/cover-dump4.txt"
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        guard let handle = FileHandle(forWritingAtPath: path) else { return }
-        defer { try? handle.close() }
-        handle.seekToEndOfFile()
-        if let data = line.data(using: .utf8) {
-            handle.write(data)
-        }
-    }
-
     /// Long edge of the buffer that `digitPanelBounds` last analyzed. Test probe (#650).
     ///
     /// Decodes can run at once (``decode(frames:keyFrame:deskewMaximumDegrees:localizeDigitPanel:)``),
@@ -3868,12 +3855,11 @@ private extension GrayBuffer {
     ///
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
-    /// band across the gallons bottoms floods that mask, so the walk then
-    /// counts raw pixels that still differ from the row glass. That fallback
-    /// runs only on rows darker than three quarters of the fitted glass, so
-    /// ordinary washed glass below the gallons row cannot grow the crop into
-    /// the rim. A uniform casing has no such pixels, and an empty #600 glass
-    /// has no digit run to follow.
+    /// band, and the lab pump's washed gallons bottoms, flood that mask, so
+    /// the walk then counts raw pixels that still differ from the row glass.
+    /// The fallback stops when those hits become the majority, before the
+    /// bright rim. Glass rows under a mask stroke still get a short pad; a
+    /// flood-only stop does not, or the lab sale row reads `141.0`.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3936,31 +3922,28 @@ private extension GrayBuffer {
         guard longestRun >= strokeFloor else {
             return (minX, minY, maxX, maxY)
         }
-        let interiorMean = rectMean(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
-        let darkBandLimit = interiorMean * 3 / 4
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) { return true }
             guard y >= 0, y < height else { return false }
-            // Raw contrast is only a fallback when the row is a dark band.
-            // Washed glass below the gallons row stays near the interior
-            // mean; walking its outliers on the lab frame grew the crop
-            // into a bright rim and the sale row read `141.0` (#718).
+            // Flooded rows hide strokes from the minority-ink test. Raw
+            // contrast still sees them until the rim turns the hits into a
+            // majority (#718).
             let row = y * width
-            var sum = 0
-            var samples: [Int] = []
-            samples.reserveCapacity(searchMaxX - searchMinX + 1)
-            for x in searchMinX...searchMaxX {
-                let level = Int(pixels[row + x])
-                sum += level
-                samples.append(level)
-            }
-            let spanX = searchMaxX - searchMinX + 1
-            guard spanX > 0, sum / spanX < darkBandLimit else { return false }
-            let glass = samples.sorted()[samples.count / 2]
-            var hits = 0
+            var inkCount = 0
             var span = 0
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
                 span += 1
+                if ink.bits[row + x] { inkCount += 1 }
+            }
+            guard span > 0, inkCount * 2 >= span else { return false }
+            var samples: [Int] = []
+            samples.reserveCapacity(searchMaxX - searchMinX + 1)
+            for x in searchMinX...searchMaxX {
+                samples.append(Int(pixels[row + x]))
+            }
+            let glass = samples.sorted()[samples.count / 2]
+            var hits = 0
+            for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
                 if abs(Int(pixels[row + x]) - glass) >= inkMargin {
                     hits += 1
                 }
@@ -3978,42 +3961,10 @@ private extension GrayBuffer {
             bottom = y
             y += 1
         }
-        if width >= 1000 {
-            SevenSegmentOCR.appendCoverDump(
-                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) walked=\(bottom) stop=\(y) grow=\(maxGrow) searchY=\(searchMinY)-\(searchMaxY)\n"
-            )
-            if minY < 120, maxY > 300, maxY < 340 {
-                let dumpTo = min(height - 1, maxY + 40)
-                for rowY in (maxY - 2)...dumpTo {
-                    let row = rowY * width
-                    var inkCount = 0
-                    var span = 0
-                    var sum = 0
-                    var samples: [Int] = []
-                    for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
-                        span += 1
-                        if ink.bits[row + x] { inkCount += 1 }
-                    }
-                    for x in searchMinX...searchMaxX {
-                        let level = Int(pixels[row + x])
-                        sum += level
-                        samples.append(level)
-                    }
-                    let mean = sum / max(1, samples.count)
-                    let glass = samples.sorted()[samples.count / 2]
-                    var hits = 0
-                    for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
-                        if abs(Int(pixels[row + x]) - glass) >= inkMargin { hits += 1 }
-                    }
-                    SevenSegmentOCR.appendCoverDump(
-                        "COVER y=\(rowY) ink=\(inkCount)/\(span) hits=\(hits) stroke=\(rowHasStroke(rowY)) mean=\(mean) glass=\(glass)\n"
-                    )
-                }
-            }
-        }
-        // A couple of glass rows under the lowest stroke keep the baseline
-        // period and bottom bars readable.
-        if bottom > maxY || rowHasStroke(maxY) {
+        // Pad only when the stop row is still a mask stroke. A flood-only
+        // stop on the lab frame already sits under the gallons bottoms;
+        // four more analysis rows land on the rim and the sale read breaks.
+        if rowHasStroke(bottom) {
             bottom = min(bottomLimit, bottom + 4)
         }
         return (minX, minY, maxX, bottom)
