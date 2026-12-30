@@ -3855,11 +3855,10 @@ private extension GrayBuffer {
     ///
     /// Stroke rows come from the local-contrast mask, not `glass / 4`. Washed
     /// LCD strokes sit near mid-gray and never cross that ceiling. A dark
-    /// band, and the lab pump's washed gallons bottoms, flood that mask, so
+    /// band, and the lab pump's washed gallons bottoms, miss that mask, so
     /// the walk then counts raw pixels that still differ from the row glass.
-    /// The fallback stops when those hits become the majority, before the
-    /// bright rim. Glass rows under a mask stroke still get a short pad; a
-    /// flood-only stop does not, or the lab sale row reads `141.0`.
+    /// The fallback runs on a dark-band row or a flood-filled row, and stops
+    /// when those hits become the majority, before the bright rim.
     private func coveringSegmentInk(
         minX: Int,
         minY: Int,
@@ -3922,25 +3921,34 @@ private extension GrayBuffer {
         guard longestRun >= strokeFloor else {
             return (minX, minY, maxX, maxY)
         }
+        let interiorMean = rectMean(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+        let darkBandLimit = interiorMean * 3 / 4
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) { return true }
             guard y >= 0, y < height else { return false }
-            // Flooded rows hide strokes from the minority-ink test. Raw
-            // contrast still sees them until the rim turns the hits into a
-            // majority (#718).
+            // Two washed-bottom shapes miss the minority mask test: a dark
+            // band (mean well below the glass) and a flood-filled lab row
+            // whose mean stays near the glass. Raw contrast still sees the
+            // strokes until they become the majority at the rim (#718).
             let row = y * width
             var inkCount = 0
             var span = 0
+            var sum = 0
+            var samples: [Int] = []
+            samples.reserveCapacity(searchMaxX - searchMinX + 1)
+            for x in searchMinX...searchMaxX {
+                let level = Int(pixels[row + x])
+                sum += level
+                samples.append(level)
+            }
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
                 span += 1
                 if ink.bits[row + x] { inkCount += 1 }
             }
-            guard span > 0, inkCount * 2 >= span else { return false }
-            var samples: [Int] = []
-            samples.reserveCapacity(searchMaxX - searchMinX + 1)
-            for x in searchMinX...searchMaxX {
-                samples.append(Int(pixels[row + x]))
-            }
+            let spanX = searchMaxX - searchMinX + 1
+            let flooded = span > 0 && inkCount * 2 >= span
+            let darkBand = spanX > 0 && sum / spanX < darkBandLimit
+            guard flooded || darkBand else { return false }
             let glass = samples.sorted()[samples.count / 2]
             var hits = 0
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
