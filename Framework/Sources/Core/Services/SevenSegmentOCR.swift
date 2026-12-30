@@ -3927,27 +3927,27 @@ private extension GrayBuffer {
         }
         let interiorMean = rectMean(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
         let darkBandLimit = interiorMean * 3 / 4
-        func rowContinuesStrokes(_ y: Int) -> Bool {
-            if rowHasStroke(y) { return true }
-            guard y >= 0, y < height else { return false }
-            // Two washed-bottom shapes miss the minority mask test: a dark
-            // band (mean well below the glass) and a flood-filled lab row
-            // whose mean stays near the glass. Raw contrast still sees the
-            // strokes until they become the majority at the rim (#718).
+        func rowMean(_ y: Int) -> Int {
+            guard y >= 0, y < height, searchMaxX >= searchMinX else { return 0 }
+            var sum = 0
+            let row = y * width
+            for x in searchMinX...searchMaxX {
+                sum += Int(pixels[row + x])
+            }
+            return sum / (searchMaxX - searchMinX + 1)
+        }
+        func fallbackContinues(_ y: Int) -> (flooded: Bool, darkBand: Bool, continues: Bool) {
+            guard y >= 0, y < height else { return (false, false, false) }
             let row = y * width
             let counts = unsealedMaskInk(y)
-            var sum = 0
             var samples: [Int] = []
             samples.reserveCapacity(searchMaxX - searchMinX + 1)
             for x in searchMinX...searchMaxX {
-                let level = Int(pixels[row + x])
-                sum += level
-                samples.append(level)
+                samples.append(Int(pixels[row + x]))
             }
-            let spanX = searchMaxX - searchMinX + 1
             let flooded = counts.span > 0 && counts.ink * 2 >= counts.span
-            let darkBand = spanX > 0 && sum / spanX < darkBandLimit
-            guard flooded || darkBand else { return false }
+            let darkBand = rowMean(y) < darkBandLimit
+            guard flooded || darkBand else { return (flooded, darkBand, false) }
             let glass = samples.sorted()[samples.count / 2]
             var hits = 0
             for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
@@ -3955,7 +3955,16 @@ private extension GrayBuffer {
                     hits += 1
                 }
             }
-            return minorityInk(hits, span: counts.span)
+            return (flooded, darkBand, minorityInk(hits, span: counts.span))
+        }
+        func rowContinuesStrokes(_ y: Int) -> Bool {
+            if rowHasStroke(y) { return true }
+            guard y >= 0, y < height else { return false }
+            // Two washed-bottom shapes miss the minority mask test: a dark
+            // band (mean well below the glass) and a flood-filled lab row
+            // whose mean stays near the glass. Raw contrast still sees the
+            // strokes until they become the majority at the rim (#718).
+            return fallbackContinues(y).continues
         }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
@@ -3973,13 +3982,17 @@ private extension GrayBuffer {
                 }
             }
             fputs(
-                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) searchY=\(searchMinY)-\(searchMaxY) lastStroke=\(lastStroke) maxYStroke=\(rowHasStroke(maxY))\n",
+                "COVER \(width)x\(height) fitted=\(minX),\(minY)-\(maxX),\(maxY) run=\(longestRun) mean=\(interiorMean) limit=\(darkBandLimit) searchY=\(searchMinY)-\(searchMaxY) lastStroke=\(lastStroke) maxYStroke=\(rowHasStroke(maxY)) maxYMean=\(rowMean(maxY))\n",
                 stderr
             )
         }
         while y <= bottomLimit, rowContinuesStrokes(y) {
             if dumpCover {
-                fputs("COVER walk y=\(y) stroke=\(rowHasStroke(y))\n", stderr)
+                let fallback = fallbackContinues(y)
+                fputs(
+                    "COVER walk y=\(y) stroke=\(rowHasStroke(y)) mean=\(rowMean(y)) flooded=\(fallback.flooded) dark=\(fallback.darkBand) fallback=\(fallback.continues)\n",
+                    stderr
+                )
             }
             bottom = y
             y += 1
