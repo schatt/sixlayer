@@ -3891,8 +3891,7 @@ private extension GrayBuffer {
         func minorityInk(_ count: Int, span: Int) -> Bool {
             span > 0 && count >= strokeFloor && count * 2 < span
         }
-        func rowHasStroke(_ y: Int) -> Bool {
-            guard y >= 0, y < height else { return false }
+        func unsealedMaskInk(_ y: Int) -> (ink: Int, span: Int) {
             let row = y * width
             var inkCount = 0
             var span = 0
@@ -3900,7 +3899,12 @@ private extension GrayBuffer {
                 span += 1
                 if ink.bits[row + x] { inkCount += 1 }
             }
-            return minorityInk(inkCount, span: span)
+            return (inkCount, span)
+        }
+        func rowHasStroke(_ y: Int) -> Bool {
+            guard y >= 0, y < height else { return false }
+            let counts = unsealedMaskInk(y)
+            return minorityInk(counts.ink, span: counts.span)
         }
         // Only digits inside the fitted glass seed a recovery. Skirt edges
         // can mark a few rows outside that box; following them reopens #600.
@@ -3931,8 +3935,7 @@ private extension GrayBuffer {
             // whose mean stays near the glass. Raw contrast still sees the
             // strokes until they become the majority at the rim (#718).
             let row = y * width
-            var inkCount = 0
-            var span = 0
+            let counts = unsealedMaskInk(y)
             var sum = 0
             var samples: [Int] = []
             samples.reserveCapacity(searchMaxX - searchMinX + 1)
@@ -3941,12 +3944,8 @@ private extension GrayBuffer {
                 sum += level
                 samples.append(level)
             }
-            for (offset, x) in (searchMinX...searchMaxX).enumerated() where !sealColumns[offset] {
-                span += 1
-                if ink.bits[row + x] { inkCount += 1 }
-            }
             let spanX = searchMaxX - searchMinX + 1
-            let flooded = span > 0 && inkCount * 2 >= span
+            let flooded = counts.span > 0 && counts.ink * 2 >= counts.span
             let darkBand = spanX > 0 && sum / spanX < darkBandLimit
             guard flooded || darkBand else { return false }
             let glass = samples.sorted()[samples.count / 2]
@@ -3956,7 +3955,7 @@ private extension GrayBuffer {
                     hits += 1
                 }
             }
-            return minorityInk(hits, span: span)
+            return minorityInk(hits, span: counts.span)
         }
         // A false-ink band can shrink the sealed pocket above the glyph
         // bottoms; the strokes themselves continue below. Cap the growth so
