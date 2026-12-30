@@ -3960,9 +3960,18 @@ private extension GrayBuffer {
             return (flooded, darkBand, minorityInk(hits, span: counts.span))
         }
         // The fitted bottom still sits on digit strokes when trim stopped
-        // inside the lower row. Glass under the last stroke means that row
-        // is already covered, and a later dark band is not more glyph ink.
+        // inside the lower row. A short glass gap under the last stroke is
+        // the washed-band clip: the mask lost those bottoms, and the dark
+        // fallback still has to recover them. A longer gap means the row is
+        // already covered, and a later dark band is not more glyph ink.
         let bottomOnStroke = rowHasStroke(maxY)
+        var lastStroke = -1
+        if interiorTop <= interiorBottom {
+            for row in interiorTop...interiorBottom where rowHasStroke(row) {
+                lastStroke = row
+            }
+        }
+        let strokeGap = lastStroke >= 0 ? maxY - lastStroke : Int.max
         func rowContinuesStrokes(_ y: Int) -> Bool {
             if rowHasStroke(y) {
                 if bottomOnStroke, rowMean(y) < darkBandLimit {
@@ -3976,7 +3985,7 @@ private extension GrayBuffer {
             // whose mean stays near the glass. Raw contrast still sees the
             // strokes until they become the majority at the rim (#718).
             let fallback = fallbackContinues(y)
-            if fallback.continues, fallback.darkBand, !bottomOnStroke {
+            if fallback.continues, fallback.darkBand, strokeGap > strokeFloor {
                 return false
             }
             return fallback.continues
@@ -3988,28 +3997,9 @@ private extension GrayBuffer {
         let bottomLimit = min(height - 1, maxY + maxGrow)
         var bottom = maxY
         var y = maxY + 1
-        let dumpCover = ProcessInfo.processInfo.environment["SIXLAYER_COVER_DUMP"] == "1"
-        if dumpCover {
-            var lastStroke = -1
-            if interiorTop <= interiorBottom {
-                for row in interiorTop...interiorBottom where rowHasStroke(row) {
-                    lastStroke = row
-                }
-            }
-            fputs(
-                "COVER fitted=\(minX),\(minY)-\(maxX),\(maxY) lastStroke=\(lastStroke) maxYStroke=\(bottomOnStroke) gap=\(maxY - lastStroke)\n",
-                stderr
-            )
-        }
         while y <= bottomLimit, rowContinuesStrokes(y) {
-            if dumpCover {
-                fputs("COVER walk y=\(y) stroke=\(rowHasStroke(y)) mean=\(rowMean(y))\n", stderr)
-            }
             bottom = y
             y += 1
-        }
-        if dumpCover {
-            fputs("COVER stop y=\(y) bottom=\(bottom)\n", stderr)
         }
         // Pad only when the stop row is still a mask stroke, and only onto
         // rows the same walk would accept. A flood-only stop on the lab
